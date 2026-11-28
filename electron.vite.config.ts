@@ -127,6 +127,7 @@ export default defineConfig({
           'chat-projects-view-smoke': resolve('src/main/chat-projects-view-smoke.ts'),
           'approval-arguments-smoke': resolve('src/main/approval-arguments-smoke.ts'),
           'voice-smoke': resolve('src/main/voice-smoke.ts'),
+          'speech-route-smoke': resolve('src/main/speech-route-smoke.ts'),
           'voice-stream-smoke': resolve('src/main/voice-stream-smoke.ts'),
           'hands-free-smoke': resolve('src/main/hands-free-smoke.ts'),
           'search-smoke': resolve('src/main/search-smoke.ts'),

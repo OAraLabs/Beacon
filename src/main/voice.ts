@@ -25,10 +25,12 @@ import { VOICE_SAMPLE_RATE, VOICE_SESSION_ID, type BridgeVoiceResponse } from '@
 import { NdjsonBuffer, VOICE_PATH, VOICE_STREAM_PATH, streamUnsupported, type VoiceStreamEvent } from '@shared/voice-stream'
 import type { BridgeTranscribeResponse } from '@shared/dictation'
 import { OARA_INTEGRATION_ID, VOICE_NOT_CONNECTED, oaraEntry } from '@shared/voice-gate'
+import { VOICE_ROUTE_KEY, parseVoiceRoute, type VoiceRoute } from '@shared/speech-route'
 import { loadIntegrations } from './integrations-store'
 import { checkOaraBridge } from './oara-check'
 import { CredentialStore, electronSafeStorageCipher } from './credentials'
 import { handleFromShell } from './shell-windows'
+import { checkSpeechRoute, speechDictate, speechPreview, speechTurnStream, type SpeechVoiceDeps } from './speech-voice'
 const VOICE_TIMEOUT_S = 120 // bridge cap is 600; 120 covers a long agent turn without hanging the UI path
 
 interface VoiceTurnArgs {
@@ -78,26 +80,55 @@ function voiceHttpError(res: Response, body: string, path: string): Error {
   )
 }
 
-export function registerVoiceHandlers(): void {
-  // Whether the voice controls exist at all. Reads the registry, touches nothing on the network:
-  // configured is a fact about this install, not about whether the bridge is up right now.
-  handleFromShell(IPC.VOICE_CONFIGURED, async (): Promise<boolean> => oaraEntry(registry()) !== null)
+export interface VoiceDeps extends SpeechVoiceDeps {
+  getSetting: (key: string) => string | null
+}
 
-  // The pre-microphone check (see checkOaraBridge). Throws the named reason; resolves when OAra
-  // Voice answered, which is the only case in which the renderer goes on to ask for the mic.
+/** Which path voice takes. The legacy direct bridge stays behind this flag until the old
+ *  oara-voice stack is retired; 'prometheus' (the speech route) is the default. Read per request,
+ *  so flipping it in the Voice panel takes effect on the next turn without a restart. */
+export function voiceRoute(deps: Pick<VoiceDeps, 'getSetting'>): VoiceRoute {
+  return parseVoiceRoute(deps.getSetting(VOICE_ROUTE_KEY))
+}
+
+export function registerVoiceHandlers(deps: VoiceDeps): void {
+  // Whether the voice controls exist at all. Reads the registry, touches nothing on the network:
+  // configured is a fact about this install, not about whether the bridge is up right now. On the
+  // speech route the controls exist with the daemon connection — no oara entry is needed.
+  handleFromShell(IPC.VOICE_CONFIGURED, async (): Promise<boolean> => voiceRoute(deps) === 'prometheus' ? deps.getConnection() !== null : oaraEntry(registry()) !== null)
+
+  // The pre-microphone check. Throws the named reason; resolves only when the voice path answered,
+  // which is the only case in which the renderer goes on to ask for the mic.
   handleFromShell(IPC.VOICE_PREFLIGHT, async (): Promise<boolean> => {
+    if (voiceRoute(deps) === 'prometheus') {
+      const conn = deps.getConnection()
+      if (!conn) throw new Error('voice unavailable: not connected to Prometheus — check Connection Settings')
+      await checkSpeechRoute(conn)
+      return true
+    }
     const { baseUrl, token } = resolveOaraEndpoint()
     await checkOaraBridge(baseUrl, token)
     return true
   })
 
-  // STREAMING turn (oara-voice #12): POST /bridge/voice/stream, forward each NDJSON line to the
+  // The voice preview (Voice panel): one sentence through POST /api/speech/speak, the joined WAV
+  // back as base64. Speech-route only — the legacy bridge has no such route, and the panel offers
+  // the button only on this path.
+  handleFromShell(IPC.VOICE_PREVIEW, async (): Promise<{ ok: true; audioBase64: string } | { ok: false; error: string }> => speechPreview(deps))
+
+  // Which path voice takes — the renderer gates hands-free on it (the VAD listener is the oara
+  // integration's, so hands-free needs that entry even when turns go through Prometheus).
+  handleFromShell(IPC.VOICE_ROUTE_GET, async (): Promise<VoiceRoute> => voiceRoute(deps))
+
+  // STREAMING turn. Speech route: transcribe → chat send → reply stream (./speech-voice), same
+  // event/envelope contract. Legacy: POST /bridge/voice/stream, forward each NDJSON line to the
   // renderer as it arrives, resolve with the `done` envelope. A 404/405 means the middleware
   // predates the route → fall back to /bridge/voice (joined WAV in the response) and SAY so with a
   // `fallback` event; any other status is a real failure and is thrown with the bridge's words.
   handleFromShell(IPC.VOICE_TURN_STREAM, async (e, args: VoiceTurnArgs): Promise<BridgeVoiceResponse> => {
     const audioBase64 = typeof args?.audioBase64 === 'string' ? args.audioBase64 : ''
     if (audioBase64.length < 8) throw new Error('voice turn rejected: no audio captured')
+    if (voiceRoute(deps) === 'prometheus') return speechTurnStream(deps, e, audioBase64)
     const { baseUrl, token } = resolveOaraEndpoint()
     const headers = { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }
     const emit = (ev: VoiceStreamEvent): void => {
@@ -154,12 +185,13 @@ export function registerVoiceHandlers(): void {
     }
   })
 
-  // DICTATION (B6) — the STT-only sibling of a voice turn. Deliberately posts
-  // to /bridge/transcribe, whose request model has NO session_id: dictation
-  // cannot start a conversation even if this code were wrong (oara-voice#3).
+  // DICTATION (B6) — the STT-only sibling of a voice turn. Speech route: POST /api/speech/transcribe
+  // (audio in, text out, nothing sent). Legacy: /bridge/transcribe, whose request model has NO
+  // session_id: dictation cannot start a conversation even if this code were wrong (oara-voice#3).
   handleFromShell(IPC.VOICE_DICTATE, async (_e, args: VoiceTurnArgs): Promise<BridgeTranscribeResponse> => {
     const audioBase64 = typeof args?.audioBase64 === 'string' ? args.audioBase64 : ''
     if (audioBase64.length < 8) throw new Error('dictation rejected: no audio captured')
+    if (voiceRoute(deps) === 'prometheus') return speechDictate(deps, audioBase64)
     const { baseUrl, token } = resolveOaraEndpoint()
     const res = await fetch(`${baseUrl}/bridge/transcribe`, {
       method: 'POST',
@@ -195,6 +227,9 @@ export function registerVoiceHandlers(): void {
   handleFromShell(IPC.VOICE_TURN, async (_e, args: VoiceTurnArgs): Promise<BridgeVoiceResponse> => {
     const audioBase64 = typeof args?.audioBase64 === 'string' ? args.audioBase64 : ''
     if (audioBase64.length < 8) throw new Error('voice turn rejected: no audio captured')
+    // The non-streaming turn has no speech-route twin (the route IS a stream); on this path it
+    // takes the same streaming machinery, and the renderer plays the segments it emits.
+    if (voiceRoute(deps) === 'prometheus') return speechTurnStream(deps, _e, audioBase64)
 
     const { baseUrl, token } = resolveOaraEndpoint()
     const res = await fetch(`${baseUrl}/bridge/voice`, {

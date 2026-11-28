@@ -382,6 +382,16 @@ export class ConnectionManager extends EventEmitter {
     return this.trackAuth(this.rest.getDaemon(path))
   }
 
+  /** The speech route (feat/voice-speech-route): transcribe and stream-open through this
+   * connection's daemon + bearer. Same auth tracking as every other REST call. */
+  speechTranscribe(wav: Uint8Array): Promise<{ text: string }> {
+    return this.trackAuth(this.rest.speechTranscribe(wav))
+  }
+
+  openSpeechStream(path: string, opts: { method?: 'GET' | 'POST'; body?: unknown; signal?: AbortSignal } = {}): Promise<Response> {
+    return this.trackAuth(this.rest.openSpeechStream(path, opts))
+  }
+
   listArtifacts(): Promise<ArtifactEntry[]> {
     return this.trackAuth(this.rest.listArtifacts())
   }

@@ -2386,7 +2386,11 @@ app.whenReady().then(() => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.SESSION_SWITCH, sessionId)
     }
   })
-  registerVoiceHandlers()
+  registerVoiceHandlers({
+    getConnection: () => connection,
+    getCache: () => cache,
+    getSetting: (key) => repo?.getSetting(key) ?? null
+  })
   registerHandsFreeHandlers()
   registerScreenshotHandlers((sender) => (captureWindow && fromCaptureWindow(sender) ? captureWindow.getMediaSourceId() : null))
   // Browser pane: WebContentsViews hosted in main, driven by the user only (@shared/browser-pane).
