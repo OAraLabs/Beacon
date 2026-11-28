@@ -558,6 +558,43 @@ export class RestClient {
     return { status: res.status, body: await readJsonCapped(res), bytes: null, contentType }
   }
 
+  // ── the speech route (feat/voice-speech-route; Prometheus docs/design/speech-route.md) ──────
+  // Voice through the DAEMON, never the voice box directly. These carry the daemon bearer like
+  // every other route; the box's own key stays on the daemon. Errors keep the `HTTP <status>:`
+  // prefix so the 401-everywhere classification works unchanged.
+
+  /** POST /api/speech/transcribe — WAV bytes in, {text} out. The daemon checks the declared type
+   *  against gateway.media's audio allowlist and the bytes' own signature; a refusal's body is
+   *  carried into the error so the person sees WHY (too_large / bad_audio / speech_unavailable). */
+  async speechTranscribe(wav: Uint8Array, timeoutMs = 60_000): Promise<{ text: string }> {
+    const res = await this.send(`${this.apiBase}/api/speech/transcribe`, {
+      method: 'POST',
+      headers: this.headers({ 'Content-Type': 'audio/wav' }),
+      body: Buffer.from(wav.buffer, wav.byteOffset, wav.byteLength),
+      signal: AbortSignal.timeout(timeoutMs)
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status}: POST /api/speech/transcribe — ${await safeText(res)}`)
+    const data = (await res.json()) as { text?: string }
+    return { text: typeof data.text === 'string' ? data.text : '' }
+  }
+
+  /** Open a speech stream (NDJSON). `path` is the reply route (/api/sessions/{id}/speech?…) or
+   *  /api/speech/speak. Returns the live Response so the caller reads lines as they arrive;
+   *  closing `signal` is how a client stops the speech without stopping the turn. */
+  async openSpeechStream(path: string, opts: { method?: 'GET' | 'POST'; body?: unknown; signal?: AbortSignal } = {}): Promise<Response> {
+    const res = await this.send(`${this.apiBase}${path}`, {
+      method: opts.method ?? 'GET',
+      headers: this.headers(opts.body !== undefined ? { 'Content-Type': 'application/json' } : undefined),
+      ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
+      ...(opts.signal ? { signal: opts.signal } : {})
+    })
+    if (!res.ok || !res.body) {
+      const body = await safeText(res)
+      throw new Error(`HTTP ${res.status}: ${opts.method ?? 'GET'} ${path}${body ? ` — ${body}` : ''}`)
+    }
+    return res
+  }
+
   /** GET /api/pair/requests: who is waiting for this Prometheus's owner to say yes. Owner only; a device that was itself approved is told 403. */
   async listPairRequests(): Promise<PairListReply> {
     const res = await this.send(`${this.apiBase}/api/pair/requests`, { headers: this.headers(), signal: AbortSignal.timeout(8_000) })

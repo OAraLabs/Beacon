@@ -121,6 +121,8 @@ export const IPC = {
   VOICE_TURN: 'voice:turn', // renderer -> main: one spoken turn — pcm16 base64 → POST /bridge/voice via the oara integration entry (main owns base URL + bearer)
   VOICE_TURN_STREAM: 'voice:turn-stream', // renderer -> main: one spoken turn over POST /bridge/voice/stream (NDJSON) — main forwards each line as VOICE_STREAM_EVENT and resolves with the `done` envelope; falls back to /bridge/voice on 404 (older middleware)
   VOICE_STREAM_EVENT: 'voice:stream-event', // main -> renderer: one VoiceStreamEvent (transcript | segment | done | fallback) as it arrives
+  VOICE_PREVIEW: 'voice:preview', // renderer -> main: the Voice panel's preview — one sentence through POST /api/speech/speak, the joined WAV back as base64 (speech route only)
+  VOICE_ROUTE_GET: 'voice:route-get', // renderer -> main: which path voice takes ('prometheus' | 'bridge') — the retirement flag, read from the settings KV
   VAD_START: 'vad:start', // renderer -> main: open the VAD WebSocket (ws://<oara-host>:8011/vad/stream?token=…) — main holds the token
   VAD_STOP: 'vad:stop', // renderer -> main: close it
   VAD_RESET: 'vad:reset', // renderer -> main: {"type":"reset"} — drop the service's half-heard utterance (e.g. after a barge-in)
@@ -984,11 +986,18 @@ export interface BeaconBridge {
     /** DICTATION (B6): pcm16 base64 → main POSTs /bridge/transcribe. STT only — no session, no
      * turn, nothing sent. The renderer maps it via parseDictationOutcome and appends to the draft. */
     dictate(audioBase64: string): Promise<import('@shared/dictation').BridgeTranscribeResponse>
-    /** True when the oara integration is configured (present and enabled). No network: without it
-     *  the voice controls are not rendered at all. */
+    /** True when voice is available on the active route: the daemon connection on the speech
+     *  route, the oara integration (present and enabled) on the legacy bridge. No network. */
     configured(): Promise<boolean>
-    /** Checks the bridge answers; rejects with the named reason. Called before the mic, never after. */
+    /** Checks the active voice path answers; rejects with the named reason. Called before the mic, never after. */
     preflight(): Promise<boolean>
+    /** The Voice panel's preview: one sentence spoken by the daemon's CURRENT voice settings.
+     *  Speech-route only; the joined WAV comes back as base64 for an <audio> element. */
+    preview(): Promise<{ ok: true; audioBase64: string } | { ok: false; error: string }>
+    /** Which path voice takes: 'prometheus' (the speech route, default) or 'bridge' (the legacy
+     *  direct path, kept until the old voice stack is retired). Hands-free needs the oara entry
+     *  either way — its listener is the integration's. */
+    route(): Promise<import('@shared/speech-route').VoiceRoute>
   }
   /** Hands-free mode (item 8): main owns the VAD WebSocket (token in the URL); the renderer streams
    * 16 kHz float32 chunks and receives speech_start / speech_end{audio} events. */

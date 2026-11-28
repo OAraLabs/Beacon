@@ -8,6 +8,7 @@ import type {
   VitalsPayload
 } from '@shared/integrations'
 import { asBrowser, asControls, asEvents, asVitals, isAuthFailure, isSupportedViewType } from '@shared/integrations'
+import { VoiceSection } from './VoiceSection'
 
 // Integrations — the GENERIC control-surface tab (contract v0.1). Every view
 // here renders purely from manifest + wire schemas; there is deliberately no
@@ -394,6 +395,10 @@ export function IntegrationsPanel() {
       </div>
       <div style={{ ...body, flexDirection: 'column', overflowY: 'auto' }}>
         <div style={{ padding: '12px 14px 0', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {/* Beacon's own voice through Prometheus — not an integration entry (the contract below
+              renders OTHER apps from their manifests). Above the connector list: it is the voice
+              the composer uses, and its health belongs where the oara entry's health shows. */}
+          <VoiceSection />
           {statuses !== null && statuses.length > 0 ? (
             <div style={summaryBar(unhealthy > 0)} data-testid="integrations-summary">
               <span style={badge(unhealthy > 0 ? 'var(--lapis)' : 'var(--online)')} />

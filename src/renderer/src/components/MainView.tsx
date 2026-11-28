@@ -700,6 +700,10 @@ export function MainView() {
    * Integrations takes effect without a restart. A failed read counts as not configured.
    */
   const [voiceConfigured, setVoiceConfigured] = useState(false)
+  /** Hands-free's listener is the oara integration's VAD socket on BOTH routes (detecting speech
+   *  stays device-side per the speech-route design), so the Voice segment additionally needs that
+   *  entry when turns go through Prometheus. Dictation does not — it is STT only. */
+  const [handsFreeReady, setHandsFreeReady] = useState(false)
   useEffect(() => {
     const b = window.beacon
     if (!b) return
@@ -709,6 +713,17 @@ export function MainView() {
         (yes) => live && setVoiceConfigured(yes === true),
         () => live && setVoiceConfigured(false)
       )
+      void Promise.all([
+        b.voice.route().catch(() => 'prometheus' as const),
+        b.integrations.status().catch(() => []),
+        b.voice.configured().catch(() => false)
+      ]).then(([route, statuses, configured]) => {
+        if (!live) return
+        const oara = statuses.some((s) => s.entry.id === 'oara' && s.entry.enabled)
+        // bridge: the oara entry IS the voice path. prometheus: turns need the daemon connection
+        // (configured), hands-free needs the entry's listener on top.
+        setHandsFreeReady(route === 'bridge' ? oara : oara && configured === true)
+      })
     }
     read()
     window.addEventListener('focus', read)
@@ -1740,10 +1755,11 @@ export function MainView() {
     }))
   ]
 
-  // The voice controls exist only when OAra Voice is configured, or while one is running, so a
+  // The voice controls exist only when voice is configured, or while one is running, so a
   // recording or a hands-free session can always be stopped from the control that started it.
   // An absent handler is what hides a control (AgentChatToggle, ChatHome and ChatShell all read it).
-  const voiceOffered = voiceConfigured || handsFreePhase !== 'off'
+  // Hands-free additionally needs the oara entry's VAD listener (handsFreeReady above).
+  const voiceOffered = handsFreeReady || handsFreePhase !== 'off'
   const dictationOffered = voiceConfigured || dictateState !== 'idle'
 
   return (

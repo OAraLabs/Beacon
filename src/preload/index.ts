@@ -136,7 +136,9 @@ const api: BeaconBridge = {
     },
     dictate: (audioBase64: string) => ipcRenderer.invoke(IPC.VOICE_DICTATE, { audioBase64 }),
     configured: () => ipcRenderer.invoke(IPC.VOICE_CONFIGURED),
-    preflight: () => ipcRenderer.invoke(IPC.VOICE_PREFLIGHT)
+    preflight: () => ipcRenderer.invoke(IPC.VOICE_PREFLIGHT),
+    preview: () => ipcRenderer.invoke(IPC.VOICE_PREVIEW),
+    route: () => ipcRenderer.invoke(IPC.VOICE_ROUTE_GET)
   },
   vad: {
     start: () => ipcRenderer.invoke(IPC.VAD_START),
