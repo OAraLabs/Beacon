@@ -6,6 +6,7 @@ import {
   parseVoiceSettings,
   settingsPutBody,
   settingsReach,
+  SPEECH_SETTINGS_PATH,
   settingsRefusal,
   rangeSteps,
   halfHealthLabel,
@@ -127,7 +128,7 @@ export function VoiceSection() {
 
   // A 404 is the honest "not on this Prometheus yet" state and a 403 "only the owner", not errors to retry forever.
   const loadSettings = useCallback((): void => {
-    void b.daemon.get('/api/speech/settings').then(
+    void b.daemon.get(SPEECH_SETTINGS_PATH).then(
       (raw) => {
         const v = parseVoiceSettings(raw)
         setSettings(v)
@@ -158,7 +159,7 @@ export function VoiceSection() {
   const save = useCallback((field: VoiceSettingField, value: string | number): void => {
     setSaveErr(null)
     setSaving(true)
-    void b.daemon.write('/api/speech/settings', settingsPutBody(field, value), 'PUT').then(
+    void b.daemon.write(SPEECH_SETTINGS_PATH, settingsPutBody(field, value), 'PUT').then(
       (raw) => {
         setSaving(false)
         const v = parseVoiceSettings(raw)
@@ -260,6 +261,14 @@ export function VoiceSection() {
       {reach === 'owner_only' ? (
         <div style={dim} data-testid="voice-settings-owner-only">
           Only the owner of this Prometheus can see or change its voice settings. Health and the preview work here.
+        </div>
+      ) : null}
+      {reach !== null && !(reach === 'ok' && settings) ? (
+        <div style={rowStyle}>
+          <span style={labelStyle}>Current voice</span>
+          <button style={btn(previewing || route !== 'prometheus')} disabled={previewing || route !== 'prometheus'} onClick={preview} data-testid="voice-preview">
+            {previewing ? 'Speaking…' : 'Preview'}
+          </button>
         </div>
       ) : null}
       {reach === 'error' && readErr ? <div style={{ color: 'var(--c-err-text)', fontSize: 12 }} data-testid="voice-settings-error">{readErr}</div> : null}

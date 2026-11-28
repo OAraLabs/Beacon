@@ -40,6 +40,7 @@ import {
   VOICE_PREVIEW_TEXT,
   type SpeechLine
 } from '@shared/speech-route'
+import { httpStatusFromError } from '@shared/daemon-api'
 import type { ConnectionManager } from './connection'
 import type { CacheService } from './cache/service'
 
@@ -168,35 +169,36 @@ export async function speechTurnStream(
     //    first send (cache.send → POST /api/chat/send creates it); a 404 on the stream means it
     //    does not exist YET, so send first and open after — safe on a first turn because the
     //    stream then binds to the running reply from its first word.
+    //    A stream the route will not open (503: the voice box is down; 429: too many streams) does
+    //    NOT stop the turn: the words still go to the agent, and the reply is read in the chat.
+    const replyPath = `/api/sessions/${encodeURIComponent(VOICE_SESSION_ID)}/speech?wait=120`
     let stream: Response | null = null
+    let unspoken: string | null = null
+    let firstTurn = false
     try {
-      stream = await conn.openSpeechStream(
-        `/api/sessions/${encodeURIComponent(VOICE_SESSION_ID)}/speech?wait=120`,
-        { signal: controller.signal }
-      )
+      stream = await conn.openSpeechStream(replyPath, { signal: controller.signal })
     } catch (err) {
-      if (!/\bHTTP 404\b/.test(err instanceof Error ? err.message : String(err))) throw err
-      // 404 = the session does not exist yet (first turn). The send below creates it.
+      const status = httpStatusFromError(err)
+      if (status === 404) firstTurn = true // the session does not exist yet; the send below creates it
+      else if ((unspoken = unspokenReason(status)) === null) throw err
     }
     const cache = deps.getCache()
-    if (!cache) {
-      controller.abort()
-      throw new Error('voice: no local cache — the transcript cannot be sent')
-    }
+    if (!cache) throw new Error('voice: no local cache — the transcript cannot be sent')
     const sent = await cache.send({ sessionId: VOICE_SESSION_ID, message: transcript })
-    if (sent.status === 'not-connected') {
-      controller.abort()
-      throw new Error(`voice: the transcript was not sent${sent.error ? ` — ${sent.error}` : ''}`)
-    }
-    if (!stream) {
-      stream = await conn.openSpeechStream(
-        `/api/sessions/${encodeURIComponent(VOICE_SESSION_ID)}/speech?wait=120`,
-        { signal: controller.signal }
-      )
+    const failed = sendFailure(sent)
+    if (failed) throw new Error(`voice: ${failed}`)
+    if (firstTurn) {
+      try {
+        stream = await conn.openSpeechStream(replyPath, { signal: controller.signal })
+      } catch (err) {
+        if ((unspoken = unspokenReason(httpStatusFromError(err))) === null) throw err
+      }
     }
 
     // 4. Phrases play as they arrive; done maps to the envelope the renderer already knows.
-    const { done, spokeAny, full } = await drainSpeechStream(stream, emit)
+    const { done, spokeAny, full } = stream
+      ? await drainSpeechStream(stream, emit)
+      : { done: { type: 'done' as const, reason: 'unavailable', message: unspoken ?? undefined }, spokeAny: false, full: '' }
     const envelope = speechDoneToEnvelope(done, { transcript, full, spokeAny })
     emit({
       type: 'done',
@@ -211,6 +213,28 @@ export async function speechTurnStream(
     clearTimeout(timer)
     controller.abort() // a stream still open when the turn ends is closed — the daemon stops synthesising
   }
+}
+
+/** Why the reply stream would not open, when that is no reason to stop the turn: the transcript is
+ *  still sent, and the reply is in the chat. null: any other failure, which is the turn's. */
+export function unspokenReason(status: number | null): string | null {
+  if (status === 503) return 'the voice box is not answering, so the reply was not spoken — it is in the chat'
+  if (status === 429) return 'too many voice replies are being spoken at once, so this one was not — it is in the chat'
+  return null
+}
+
+/** A send that did not reach Prometheus now, in words; null when it did. The cache answers 'queued'
+ *  (kept for the next reconnect, with `error` when it failed while connected), 'refused' or
+ *  'not-connected'; only Prometheus's own answer means sent. The words are not lost: a queued
+ *  message goes when Prometheus is back, like a typed one, but no reply is coming for this turn. */
+export function sendFailure(sent: { status: string; error?: string }): string | null {
+  if (sent.status === 'queued') {
+    return sent.error
+      ? `your words did not reach Prometheus (${sent.error}); they are kept and go when it answers again`
+      : 'Prometheus is not reachable right now; your words are kept and go when it is'
+  }
+  if (sent.status === 'refused' || sent.status === 'not-connected') return `your words were not sent${sent.error ? ` — ${sent.error}` : ''}`
+  return null
 }
 
 /** The voice preview: POST /api/speech/speak with one sentence, collect the phrases, return the
@@ -258,12 +282,30 @@ export function joinWavs(wavs: Buffer[]): Buffer {
     }
     return w.subarray(44) // no data chunk found: the canonical 44-byte header is the best guess
   }
+  const fmtOf = (w: Buffer): Buffer | null => {
+    let off = 12
+    while (off + 8 <= w.length) {
+      const id = w.toString('ascii', off, off + 4)
+      const size = w.readUInt32LE(off + 4)
+      if (id === 'fmt ') return w.subarray(off + 8, off + 8 + Math.min(size, 16))
+      off += 8 + size + (size % 2)
+    }
+    return null
+  }
   const first = wavs[0]
   const data = wavs.map(dataOf)
   const total = data.reduce((n, d) => n + d.length, 0)
   const out = Buffer.alloc(44 + total)
-  first.copy(out, 0, 0, 44) // the first phrase's header: same format for every phrase
+  // A canonical header (RIFF, a 16-byte fmt, data) carrying the first phrase's format: every phrase
+  // is the box's one format. Built, not copied, so a phrase with extra chunks before data stays valid.
+  const fmt = fmtOf(first)
+  out.write('RIFF', 0, 'ascii')
   out.writeUInt32LE(36 + total, 4)
+  out.write('WAVEfmt ', 8, 'ascii')
+  out.writeUInt32LE(16, 16)
+  if (fmt && fmt.length === 16) fmt.copy(out, 20)
+  else first.copy(out, 20, 20, 36)
+  out.write('data', 36, 'ascii')
   out.writeUInt32LE(total, 40)
   let off = 44
   for (const d of data) {

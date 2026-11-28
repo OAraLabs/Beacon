@@ -39,7 +39,7 @@ import {
   VOICE_PREVIEW_TEXT
 } from '@shared/speech-route'
 import { parseVoiceOutcome } from '@shared/voice'
-import { joinWavs } from './speech-voice'
+import { joinWavs, sendFailure, unspokenReason } from './speech-voice'
 
 let failures = 0
 let checks = 0
@@ -166,6 +166,14 @@ console.log('\n[smoke] === 5. health and settings ===')
   const fields: VoiceSettingField[] = ['stt_model', 'tts_engine', 'voice', 'speed', 'vad_sensitivity', 'silence_gate_rms']
   const ui = readFileSync('src/renderer/src/components/VoiceSection.tsx', 'utf8')
   check(fields.every((f) => ui.includes(`save('${f}'`)) && !ui.includes('box_address') && !ui.includes("'silence_threshold'"), 'the panel sends only the field names PR 970 accepts, and never the box address')
+  const warned = parseVoiceSettings({ ...fixture, warnings: [{ code: 'push_failed', message: 'the voice did not reach the box' }, 'plain'] })
+  check(warned !== null && warned.warnings.join('|') === 'the voice did not reach the box|plain', 'the route’s {code, message} warnings are read, so a change that did not reach the box is said')
+  check(sendFailure({ status: 'sent' }) === null && sendFailure({ status: 'queued', error: 'HTTP 503' })!.includes('did not reach') && sendFailure({ status: 'queued' })!.includes('not reachable') && sendFailure({ status: 'refused', error: 'x' })!.includes('not sent') && sendFailure({ status: 'not-connected' }) !== null, 'a voice turn whose words were only queued or refused ends with that, not as a finished reply')
+  check(unspokenReason(503)!.includes('in the chat') && unspokenReason(429)!.includes('in the chat') && unspokenReason(500) === null && unspokenReason(401) === null, 'a reply stream refused for a down voice box or too many streams does not stop the words being sent')
+  const voiceSrc = readFileSync('src/main/speech-voice.ts', 'utf8')
+  const turn = voiceSrc.slice(voiceSrc.indexOf('export async function speechTurnStream'), voiceSrc.indexOf('export function unspokenReason'))
+  check(turn.indexOf('unspokenReason(') < turn.indexOf('cache.send(') && /const failed = sendFailure\(sent\)\s*\n\s*if \(failed\) throw/.test(turn), 'the turn reads the send’s answer and survives a refused stream before sending')
+  check(readFileSync('src/main/connection/rest.ts', 'utf8').split('SPEECH_SETTINGS_PATH) ? 30_000').length === 3, 'the settings read and write wait longer than the 8 s other panels get')
   check(SPEED_PRESETS.includes(1) && GATE_PRESETS.length > 0 && VOICE_PREVIEW_TEXT.length > 10, 'the fallback steps and the preview sentence exist')
 }
 
@@ -192,6 +200,7 @@ console.log('\n[smoke] === 6. joinWavs ===')
   extra.writeUInt32LE(extra.length - 8, 4)
   const j2 = joinWavs([extra, mk([1])])
   check(j2.subarray(44).join(',') === '7,8,1', 'extra RIFF chunks are walked, not swallowed as audio', j2.subarray(44).join(','))
+  check(j2.toString('ascii', 36, 40) === 'data' && j2.readUInt32LE(40) === j2.length - 44 && j2.toString('ascii', 12, 16) === 'fmt ', 'the joined header is canonical even when the first phrase had extra chunks')
   check(joinWavs([mk([4, 2])]).subarray(44).join(',') === '4,2', 'a single phrase passes through')
 }
 

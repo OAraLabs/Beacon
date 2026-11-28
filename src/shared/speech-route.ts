@@ -231,6 +231,9 @@ export function halfHealthLabel(h: SpeechHalfHealth): string {
  * The box's address (`box.address`) and the key's env name are in the answer for the operator; the panel shows
  * neither, so neither is read here.
  */
+/** The settings route; a read or write of it waits longer than other panels' (it asks the voice box first). */
+export const SPEECH_SETTINGS_PATH = '/api/speech/settings'
+
 export interface VoiceSettingsView {
   /** Either half is set up on the daemon. */
   configured: boolean
@@ -266,6 +269,12 @@ const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : nul
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
 const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && !!x) : [])
+
+/** The route's warnings are `{code, message}`; a bare string is taken too. The message is what a person reads. */
+function warningList(v: unknown): string[] {
+  if (!Array.isArray(v)) return []
+  return v.map((w) => (typeof w === 'string' ? w : str(obj(w).message) ?? str(obj(w).code))).filter((x): x is string => !!x)
+}
 
 function range(v: unknown): NumRange | null {
   const m = obj(v)
@@ -315,7 +324,7 @@ export function parseVoiceSettings(raw: unknown): VoiceSettingsView | null {
     gateRange: range(options.silence_gate_rms),
     discovery: discovery === 'live' || discovery === 'unavailable' ? discovery : null,
     pending: m.pending === true,
-    warnings: strList(m.warnings)
+    warnings: warningList(m.warnings)
   }
 }
 
