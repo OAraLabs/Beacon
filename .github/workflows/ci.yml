@@ -76,16 +76,16 @@ jobs:
           node-version: 20
           cache: npm
 
-      # `npm ci`, not `npm install`: the lockfile is the contract, and a resolved
-      # tree that drifted from it is a different codebase than the one reviewed.
-      # This matters here specifically — node-pty is a native module built by a
-      # postinstall script, and a node_modules tree that predates the dependency
-      # fails typecheck with "Cannot find module 'node-pty'" while looking healthy.
       # Nothing tracked under .claude/ (an agent's private notes and settings), and no private name, machine name or
       # home path in any tracked file. The names are known to the script only by digest (scripts/check_tracked_files.py).
       - name: Tracked files (nothing under .claude/, no private name)
         run: python3 scripts/check_tracked_files.py
 
+      # `npm ci`, not `npm install`: the lockfile is the contract, and a resolved
+      # tree that drifted from it is a different codebase than the one reviewed.
+      # This matters here specifically — node-pty is a native module built by a
+      # postinstall script, and a node_modules tree that predates the dependency
+      # fails typecheck with "Cannot find module 'node-pty'" while looking healthy.
       - name: Install dependencies
         run: npm ci
 

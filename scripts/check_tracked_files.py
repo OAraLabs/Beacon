@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Fail when the repository tracks what it must not: anything under a ``.claude/`` folder, or a private name.
 
-Run by CI (the ``quality`` job) and usable by hand: ``python scripts/check_tracked_files.py [ROOT]``. Exit 0 when
+Run by CI (the ``verify`` job) and usable by hand: ``python scripts/check_tracked_files.py [ROOT]``. Exit 0 when
 clean, 1 with one line per finding otherwise.
 
 * **No tracked file under ``.claude/``**, at the top or in any subfolder: that folder holds a coding agent's private
   notes, worktrees and settings, and is ignored on purpose.
 * **No private name, machine name or home path** in any tracked file. The names are not written here: the check knows
-  each only as the SHA-256 of its lowercased text, so the repository never names what it guards against, and the list
-  can grow the same way. Three kinds, all matched in any case:
+  each only as the SHA-256 of its lowercased text, so the repository does not spell out what it guards against, and
+  the list can grow the same way. A digest hides a name from a reader, not from a search: a short name can be found
+  from its digest by trying candidates. Three kinds, all matched in any case:
 
   - a **word** is found anywhere inside a run of letters (so inside a longer word, a path, an identifier or a domain);
   - a **phrase** is two whole words with only whitespace between them;
