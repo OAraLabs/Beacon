@@ -38,6 +38,14 @@ import {
   speechDoneToEnvelope,
   wrapPcm16Wav,
   VOICE_PREVIEW_TEXT,
+  SPEECH_BACKENDS_PATH,
+  backendCustomBody,
+  customEngineProblem,
+  parseSpeechBackends,
+  scrubBackendsView,
+  scrubKey,
+  type SpeechBackendsView,
+  type SpeechHalf,
   type SpeechLine
 } from '@shared/speech-route'
 import { httpStatusFromError } from '@shared/daemon-api'
@@ -174,6 +182,8 @@ export async function speechTurnStream(
     const replyPath = `/api/sessions/${encodeURIComponent(VOICE_SESSION_ID)}/speech?wait=120`
     let stream: Response | null = null
     let unspoken: string | null = null
+    /** The stream was refused because the voice box is down (503), not for being busy (429). */
+    let boxDown = false
     let firstTurn = false
     try {
       stream = await conn.openSpeechStream(replyPath, { signal: controller.signal })
@@ -181,6 +191,7 @@ export async function speechTurnStream(
       const status = httpStatusFromError(err)
       if (status === 404) firstTurn = true // the session does not exist yet; the send below creates it
       else if ((unspoken = unspokenReason(status)) === null) throw err
+      else boxDown = status === 503
     }
     const cache = deps.getCache()
     if (!cache) throw new Error('voice: no local cache — the transcript cannot be sent')
@@ -191,7 +202,9 @@ export async function speechTurnStream(
       try {
         stream = await conn.openSpeechStream(replyPath, { signal: controller.signal })
       } catch (err) {
-        if ((unspoken = unspokenReason(httpStatusFromError(err))) === null) throw err
+        const status = httpStatusFromError(err)
+        if ((unspoken = unspokenReason(status)) === null) throw err
+        boxDown = status === 503
       }
     }
 
@@ -206,13 +219,23 @@ export async function speechTurnStream(
       transcript,
       speak: envelope.speak,
       full: envelope.full,
-      audio_error: envelope.audio_error ?? null
+      audio_error: envelope.audio_error ?? null,
+      // Nothing was spoken because the voice box is down: the renderer may read the reply with the device's own voice
+      // (Voice panel → Fallback). A box that failed mid-reply already spoke part of it, and is said, not re-read.
+      ...(ttsUnavailable({ opened: stream !== null, boxDown }, done, spokeAny) ? { tts_unavailable: true } : {})
     })
     return envelope
   } finally {
     clearTimeout(timer)
     controller.abort() // a stream still open when the turn ends is closed — the daemon stops synthesising
   }
+}
+
+/** Whether a turn ended with nothing spoken because the voice box is down: its stream was refused with 503 (not a 429,
+ *  which is a busy daemon), or the stream it did open ended `unavailable` before a single phrase. */
+export function ttsUnavailable(stream: { opened: boolean; boxDown: boolean }, done: Extract<SpeechLine, { type: 'done' }>, spokeAny: boolean): boolean {
+  if (spokeAny) return false
+  return stream.opened ? done.reason === 'unavailable' : stream.boxDown
 }
 
 /** Why the reply stream would not open, when that is no reason to stop the turn: the transcript is
@@ -313,4 +336,38 @@ export function joinWavs(wavs: Buffer[]): Buffer {
     off += d.length
   }
   return out
+}
+
+/** What adding a custom engine came to. Never the key: a success answers with the engines as the panel draws them
+ *  (no address, no key), a refusal with the daemon's words with every copy of the key taken out. */
+export type BackendAddResult = { ok: true; backends: SpeechBackendsView | null } | { ok: false; error: string; status: number | null }
+
+/**
+ * Add a custom speech engine (Voice panel → Engines → Add custom): PUT /api/speech/backends with the address, model
+ * and key. The ONE path the key travels: renderer → this handler → the daemon, once. It is not logged, not kept, and
+ * not echoed: the answer handed back is parsed here first (parseSpeechBackends reads no address or key), and an error
+ * is scrubbed of the key before it crosses back to the renderer, because rest.ts quotes the daemon's answer in its
+ * errors and a server that repeats what it was sent would otherwise put the key on screen. The engines it answers with
+ * are scrubbed too: a label or a down reason is the daemon's free text.
+ */
+export async function speechBackendAdd(deps: SpeechVoiceDeps, args: unknown): Promise<BackendAddResult> {
+  const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>
+  const half: SpeechHalf | null = a.half === 'stt' || a.half === 'tts' ? a.half : null
+  const input = {
+    label: typeof a.label === 'string' ? a.label : '',
+    url: typeof a.url === 'string' ? a.url : '',
+    model: typeof a.model === 'string' ? a.model : '',
+    key: typeof a.key === 'string' ? a.key : ''
+  }
+  if (!half) return { ok: false, error: 'say which half the engine is for (speech-to-text or text-to-speech)', status: null }
+  const problem = customEngineProblem(input)
+  if (problem) return { ok: false, error: problem, status: null }
+  try {
+    const conn = connected(deps)
+    const answer = await conn.writeDaemon(SPEECH_BACKENDS_PATH, backendCustomBody(half, input), 'PUT')
+    return { ok: true, backends: scrubBackendsView(parseSpeechBackends(answer), input.key) }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    return { ok: false, error: scrubKey(msg, input.key), status: httpStatusFromError(msg) }
+  }
 }

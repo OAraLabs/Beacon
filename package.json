@@ -57,6 +57,7 @@
     "smoke:approval-arguments": "ELECTRON_RUN_AS_NODE=1 electron out/main/approval-arguments-smoke.js",
     "smoke:voice": "ELECTRON_RUN_AS_NODE=1 electron out/main/voice-smoke.js",
     "smoke:speech-route": "ELECTRON_RUN_AS_NODE=1 electron out/main/speech-route-smoke.js",
+    "smoke:voice-prefs": "ELECTRON_RUN_AS_NODE=1 electron out/main/voice-prefs-smoke.js",
     "smoke:voice-stream": "ELECTRON_RUN_AS_NODE=1 electron out/main/voice-stream-smoke.js",
     "smoke:hands-free": "ELECTRON_RUN_AS_NODE=1 electron out/main/hands-free-smoke.js",
     "smoke:search": "ELECTRON_RUN_AS_NODE=1 electron out/main/search-smoke.js",

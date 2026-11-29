@@ -34,12 +34,25 @@ import {
   rangeSteps,
   VAD_PRESETS,
   GATE_PRESETS,
-  type VoiceSettingField,
   SPEED_PRESETS,
-  VOICE_PREVIEW_TEXT
+  VOICE_PREVIEW_TEXT,
+  parseSpeechBackends,
+  parseEngineTest,
+  backendSelectBody,
+  backendCustomBody,
+  customEngineProblem,
+  scrubKey,
+  scrubBackendsView,
+  carriesCustomEngine,
+  unavailableReason,
+  errorBody,
+  refusalErrorCode,
+  isSlowSpeechPath,
+  SPEECH_BACKENDS_PATH,
+  SPEECH_SETTINGS_PATH
 } from '@shared/speech-route'
 import { parseVoiceOutcome } from '@shared/voice'
-import { joinWavs, sendFailure, unspokenReason } from './speech-voice'
+import { joinWavs, sendFailure, unspokenReason, ttsUnavailable } from './speech-voice'
 
 let failures = 0
 let checks = 0
@@ -145,7 +158,7 @@ console.log('\n[smoke] === 5. health and settings ===')
   const fixture = JSON.parse(readFileSync('scripts/fixtures/speech-settings.json', 'utf8'))
   const s = parseVoiceSettings(fixture)
   check(s !== null && s.configured && s.sttModel === 'large-v3-turbo' && s.sttTier === 'gpu' && s.ttsEngine === 'kokoro', 'the STT and TTS halves parse from their own objects')
-  check(s !== null && s.voice === 'af_heart' && s.speed === 1 && s.vadSensitivity === 0.5 && s.silenceGateRms === 32, 'voice, speed, VAD sensitivity and the silence gate parse')
+  check(s !== null && s.voice === 'af_heart' && s.speed === 1 && s.sensitivity === 0.5 && s.silenceGateRms === 32, 'voice, speed, VAD sensitivity and the silence gate parse')
   check(s !== null && s.sttModels.map((m) => `${m.id}:${m.tier}`).join(',') === 'base:cpu,small:cpu,large-v3-turbo:gpu', 'each STT model keeps its tier')
   check(s !== null && s.ttsEngines.length === 3 && s.ttsEngines[0].available && !s.ttsEngines[1].available && s.ttsEngines[1].reason === 'not installed', 'an engine the box cannot run is listed as not available, with its reason')
   check(s !== null && s.voices.length === 3 && s.discovery === 'live' && !s.pending && s.warnings.length === 0, 'voices, discovery and the pending flag parse')
@@ -162,10 +175,30 @@ console.log('\n[smoke] === 5. health and settings ===')
   check(parseVoiceSettings({}) === null && parseVoiceSettings(null) === null && parseVoiceSettings({ error: 'not_found' }) === null && parseVoiceSettings([]) === null, 'a body that is not the settings answer → null')
   check(settingsReach(404) === 'absent' && settingsReach(405) === 'absent' && settingsReach(403) === 'owner_only' && settingsReach(500) === 'error' && settingsReach(null) === 'error', 'a 404 is "not on this Prometheus yet", a 403 "only the owner"')
   check(settingsRefusal('{"error":"tier_change","detail":"large-v3-turbo runs in the gpu profile"}') === 'large-v3-turbo runs in the gpu profile' && settingsRefusal('{"error":"bad_speed"}') === 'bad_speed' && settingsRefusal('nope') === null, 'a refusal is shown in the route’s own words')
-  check(Object.keys(settingsPutBody('voice', 'af_bella')).length === 1 && settingsPutBody('speed', 1.25).speed === 1.25, 'a PUT carries ONLY the changed field')
-  const fields: VoiceSettingField[] = ['stt_model', 'tts_engine', 'voice', 'speed', 'vad_sensitivity', 'silence_gate_rms']
+  check(Object.keys(settingsPutBody(s!, 'voice', 'af_bella')!).length === 1 && settingsPutBody(s!, 'speed', 1.25)!.speed === 1.25, 'a PUT carries ONLY the changed field')
+  check(settingsPutBody(s!, 'sensitivity', 0.4)!.vad_sensitivity === 0.4 && settingsPutBody(s!, 'silenceGate', 64)!.silence_gate_rms === 64, 'the nested shape (PR 970) names sensitivity vad_sensitivity and has the RMS gate')
   const ui = readFileSync('src/renderer/src/components/VoiceSection.tsx', 'utf8')
-  check(fields.every((f) => ui.includes(`save('${f}'`)) && !ui.includes('box_address') && !ui.includes("'silence_threshold'"), 'the panel sends only the field names PR 970 accepts, and never the box address')
+  check(!ui.includes('box_address') && !/save\('(stt_model|tts_engine|vad_sensitivity|silence_threshold|silence_gate_rms)'/.test(ui), 'the panel saves by control, never by a wire field name, and never the box address')
+
+  // The flat shape: Prometheus PR 977 (merged), docs/design/speech-route.md §11.
+  const flat = parseVoiceSettings(JSON.parse(readFileSync('scripts/fixtures/speech-settings-flat.json', 'utf8')))
+  check(flat !== null && flat.shape === 'flat' && flat.configured && flat.sttModel === 'large-v3-turbo' && flat.ttsEngine === 'kokoro' && flat.voice === 'af_heart' && flat.speed === 1 && flat.sensitivity === 0.5, 'the flat shape (PR 977) parses from `current`')
+  check(flat !== null && flat.voices.length === 3 && flat.sttModels[0].id === 'large-v3-turbo' && flat.ttsEngines[0].id === 'kokoro' && flat.speedRange?.max === 2 && flat.sensitivityRange?.min === 0.1, 'the flat options parse: plain lists and ranges')
+  check(flat !== null && flat.fixed.join() === 'sttModel' && flat.wire.silenceGate === undefined && flat.silenceGateRms === null, '`fixed` marks the STT model; a flat answer without the RMS gate key does not draw that control')
+  check(settingsPutBody(flat!, 'sensitivity', 0.3)!.silence_threshold === 0.3 && settingsPutBody(flat!, 'silenceGate', 64) === null, 'the flat shape names sensitivity silence_threshold; a control it lacks has no PUT at all')
+  const gated = parseVoiceSettings({ version: 1, current: { stt_model: 'base', tts_engine: 'kokoro', voice: 'v', speed: 1, silence_threshold: 0.5, silence_gate_rms: 32 }, options: { silence_gate_rms: { min: 0, max: 1000 } }, fixed: [] })
+  check(gated !== null && gated.silenceGateRms === 32 && gated.gateRange?.max === 1000 && settingsPutBody(gated, 'silenceGate', 64)!.silence_gate_rms === 64, 'the flat RMS gate (Prometheus PR 978) parses and is sent by its own name')
+  const gateNull = parseVoiceSettings({ version: 1, current: { voice: 'v', silence_gate_rms: null }, options: {}, fixed: [] })
+  check(gateNull !== null && gateNull.wire.silenceGate === 'silence_gate_rms' && gateNull.silenceGateRms === null, 'the RMS gate is drawn whenever `current` has the key, null included')
+  const nulls = parseVoiceSettings({ version: 1, current: { stt_model: 'base', tts_engine: 'kokoro', voice: 'af_heart', speed: null, silence_threshold: null }, options: { voices: [] }, fixed: [] })
+  check(nulls !== null && nulls.wire.speed === undefined && nulls.wire.sensitivity === undefined && nulls.wire.voice === 'voice', 'the route sends every key, null for one the box lacks: a null value means that control is not drawn')
+  check(settingsReach(503, 'speech_unavailable', 'not_configured') === 'not_configured' && settingsReach(503, 'speech_unavailable', 'unreachable') === 'down' && unavailableReason('{"error":"speech_unavailable","voice":"not_configured","message":"m"}') === 'not_configured', 'a 503 for no voice box says so, not "not answering"')
+  check(settingsRefusal('{"error":"speech_unavailable","voice":"unreachable","message":"The voice box is not answering."}') === 'The voice box is not answering.', 'a 503 refusal is shown in its message, not its code')
+  const partial = parseVoiceSettings({ version: 1, current: { voice: 'af_heart', speed: 1 }, options: null, fixed: [] })
+  check(partial !== null && partial.wire.voice === 'voice' && partial.wire.sensitivity === undefined && partial.discovery === 'unavailable', 'a flat answer that lacks a field leaves that control out (feature detection by field)')
+  check(settingsReach(403, 'remote_box') === 'remote_box' && settingsReach(403, 'operator_only') === 'owner_only' && settingsReach(501) === 'unsupported' && settingsReach(503) === 'down', 'a remote box, a box with no settings API and a down box each get their own line')
+  const thrown = new Error('HTTP 403: GET /api/speech/settings — {"error":"remote_box","detail":"the voice box is on another computer"}')
+  check(refusalErrorCode(errorBody(thrown)) === 'remote_box' && errorBody(new Error('HTTP 404: GET /x')) === '', 'the refusal code is read from the body a thrown daemon error carries')
   const warned = parseVoiceSettings({ ...fixture, warnings: [{ code: 'push_failed', message: 'the voice did not reach the box' }, 'plain'] })
   check(warned !== null && warned.warnings.join('|') === 'the voice did not reach the box|plain', 'the route’s {code, message} warnings are read, so a change that did not reach the box is said')
   check(sendFailure({ status: 'sent' }) === null && sendFailure({ status: 'queued', error: 'HTTP 503' })!.includes('did not reach') && sendFailure({ status: 'queued' })!.includes('not reachable') && sendFailure({ status: 'refused', error: 'x' })!.includes('not sent') && sendFailure({ status: 'not-connected' }) !== null, 'a voice turn whose words were only queued or refused ends with that, not as a finished reply')
@@ -173,8 +206,59 @@ console.log('\n[smoke] === 5. health and settings ===')
   const voiceSrc = readFileSync('src/main/speech-voice.ts', 'utf8')
   const turn = voiceSrc.slice(voiceSrc.indexOf('export async function speechTurnStream'), voiceSrc.indexOf('export function unspokenReason'))
   check(turn.indexOf('unspokenReason(') < turn.indexOf('cache.send(') && /const failed = sendFailure\(sent\)\s*\n\s*if \(failed\) throw/.test(turn), 'the turn reads the send’s answer and survives a refused stream before sending')
-  check(readFileSync('src/main/connection/rest.ts', 'utf8').split('SPEECH_SETTINGS_PATH) ? 30_000').length === 3, 'the settings read and write wait longer than the 8 s other panels get')
+  check(readFileSync('src/main/connection/rest.ts', 'utf8').split('isSlowSpeechPath(path) ? 30_000').length === 3 && isSlowSpeechPath(SPEECH_SETTINGS_PATH) && isSlowSpeechPath(`${SPEECH_BACKENDS_PATH}/test`) && !isSlowSpeechPath('/api/speech'), 'the settings and engines reads and writes wait longer than the 8 s other panels get')
+  const done = (reason: string): { type: 'done'; reason: string } => ({ type: 'done', reason })
+  check(ttsUnavailable({ opened: false, boxDown: true }, done('unavailable'), false) && !ttsUnavailable({ opened: false, boxDown: false }, done('unavailable'), false), 'a stream refused for a down box (503) may fall back to the device voice; a busy daemon (429) may not')
+  check(ttsUnavailable({ opened: true, boxDown: false }, done('unavailable'), false) && !ttsUnavailable({ opened: true, boxDown: false }, done('unavailable'), true) && !ttsUnavailable({ opened: true, boxDown: false }, done('complete'), false), 'a stream that ended unavailable before any phrase may fall back; one that spoke part of the reply may not')
   check(SPEED_PRESETS.includes(1) && GATE_PRESETS.length > 0 && VOICE_PREVIEW_TEXT.length > 10, 'the fallback steps and the preview sentence exist')
+}
+
+// ── 5b. the engines (PROVISIONAL /api/speech/backends) ────────────────────────────────────
+console.log('\n[smoke] === 5b. engines (provisional) ===')
+{
+  const fx = JSON.parse(readFileSync('scripts/fixtures/speech-backends.json', 'utf8'))
+  const v = parseSpeechBackends(fx)
+  check(v !== null && v.stt.current === 'whisper-local' && v.stt.canAddCustom && !v.tts.canAddCustom, 'each half has its current engine and whether a custom one may be added')
+  check(v !== null && v.stt.engines.length === 2 && v.stt.engines[1].kind === 'custom' && v.stt.engines[1].keySet && v.stt.engines[1].state === 'down' && v.stt.engines[1].reason === 'not answering', 'a custom engine parses with its label, model, key_set and state')
+  check(v !== null && v.tts.engines.length === 1 && v.tts.engines[0].state === 'unknown', 'an engine with a bad id is dropped; one with no state is unknown, not healthy')
+  const drawn = JSON.stringify(v)
+  check(!drawn.includes('sk-fixture') && !drawn.includes('127.0.0.1') && !drawn.includes('9100') && !drawn.includes('"url"') && !drawn.includes('"key"'), 'an engine\'s address and key are NEVER carried into what the panel draws, even when the answer has them')
+  check(parseSpeechBackends(null) === null && parseSpeechBackends({}) === null && parseSpeechBackends({ error: 'not_found' }) === null && parseSpeechBackends([]) === null, 'a body that is not the engines answer → null')
+  check(JSON.stringify(backendSelectBody('tts', 'kokoro-local')) === '{"tts":{"id":"kokoro-local"}}', 'selecting an engine sends one half, by id')
+  const body = backendCustomBody('stt', { label: ' Mine ', url: ' https://stt.example/v1 ', model: ' whisper-1 ', key: 'k' })
+  check(JSON.stringify(body) === '{"stt":{"custom":{"url":"https://stt.example/v1","model":"whisper-1","label":"Mine","key":"k"}}}', 'adding a custom engine sends the half, address, model, name and key')
+  check(!('key' in backendCustomBody('stt', { label: '', url: 'http://x.example', model: 'm', key: '' }).stt.custom), 'no key typed → no key field (a local server may need none)')
+  const ok = { label: '', url: 'https://stt.example/v1', model: 'm', key: '' }
+  check(customEngineProblem(ok) === null, 'a good custom engine has no problem')
+  check(customEngineProblem({ ...ok, url: 'ftp://x' }) !== null && customEngineProblem({ ...ok, url: 'nope' }) !== null, 'only http(s) addresses')
+  check(customEngineProblem({ ...ok, url: 'https://user:pw@stt.example' })!.includes('key field'), 'a name and password in the address are refused: a secret belongs in the key field')
+  check(customEngineProblem({ ...ok, model: ' ' }) !== null && customEngineProblem({ ...ok, key: 'a\nb' }) !== null && customEngineProblem({ ...ok, key: 'x'.repeat(5000) }) !== null, 'no model, a key with a line break, or a key too long are refused before anything is sent')
+  const secret = 'sk-live-abcdef123456'
+  const said = (body: string): string => scrubKey(`HTTP 400: PUT /api/speech/backends — ${body}`, secret)
+  check(!said(`{"detail":"bad key ${secret}"}`).includes(secret) && said('{"detail":"x"}').startsWith('HTTP 400: PUT /api/speech/backends — '), 'an error that repeats the key has it taken out; Beacon’s own prefix stays')
+  check(!said(`{"detail":"bad key ${secret.slice(0, 12)}`).includes(secret.slice(0, 12)), 'a key cut off at the end of the message (rest.ts keeps 200 characters) is taken out too')
+  check(!said(`{"echo":"${Buffer.from(secret).toString('base64')}"}`).includes(Buffer.from(secret).toString('base64')), 'the base64 form of the key is taken out')
+  check(!scrubKey('x "sk-\\"q\\"-1234567"', 'sk-"q"-1234567').includes('1234567'), 'the JSON-escaped form of the key is taken out')
+  check(!scrubKey(`echo ${secret}`, `  ${secret} `).includes(secret), 'a key pasted with spaces is searched for as it was sent (trimmed)')
+  check(scrubKey('nothing here', secret) === 'nothing here' && scrubKey('has abc in it', 'abc').includes('withheld') && scrubKey('x', '') === 'x', 'a short key withholds the text instead of guessing; no key leaves it as it was')
+  const leaky = scrubBackendsView(parseSpeechBackends({ stt: { current: 'c', engines: [{ id: 'c', label: `x ${secret}`, kind: 'custom', state: 'down', reason: `401 for key ${secret}` }] } }), secret)
+  check(leaky !== null && !JSON.stringify(leaky).includes(secret), 'the engines answered after an add are scrubbed too (a label or a down reason is the daemon’s free text)')
+  check(carriesCustomEngine(SPEECH_BACKENDS_PATH, { stt: { custom: { key: 'k' } } }) && !carriesCustomEngine(SPEECH_BACKENDS_PATH, { stt: { id: 'x' } }) && carriesCustomEngine('/api/speech/%62ackends', { stt: { custom: {} } }) && carriesCustomEngine('/api/speech//backends', { tts: { custom: { key: 'k' } } }), 'a generic write that would carry a custom engine is recognised whatever its path (an encoded path may reach the same handler)')
+  const ipc = readFileSync('src/main/ipc.ts', 'utf8')
+  const dw = ipc.slice(ipc.indexOf('IPC.DAEMON_WRITE,'), ipc.indexOf('IPC.SETTINGS_GET'))
+  check(dw.indexOf('carriesCustomEngine(') >= 0 && dw.indexOf('carriesCustomEngine(') < dw.indexOf('writeDaemon('), 'the generic daemon write refuses a custom engine before anything is sent')
+  check(customEngineProblem({ ...ok, url: 'https://stt.example/v1?api_key=x' }) !== null && customEngineProblem({ ...ok, url: 'https://stt.example/v1#k' }) !== null, 'an address with a query or a fragment is refused (a secret belongs in the key field)')
+  check(customEngineProblem({ ...ok, url: 'http://stt.example/v1', key: 'k' }) !== null && customEngineProblem({ ...ok, url: 'http://127.0.0.1:9100/v1', key: 'k' }) === null && customEngineProblem({ ...ok, url: 'http://stt.example/v1' }) === null, 'a key goes only to https or to this computer; plain http with no key is allowed')
+  check(parseEngineTest({ ok: true })!.state === 'ok' && parseEngineTest({ ok: false, detail: 'refused its key' })!.state === 'down' && parseEngineTest({}) === null, 'a test answer reads ok, state and the daemon\'s words')
+
+  // The key's one path: main's handler, never the generic write, never logged.
+  const main = readFileSync('src/main/speech-voice.ts', 'utf8')
+  const add = main.slice(main.indexOf('export async function speechBackendAdd'))
+  check(add.includes('scrubKey(msg, input.key)') && add.includes('scrubBackendsView(parseSpeechBackends(answer), input.key)') && !/console\.(log|warn|error|info|debug)/.test(add), 'the add handler scrubs the key from errors, answers with the parsed engines only, and logs nothing')
+  const ui = readFileSync('src/renderer/src/components/VoiceSection.tsx', 'utf8')
+  const form = ui.slice(ui.indexOf('function CustomEngineForm'))
+  check(form.includes('ref={keyRef}') && !/useState[^\n]*[Kk]ey/.test(form) && !/value=\{key/.test(form) && form.includes("field.value = ''"), 'the key field is uncontrolled, never React state, and emptied before the request goes')
+  check(ui.includes('b.voice.addBackend(') && !/daemon\.write\([^)]*custom/.test(ui), 'the panel adds a custom engine only through voice.addBackend, never the generic daemon write')
 }
 
 // ── 6. the WAV join (preview playback) ──────────────────────────────────────────────────────

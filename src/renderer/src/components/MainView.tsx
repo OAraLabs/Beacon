@@ -20,6 +20,25 @@ import { handsFreeLabel, handsFreeReduce, initialHandsFree, speechEndToPcm16Base
 import { initialPlayback, outcomeFromDone, partialSpeechNotice, playbackIdle, playbackReduce, playbackStart, type PlaybackState, type VoiceStreamEvent } from '@shared/voice-stream'
 import { wavBase64ToBlobUrl } from '@shared/voice'
 import { VOICE_CHECKING_NOTICE, ipcErrorMessage } from '@shared/voice-gate'
+import {
+  DEVICE_VOICE_LATE_NOTICE,
+  DEVICE_VOICE_NOTICE,
+  DEVICE_VOICE_WAIT_MS,
+  PTT_MIN_MS,
+  VOICE_DEVICE_FALLBACK_KEY,
+  VOICE_HANDS_FREE_KEY,
+  VOICE_PTT_KEY,
+  parseDeviceFallback,
+  parseHandsFree,
+  parsePttKey,
+  pttKeyLabel,
+  pttOpenDelayMs,
+  pttReduce,
+  pressModifiers,
+  shouldUseDeviceVoice,
+  type PttPhase
+} from '@shared/voice-prefs'
+import { speakable, speechText } from '@shared/speech-text'
 import { needsPinMigration, pinBody, pinFailureNotice } from '@shared/session-pins'
 import {
   dictationLanded,
@@ -355,6 +374,10 @@ export function MainView() {
     }
   }, [])
 
+  /** The Voice panel's Fallback (@shared/voice-prefs): read the reply with this computer's own voice when the voice
+   *  box is down. A ref, because speakTurn reads it mid-turn; refreshed with the other voice choices below. */
+  const deviceFallbackRef = useRef(false)
+
   /** One spoken turn over the stream route, phrases playing as they arrive (shared by PTT and
    *  hands-free). Resolves when the bridge's `done` (or the fallback's joined WAV) has been handled;
    *  returns whether any audio was queued — hands-free uses that to decide 'speaking' vs 'listening'. */
@@ -369,7 +392,10 @@ export function MainView() {
       let fellBack = false
       let spoke = false
       let doneEv: Extract<VoiceStreamEvent, { type: 'done' }> | null = null
+      /** Set by THIS turn's transcript; the chat listener below reads nothing before it. */
+      let armed = false
       const unsub = b.voice.onStreamEvent((ev) => {
+        if (ev.type === 'transcript') armed = true
         if (ev.type === 'segment') {
           if (discardSegmentsRef.current) return // barge-in: the interrupted reply's tail is dropped
           spoke = true
@@ -379,32 +405,84 @@ export function MainView() {
           dispatchPlayback({ kind: 'done' })
         } else if (ev.type === 'fallback') fellBack = true
       })
-      let res: Awaited<ReturnType<typeof b.voice.turnStream>>
-      try {
-        res = await b.voice.turnStream(b64)
-      } finally {
-        unsub()
-      }
-      if (fellBack || !doneEv) {
-        // Older middleware (no stream route): the joined WAV came back in the response, as before.
-        const outcome: VoiceOutcome = parseVoiceOutcome(res)
-        setVoiceNotice(outcome.kind === 'spoken' ? '' : outcome.notice)
-        // The overlay's transcript is the bridge's own, never a local guess: STT runs there,
-        // after the utterance ends, so there is nothing to show until the turn comes back.
-        setVoiceTranscript(outcome.kind === 'spoken' ? outcome.transcript : '')
-        if (outcome.kind === 'spoken' && outcome.audioUrl && !discardSegmentsRef.current) {
-          dispatchPlayback({ kind: 'segment', seq: 0, url: outcome.audioUrl })
-          dispatchPlayback({ kind: 'done' })
-          spoke = true
+      // The reply's words, for the device's own voice: the last assistant message of the voice session, settled by
+      // that session's `done` frame (an agent may write before and after a tool call; the last one is the answer).
+      // Armed by THIS turn's transcript (main emits it just before it sends the words), so a late frame of an earlier
+      // turn is never read out as this one's answer.
+      let lastReply = ''
+      let replySettled = false
+      let replyMessageId: string | null = null
+      let onSettled: (() => void) | null = null
+      // The reply streams as deltas and ends with `done` (an `error` ends it too, with nothing to read).
+      const unsubChat = b.chat.onStream((f) => {
+        if (!armed || !('sessionId' in f) || f.sessionId !== VOICE_SESSION_ID || replySettled) return
+        if (f.kind === 'delta') {
+          // A new message (the answer after a tool call) starts the words over: only the last one is read.
+          if (f.messageId !== replyMessageId) {
+            replyMessageId = f.messageId
+            lastReply = ''
+          }
+          lastReply += f.content
         }
-      } else {
-        const d = doneEv as Extract<VoiceStreamEvent, { type: 'done' }>
-        const outcome: VoiceOutcome = outcomeFromDone(d)
-        setVoiceTranscript(outcome.kind === 'spoken' ? outcome.transcript : '')
-        // A partly spoken reply is SAID (the bridge's own words), never just an early stop.
-        setVoiceNotice(outcome.kind === 'spoken' ? partialSpeechNotice(d) : outcome.notice)
+        else if (f.kind === 'message' && f.role === 'assistant' && f.content.trim()) lastReply = f.content
+        else if (f.kind === 'done' || f.kind === 'error') {
+          replySettled = true
+          onSettled?.()
+        }
+      })
+      try {
+        let res: Awaited<ReturnType<typeof b.voice.turnStream>>
+        try {
+          res = await b.voice.turnStream(b64)
+        } finally {
+          unsub()
+        }
+        if (fellBack || !doneEv) {
+          // Older middleware (no stream route): the joined WAV came back in the response, as before.
+          const outcome: VoiceOutcome = parseVoiceOutcome(res)
+          setVoiceNotice(outcome.kind === 'spoken' ? '' : outcome.notice)
+          // The overlay's transcript is the bridge's own, never a local guess: STT runs there,
+          // after the utterance ends, so there is nothing to show until the turn comes back.
+          setVoiceTranscript(outcome.kind === 'spoken' ? outcome.transcript : '')
+          if (outcome.kind === 'spoken' && outcome.audioUrl && !discardSegmentsRef.current) {
+            dispatchPlayback({ kind: 'segment', seq: 0, url: outcome.audioUrl })
+            dispatchPlayback({ kind: 'done' })
+            spoke = true
+          }
+        } else {
+          const d = doneEv as Extract<VoiceStreamEvent, { type: 'done' }>
+          const outcome: VoiceOutcome = outcomeFromDone(d)
+          setVoiceTranscript(outcome.kind === 'spoken' ? outcome.transcript : '')
+          // A partly spoken reply is SAID (the bridge's own words), never just an early stop.
+          setVoiceNotice(outcome.kind === 'spoken' ? partialSpeechNotice(d) : outcome.notice)
+          const synth = typeof window !== 'undefined' && 'speechSynthesis' in window ? window.speechSynthesis : null
+          if (shouldUseDeviceVoice({ fallbackOn: deviceFallbackRef.current, synthAvailable: !!synth, ttsUnavailable: d.tts_unavailable === true })) {
+            // Wait (bounded) for the reply to settle, then say it with this computer's voice. Hands-free waits for the
+            // utterance like it waits for the box's audio: the mic must not hear the computer reading the reply.
+            if (!replySettled) {
+              await new Promise<void>((resolve) => {
+                const t = setTimeout(resolve, DEVICE_VOICE_WAIT_MS)
+                onSettled = () => { clearTimeout(t); resolve() }
+              })
+            }
+            if (synth && replySettled && speakable(lastReply) && !discardSegmentsRef.current) {
+              const u = new SpeechSynthesisUtterance(speechText(lastReply))
+              const finished = (): void => onPlaybackIdleRef.current?.()
+              u.onend = finished
+              u.onerror = finished
+              synth.cancel()
+              synth.speak(u)
+              spoke = true
+              setVoiceNotice(DEVICE_VOICE_NOTICE)
+            } else if (!replySettled && !discardSegmentsRef.current) {
+              setVoiceNotice(DEVICE_VOICE_LATE_NOTICE)
+            }
+          }
+        }
+        return { spoke }
+      } finally {
+        unsubChat()
       }
-      return { spoke }
     },
     [dispatchPlayback]
   )
@@ -449,11 +527,13 @@ export function MainView() {
         if (fx.kind === 'stop_playback') {
           discardSegmentsRef.current = true
           voiceAudioRef.current?.pause()
+          if ('speechSynthesis' in window) window.speechSynthesis.cancel() // the device's own voice, when it was reading
           dispatchPlayback({ kind: 'reset' })
           void window.beacon?.vad.reset().catch(() => undefined)
         } else if (fx.kind === 'skip_playback') {
           discardSegmentsRef.current = true
           voiceAudioRef.current?.pause()
+          if ('speechSynthesis' in window) window.speechSynthesis.cancel()
           dispatchPlayback({ kind: 'reset' })
         } else if (fx.kind === 'close_vad' || fx.kind === 'auto_off') {
           if (fx.kind === 'close_vad') stopHandsFreeIo()
@@ -704,6 +784,9 @@ export function MainView() {
    *  stays device-side per the speech-route design), so the Voice segment additionally needs that
    *  entry when turns go through Prometheus. Dictation does not — it is STT only. */
   const [handsFreeReady, setHandsFreeReady] = useState(false)
+  /** Voice panel → Listening: hands-free may be turned off for this Prometheus, and a push-to-talk key chosen. */
+  const [handsFreeAllowed, setHandsFreeAllowed] = useState(true)
+  const [pttKey, setPttKey] = useState('')
   useEffect(() => {
     const b = window.beacon
     if (!b) return
@@ -723,6 +806,18 @@ export function MainView() {
         // bridge: the oara entry IS the voice path. prometheus: turns need the daemon connection
         // (configured), hands-free needs the entry's listener on top.
         setHandsFreeReady(route === 'bridge' ? oara : oara && configured === true)
+      })
+      // The Voice panel's choices for this Prometheus (@shared/voice-prefs), re-read with the rest so a change there
+      // takes effect when this window comes back to the front.
+      void Promise.all([
+        b.settings.get(VOICE_HANDS_FREE_KEY).catch(() => null),
+        b.settings.get(VOICE_PTT_KEY).catch(() => null),
+        b.settings.get(VOICE_DEVICE_FALLBACK_KEY).catch(() => null)
+      ]).then(([hf, ptt, fb]) => {
+        if (!live) return
+        setHandsFreeAllowed(parseHandsFree(hf))
+        setPttKey(parsePttKey(ptt))
+        deviceFallbackRef.current = parseDeviceFallback(fb)
       })
     }
     read()
@@ -1382,6 +1477,136 @@ export function MainView() {
     []
   )
 
+  // ── Push-to-talk (Voice panel → Listening) ──────────────────────────────────────────────
+  // Hold the chosen key while Beacon is in front: the mic opens, and releasing sends one spoken turn to the voice
+  // session, the same turn hands-free sends. The rules of a press are @shared/voice-prefs pttReduce: auto-repeat is
+  // ignored, another key while it is held is a chord (Right Option + a letter types a character) and throws the
+  // recording away, and losing focus cancels, because the keyup then goes to another app.
+  const pttPhaseRef = useRef<PttPhase>('idle')
+  const pttCaptureRef = useRef<Promise<VoiceCapture | null> | null>(null)
+  /** Stops a capture that is still waiting to open (the delay, the voice check, the mic prompt). */
+  const pttAbortRef = useRef<(() => void) | null>(null)
+  /** When the mic actually opened for this press (0 until it has): a release before that recorded nothing. */
+  const pttOpenedRef = useRef(0)
+  /** A push-to-talk turn is still being answered: the next press waits for it, like the Voice control does. */
+  const pttTurnRef = useRef(false)
+  const pttLiveRef = useRef({ voiceConfigured, dictateState, active, speakTurn, select })
+  pttLiveRef.current = { voiceConfigured, dictateState, active, speakTurn, select }
+  useEffect(() => {
+    const b = window.beacon
+    if (!b || !pttKey) return
+    const label = pttKeyLabel(pttKey)
+    const release = async (send: boolean): Promise<void> => {
+      const pending = pttCaptureRef.current
+      pttCaptureRef.current = null
+      if (!pending) return
+      // Timed from when the mic OPENED, not from the keydown (the open delay and the voice check come first): a release
+      // before it opened, or soon after, recorded nothing worth sending.
+      const opened = pttOpenedRef.current
+      const tooShort = send && (opened === 0 || Date.now() - opened < PTT_MIN_MS)
+      // Busy from the release on, not from when the turn starts: a press while the capture is still closing must not
+      // open a second one (two turns would share one reply stream's events).
+      if (send && !tooShort) pttTurnRef.current = true
+      // Not sending (or a tap): whatever has not opened yet never does, and what has is closed unread.
+      if (!send || tooShort) pttAbortRef.current?.()
+      pttAbortRef.current = null
+      const cap = await pending
+      if (!send || tooShort) {
+        cap?.cancel()
+        setVoiceNotice(tooShort ? `Hold ${label} while you speak, then let go` : '')
+        return
+      }
+      if (!cap) {
+        pttTurnRef.current = false
+        return
+      }
+      let samples: Float32Array
+      let contextRate: number
+      try {
+        ;({ samples, contextRate } = await cap.stop())
+      } catch (err) {
+        pttTurnRef.current = false
+        setVoiceNotice(ipcErrorMessage(err, 'the recording could not be read'))
+        return
+      }
+      const live = pttLiveRef.current
+      setVoiceNotice('')
+      if (live.active !== VOICE_SESSION_ID) void live.select(VOICE_SESSION_ID)
+      try {
+        await live.speakTurn(pcm16ToBase64(float32ToPcm16At16k(samples, contextRate)))
+      } catch (err) {
+        setVoiceNotice(ipcErrorMessage(err, 'voice turn failed'))
+      } finally {
+        pttTurnRef.current = false
+      }
+    }
+    const perform = (effect: ReturnType<typeof pttReduce>['effect']): void => {
+      if (effect === 'start') {
+        const live = pttLiveRef.current
+        // Push-to-talk does not cut across another voice action, and needs the voice path like every voice control.
+        if (!live.voiceConfigured || live.dictateState !== 'idle' || handsFreeRef.current.phase !== 'off' || pttCaptureRef.current || pttTurnRef.current) {
+          pttPhaseRef.current = 'idle'
+          if (!live.voiceConfigured) setVoiceNotice('Voice isn’t set up for this Prometheus, so push-to-talk has nothing to send to')
+          else if (pttTurnRef.current) setVoiceNotice('The last spoken turn is still being answered')
+          return
+        }
+        pttOpenedRef.current = 0
+        let aborted = false
+        pttAbortRef.current = () => { aborted = true }
+        const delay = pttOpenDelayMs(pttKey)
+        pttCaptureRef.current = (async () => {
+          try {
+            if (delay) await new Promise((r) => setTimeout(r, delay))
+            if (aborted) return null
+            setVoiceNotice(`Listening — let go of ${label} to send`)
+            await b.voice.preflight() // the voice path first, the microphone last (@shared/voice-gate)
+            if (aborted) return null
+            const cap = await startVoiceCapture()
+            pttOpenedRef.current = Date.now()
+            if (aborted) {
+              cap.cancel()
+              return null
+            }
+            return cap
+          } catch (err) {
+            pttPhaseRef.current = 'idle'
+            if (!aborted) setVoiceNotice(ipcErrorMessage(err, 'Microphone unavailable — check permissions'))
+            return null
+          }
+        })()
+      } else if (effect === 'send' || effect === 'cancel') {
+        void release(effect === 'send')
+      }
+    }
+    const onDown = (e: KeyboardEvent): void => {
+      const { phase, effect } = pttReduce(pttPhaseRef.current, pttKey, { kind: 'down', code: e.code, repeat: e.repeat, mods: e.code === pttKey && pressModifiers(e) })
+      pttPhaseRef.current = phase
+      if (e.code === pttKey && pttKey.startsWith('F')) e.preventDefault() // a function key has no meaning in a field
+      perform(effect)
+    }
+    const onUp = (e: KeyboardEvent): void => {
+      const { phase, effect } = pttReduce(pttPhaseRef.current, pttKey, { kind: 'up', code: e.code })
+      pttPhaseRef.current = phase
+      perform(effect)
+    }
+    const onBlur = (): void => {
+      const { phase, effect } = pttReduce(pttPhaseRef.current, pttKey, { kind: 'blur' })
+      pttPhaseRef.current = phase
+      perform(effect)
+    }
+    window.addEventListener('keydown', onDown, true)
+    window.addEventListener('keyup', onUp, true)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onDown, true)
+      window.removeEventListener('keyup', onUp, true)
+      window.removeEventListener('blur', onBlur)
+      // The key changed or the view went away mid-press: nothing half-recorded is sent.
+      pttPhaseRef.current = 'idle'
+      void release(false)
+    }
+  }, [pttKey])
+
   const forget = useCallback(
     async (id: string) => {
       const b = window.beacon
@@ -1759,7 +1984,7 @@ export function MainView() {
   // recording or a hands-free session can always be stopped from the control that started it.
   // An absent handler is what hides a control (AgentChatToggle, ChatHome and ChatShell all read it).
   // Hands-free additionally needs the oara entry's VAD listener (handsFreeReady above).
-  const voiceOffered = handsFreeReady || handsFreePhase !== 'off'
+  const voiceOffered = (handsFreeReady && handsFreeAllowed) || handsFreePhase !== 'off'
   const dictationOffered = voiceConfigured || dictateState !== 'idle'
 
   return (

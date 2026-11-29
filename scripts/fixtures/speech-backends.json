@@ -1,0 +1,21 @@
+{
+  "_note": "PROVISIONAL: Beacon's proposal for GET /api/speech/backends. No Prometheus serves this route yet. See src/shared/speech-route.ts (parseSpeechBackends). The url and key fields below are here to prove the parser drops them; a real answer must never carry them.",
+  "version": 1,
+  "stt": {
+    "current": "whisper-local",
+    "can_add_custom": true,
+    "engines": [
+      {"id": "whisper-local", "label": "Whisper on this computer", "kind": "preset", "model": "large-v3-turbo", "state": "ok"},
+      {"id": "custom-stt-1", "label": "My STT server", "kind": "custom", "model": "whisper-1", "key_set": true, "state": "down", "reason": "not answering",
+       "url": "http://127.0.0.1:9100/v1", "key": "sk-fixture-never-shown-0000"}
+    ]
+  },
+  "tts": {
+    "current": "kokoro-local",
+    "can_add_custom": false,
+    "engines": [
+      {"id": "kokoro-local", "label": "Kokoro on this computer", "kind": "preset", "model": "kokoro-v1.0"},
+      {"id": "bad id with spaces", "label": "dropped"}
+    ]
+  }
+}
