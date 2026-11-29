@@ -24,6 +24,7 @@ import {
   newBackendProblem,
   presetLabel,
   testStateWords,
+  downReasonWords,
   WHERE_LABELS,
   SPEECH_SETTINGS_PATH,
   SPEECH_BACKENDS_PATH,
@@ -388,7 +389,8 @@ export function VoiceSection() {
   const onBackendsSaved = useCallback((v: SpeechBackendsView | null): void => {
     backendsSeq.current++ // a read still in flight started before this save: its answer is older
     if (v) setBackends(v)
-    else loadBackends()
+    // Read again either way (amendment 1): a changed address gets a new id, and ids from before a save are not kept.
+    loadBackends()
     loadSettings()
   }, [loadBackends, loadSettings])
 
@@ -680,7 +682,7 @@ function EngineHalf({ half, label, view, health, disabled, onSaved, onReload }: 
         return true
       }
       setErr(res.error)
-      if (res.code === 'unknown_backend' || res.code === 'set_in_config') onReload()
+      if (res.code === 'unknown_backend' || res.code === 'set_in_config' || res.code === 'config_changed') onReload()
       return false
     } catch (e) {
       setErr(ipcErrorMessage(e, 'the engines were not saved'))
@@ -692,7 +694,7 @@ function EngineHalf({ half, label, view, health, disabled, onSaved, onReload }: 
 
   const test = (id: string): void => {
     setTests((t) => ({ ...t, [id]: 'testing' }))
-    void b.daemon.write(backendTestPath(id), undefined, 'POST').then(
+    void b.daemon.write(backendTestPath(id, half), undefined, 'POST').then(
       (raw) => {
         const r = parseBackendTest(raw)
         setTests((t) => ({ ...t, [id]: r ?? { ok: false, state: 'failed', message: 'Prometheus answered the test with something Beacon does not read', ms: null } }))
@@ -785,7 +787,7 @@ function EngineRow({ backend: be, index, count, test, canChange, keyRequired, ur
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 2, ...indent }} data-testid={`voice-engine-row-${be.id}`}>
       <div style={{ ...rowStyle, flexWrap: 'wrap', gap: 8 }}>
-        <span style={badge(dotColor(dot))} title={be.state === 'down' && be.reason ? `down: ${be.reason}` : be.state} data-testid={`voice-engine-dot-${be.id}`} />
+        <span style={badge(dotColor(dot))} title={be.state === 'down' && be.reason ? `down: ${downReasonWords(be.reason)}` : be.state} data-testid={`voice-engine-dot-${be.id}`} />
         <span style={{ ...mono, color: 'var(--c-text-faint)' }}>{index + 1}.</span>
         <span style={{ fontSize: 12.5, fontWeight: be.active ? 600 : 400 }}>{presetLabel(be.preset)}</span>
         {host ? (
@@ -829,6 +831,9 @@ function EngineRow({ backend: be, index, count, test, canChange, keyRequired, ur
           <span style={test.ok ? dim : errText} data-testid={`voice-engine-test-result-${be.id}`}>{testStateWords(test)}</span>
         ) : null}
       </div>
+      {be.state === 'down' && be.reason && !(test && test !== 'testing') ? (
+        <div style={{ ...errText, paddingLeft: 14 }} data-testid={`voice-engine-reason-${be.id}`}>{downReasonWords(be.reason)}</div>
+      ) : null}
       {keyOpen && canChange ? <KeyForm keySet={be.keySet} canClear={be.keySet && !keyRequired} url={be.url} urlFixed={urlFixed} onSave={(entry) => onKey(entry).then((ok) => { if (ok) setKeyOpen(false) })} onCancel={() => setKeyOpen(false)} /> : null}
     </div>
   )
@@ -860,7 +865,7 @@ function KeyForm({ keySet, canClear, url, urlFixed, onSave, onCancel }: { keySet
         style={playBtn(false)}
         onClick={() => {
           const k = field.take().trim()
-          const p = keyProblem(k) ?? (keyMayGoTo(url, urlFixed) ? null : 'a key goes only to an https:// address (or to this computer or your private network)')
+          const p = keyProblem(k) ?? (keyMayGoTo(url, urlFixed) ? null : 'a key goes only to an https:// address, or over plain http to this computer or an IP address on your private network')
           if (p) return setProblem(p)
           setProblem(null)
           onSave({ api_key: k })

@@ -1,5 +1,5 @@
 {
- "_note": "GET /api/speech/backends, Prometheus speech-backends contract v1 (2026-11-29). The api_key and key_env fields below are NOT in the contract: they are here to prove parseSpeechBackends drops them. A real answer never carries them.",
+ "_note": "GET /api/speech/backends, Prometheus speech-backends contract v1 with amendment 1 (2026-11-29). The api_key and key_env fields below are NOT in the contract: they are here to prove parseSpeechBackends drops them. A real answer never carries them.",
  "version": 1,
  "presets": {
   "oara_voice": {
@@ -87,6 +87,18 @@
     "url": "https://stt.example.com/sk-in-a-path/v1",
     "model": "m",
     "state": "unknown"
+   },
+   {
+    "id": "stt12",
+    "preset": "openai_compatible",
+    "url": "https://stt2.example.com",
+    "model": "m",
+    "allow_remote": true,
+    "where": "remote",
+    "key_set": false,
+    "state": "down",
+    "reason": "not_allowed",
+    "active": false
    }
   ]
  },
@@ -100,7 +112,7 @@
     "url": "http://127.0.0.1:8880",
     "model": "kokoro",
     "voice": "af_heart",
-    "allow_remote": false,
+    "allow_remote": null,
     "where": "this_computer",
     "key_set": false,
     "state": "unknown",

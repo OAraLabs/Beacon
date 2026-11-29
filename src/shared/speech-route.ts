@@ -509,9 +509,11 @@ export function refusalErrorCode(body: string): string | null {
  */
 export const SPEECH_BACKENDS_PATH = '/api/speech/backends'
 
-/** The test route for one backend. The id is the daemon's own (`stt1`, `config`, ...), checked before it is used. */
-export function backendTestPath(id: string): string {
-  return `${SPEECH_BACKENDS_PATH}/${encodeURIComponent(id)}/test`
+/** The test route for one backend. The id is the daemon's own (`stt1`, `config`, ...), checked before it is used. A
+ *  read-only row (`config`, `piece`) is in both halves, so its test names the half (amendment 1: else 400 bad_half). */
+export function backendTestPath(id: string, half?: SpeechHalf): string {
+  const path = `${SPEECH_BACKENDS_PATH}/${encodeURIComponent(id)}/test`
+  return READ_ONLY_IDS.has(id) && half ? `${path}?half=${half}` : path
 }
 
 /** Paths whose read or write asks the voice box (or a backend) before it answers, so they wait longer than other
@@ -571,7 +573,8 @@ export interface SpeechBackendsView {
   tts: SpeechBackendHalf
 }
 
-const BACKEND_ID = /^(stt|tts)[1-9]$|^config$|^piece$/
+// Amendment 1: ids count up without a limit and are never reused (a changed address gets a new one).
+const BACKEND_ID = /^(stt|tts)[1-9][0-9]{0,5}$|^config$|^piece$/
 const READ_ONLY_IDS = new Set(['config', 'piece'])
 const PRESET_IDS: readonly BackendPresetId[] = ['oara_voice', 'openai_compatible', 'elevenlabs']
 const rule = (v: unknown): PresetRule => (v === 'required' || v === 'fixed' ? v : 'optional')
@@ -750,14 +753,21 @@ export function keyMayGoTo(url: string | null, urlFixed = false): boolean {
     const u = new URL(url)
     return u.protocol !== 'http:' || whereOf(u.hostname) !== 'remote'
   } catch {
-    return true
+    return false
   }
 }
 
-/** The address as sent: a trailing slash after /v1 is dropped (the contract takes an empty path, / or /v1). */
+/** The address as sent: normalised the way it was checked (`127.1` is sent as `127.0.0.1`, a name in lower case), with
+ *  a trailing slash after /v1 dropped (the contract takes an empty path, / or /v1). */
 export function sendableUrl(typed: string): string {
   const t = typed.trim()
-  return t.endsWith('/v1/') ? t.slice(0, -1) : t
+  try {
+    const u = new URL(t)
+    const path = u.pathname === '/v1' || u.pathname === '/v1/' ? '/v1' : ''
+    return `${u.protocol}//${u.host}${path}`
+  } catch {
+    return t
+  }
 }
 
 /** Where an address is, by the contract's own rule: localhost / 127.x / ::1 is this computer; the mesh VPN's
@@ -803,6 +813,7 @@ export function newBackendProblem(preset: BackendPreset | undefined, half: Speec
       plainHttp = u.protocol === 'http:'
     } else if (preset.defaultUrl) {
       where = whereOf(hostOnly(preset.defaultUrl) ?? '')
+      plainHttp = preset.defaultUrl.startsWith('http:')
     }
   }
   if (preset.model === 'required' && !input.model.trim()) return 'name the model'
@@ -814,7 +825,7 @@ export function newBackendProblem(preset: BackendPreset | undefined, half: Speec
     const kp = keyProblem(key)
     if (kp) return kp
   }
-  if (key && plainHttp && where === 'remote') return 'a key goes only to an https:// address (or to this computer or your private network)'
+  if (key && plainHttp && where === 'remote') return 'a key goes only to an https:// address, or over plain http to this computer or an IP address on your private network (a name needs https://)'
   if (where !== 'this_computer' && !input.allowRemote) return 'this engine is not on this computer: tick “Not on this computer” to allow it'
   return null
 }
@@ -864,6 +875,20 @@ export function parseBackendTest(raw: unknown): BackendTestResult | null {
   return { ok: m.ok, state, message: str(m.message)?.slice(0, 200) ?? null, ms: num(m.ms) }
 }
 
+/** A down backend's reason, in words. `not_allowed` (amendment 1): a hand edit left it breaking the address rules. */
+export function downReasonWords(reason: string | null): string | null {
+  switch (reason) {
+    case 'unreachable':
+      return 'not answering'
+    case 'refused':
+      return 'it refused its key'
+    case 'not_allowed':
+      return 'its saved address no longer passes the address rules (it was edited by hand); remove it and add it again'
+    default:
+      return null // an unknown reason is not drawn: only the daemon's codes are
+  }
+}
+
 export function testStateWords(r: BackendTestResult): string {
   if (r.ok) return `Answered${r.ms !== null ? ` in ${Math.round(r.ms)} ms` : ''}`
   if (r.message) return r.message
@@ -901,7 +926,8 @@ const BACKEND_ERRORS: Record<string, string> = {
   bad_model: 'The model name is letters, digits and _ . : - only (up to 64).',
   bad_voice: 'The voice is letters, digits and _ . : - only (up to 64).',
   bad_key: 'Prometheus would not take that key (it is empty, too long, or has a space, quote or other odd character in it).',
-  plaintext_key: 'A key goes only to an https:// address, unless the engine is on this computer or your private network.',
+  plaintext_key: 'A key goes only to an https:// address, unless the address is this computer or an IP address on your private network (a name needs https://).',
+  config_changed: 'prometheus.yaml changed while this was being saved, so nothing was saved. The list has been read again; try once more.',
   remote_backend: 'This engine is not on this computer, and allowing that has to be ticked.',
   set_in_config: 'This half is set in prometheus.yaml on that computer; change it there.',
   preset_change: 'An engine’s kind can’t change; remove it and add a new one.',

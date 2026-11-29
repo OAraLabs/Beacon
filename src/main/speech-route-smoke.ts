@@ -44,6 +44,8 @@ import {
   keysIn,
   parseBackendTest,
   testStateWords,
+  downReasonWords,
+  sendableUrl,
   backendErrorWords,
   backendTestPath,
   hostOnly,
@@ -235,7 +237,7 @@ console.log('\n[smoke] === 5b. engines (contract v1) ===')
   check(v !== null && v.perHalf === 4 && v.presets.map((p) => p.id).join() === 'oara_voice,openai_compatible,elevenlabs', 'the presets and the per-half limit parse')
   const el = v!.presets.find((p) => p.id === 'elevenlabs')!
   check(el.halves.join() === 'tts' && el.url === 'fixed' && el.key === 'required' && el.defaultModel === 'eleven_flash_v2_5' && v!.presets[0].defaultUrl === 'http://127.0.0.1:8015', 'each preset keeps its halves, rules and defaults')
-  check(v!.stt.source === 'saved' && v!.stt.editable && v!.stt.backends.length === 4 && v!.stt.backends[0].active && v!.stt.backends[1].state === 'down' && v!.stt.backends[1].reason === 'refused', 'a saved half lists its backends in order, the active one and a down one with its reason')
+  check(v!.stt.source === 'saved' && v!.stt.editable && v!.stt.backends.length === 5 && v!.stt.backends[0].active && v!.stt.backends[1].state === 'down' && v!.stt.backends[1].reason === 'refused', 'a saved half lists its backends in order, the active one and a down one with its reason')
   check(v!.stt.backends[1].keySet && v!.stt.backends[1].where === 'remote' && v!.stt.backends[1].allowRemote && v!.stt.backends[1].model === 'whisper-1', 'key_set, where, allow_remote and the model parse')
   check(v!.tts.source === 'prometheus.yaml' && !v!.tts.editable && v!.tts.backends[0].readOnly && v!.tts.backends[0].id === 'config', 'prometheus.yaml makes the half read-only (even if editable is said), its row read-only')
   check(v!.stt.backends[2].id === 'stt3' && v!.stt.backends[2].url === null && v!.stt.backends[3].url === null && v!.presets.find((p) => p.id === 'openai_compatible')!.defaultUrl === null, 'a bad id is dropped; an address with a login, a query or a path (or such a preset default) is dropped rather than drawn')
@@ -244,7 +246,9 @@ console.log('\n[smoke] === 5b. engines (contract v1) ===')
   check(parseSpeechBackends(null) === null && parseSpeechBackends({}) === null && parseSpeechBackends({ stt: {} }) === null && parseSpeechBackends([]) === null, 'a body that is not the engines answer → null')
   check(hostOnly('https://stt.example.com:8443/v1') === 'stt.example.com' && hostOnly('http://[::1]:8015') === '[::1]' && hostOnly(null) === null && hostOnly('nope') === null, 'an address is shown as its host only')
   check(whereOf('localhost') === 'this_computer' && whereOf('127.0.0.1') === 'this_computer' && whereOf('[::1]') === 'this_computer' && whereOf(MESH_EXAMPLE) === 'mesh' && whereOf([100, 128, 0, 1].join('.')) === 'remote' && whereOf('nas.local') === 'remote', 'where an address is, by the contract’s rule')
-  check(backendTestPath('stt1') === '/api/speech/backends/stt1/test' && backendTestPath('a/b') === '/api/speech/backends/a%2Fb/test', 'the test route is per backend id, the id encoded')
+  check(backendTestPath('stt1', 'stt') === '/api/speech/backends/stt1/test' && backendTestPath('a/b') === '/api/speech/backends/a%2Fb/test' && backendTestPath('config', 'tts') === '/api/speech/backends/config/test?half=tts' && backendTestPath('piece', 'stt') === '/api/speech/backends/piece/test?half=stt', 'the test route is per backend id, the id encoded; a read-only row names its half (amendment 1)')
+  const s12 = v!.stt.backends.find((x) => x.id === 'stt12')
+  check(s12 !== undefined && s12.state === 'down' && downReasonWords(s12.reason)!.includes('address rules') && v!.tts.backends[0].allowRemote === false, 'ids count past 9 (never reused); not_allowed is said in words; a read-only row’s null allow_remote reads as no')
   const kept = keptEntries(v!.stt)
   check(JSON.stringify(kept.slice(0, 2)) === '[{"id":"stt1"},{"id":"stt2"}]' && keptEntries(v!.tts).length === 0, 'a change starts from the kept list by id; read-only rows are never sent')
   const piece = parseSpeechBackends({ stt: { source: 'piece', editable: true, backends: [{ id: 'piece', preset: 'oara_voice', state: 'ok', active: true }] }, tts: { source: 'none', editable: true, backends: [] } })
@@ -274,10 +278,11 @@ console.log('\n[smoke] === 5b. engines (contract v1) ===')
   check(scrubKey('nothing here', secret) === 'nothing here' && scrubKey('has abc in it', 'abc').includes('withheld') && scrubKey('x', '') === 'x', 'a short key withholds the text instead of guessing; no key leaves it as it was')
   const leaky = scrubBackendsView(parseSpeechBackends({ stt: { source: 'saved', editable: true, backends: [{ id: 'stt1', preset: 'openai_compatible', model: `m`, state: 'down', reason: `401 ${secret}` }] }, tts: {} }), [secret])
   check(leaky !== null && !JSON.stringify(leaky).includes(secret), 'the engines answered after a save are scrubbed too')
-  check(newBackendEntry(P('openai_compatible')!, { ...base, url: 'https://stt.example.com/v1/' }).url === 'https://stt.example.com/v1' && keyProblem('a b') !== null && keyProblem(' ok-key ') === null && !keyMayGoTo('http://stt.example.com') && keyMayGoTo(`http://${MESH_EXAMPLE}:1`) && keyMayGoTo('https://stt.example.com') && !keyMayGoTo(null) && keyMayGoTo(null, true), 'a trailing slash after /v1 is dropped; a replaced key is held to the same rules')
+  check(newBackendEntry(P('openai_compatible')!, { ...base, url: 'https://stt.example.com/v1/' }).url === 'https://stt.example.com/v1' && keyProblem('a b') !== null && keyProblem(' ok-key ') === null && !keyMayGoTo('http://stt.example.com') && keyMayGoTo(`http://${MESH_EXAMPLE}:1`) && keyMayGoTo('https://stt.example.com') && !keyMayGoTo('http://localhost.example.com') && !keyMayGoTo('http://192.168.1.20:9000') && keyMayGoTo('http://localhost:9000') && sendableUrl('http://127.1:8015') === 'http://127.0.0.1:8015' && sendableUrl('HTTPS://STT.Example.com/') === 'https://stt.example.com' && downReasonWords('upstream said x') === null && !keyMayGoTo(null) && keyMayGoTo(null, true), 'a trailing slash after /v1 is dropped; a replaced key is held to the same rules')
   const scrubbedPresets = scrubBackendsView({ ...v!, presets: v!.presets.map((p) => ({ ...p, defaultModel: `m-${secret}` })) }, [secret])
   check(!JSON.stringify(scrubbedPresets).includes(secret), 'the preset defaults are scrubbed too')
   check(readFileSync('src/main/speech-voice.ts', 'utf8').includes("/^[a-z_]{1,40}$/.test(code)"), 'only a code-shaped refusal code goes back to the page')
+  check(backendErrorWords('{"error":"config_changed"}')!.includes('nothing was saved') && backendErrorWords('{"error":"plaintext_key"}')!.includes('a name needs https'), 'amendment 1’s config_changed and the stricter plaintext_key are said in words')
   check(backendErrorWords('{"error":"key_for_other_host","detail":"x"}')!.includes('key must be replaced') && backendErrorWords('{"error":"new_code","detail":"The daemon’s words."}') === 'The daemon’s words.' && backendErrorWords('{"error":"remote_backend"}')!.includes('ticked'), 'a refusal is said in Beacon’s words for a known code, the daemon’s detail otherwise')
   const t = parseBackendTest({ id: 'tts2', ok: false, state: 'refused', message: 'The voice server refused its key.', ms: 380 })
   check(t !== null && t.state === 'refused' && testStateWords(t) === 'The voice server refused its key.' && testStateWords(parseBackendTest({ id: 'x', ok: true, state: 'ok', ms: 412 })!) === 'Answered in 412 ms' && parseBackendTest({}) === null, 'a test answer reads its state, the daemon’s sentence and the time')
@@ -294,6 +299,7 @@ console.log('\n[smoke] === 5b. engines (contract v1) ===')
   const ui = readFileSync('src/renderer/src/components/VoiceSection.tsx', 'utf8')
   const forms = ui.slice(ui.indexOf('function useKeyField'))
   check(forms.includes('ref={field.ref}') && !/useState[^\n]*[Kk]ey/.test(forms) && !/value=\{key/.test(forms) && forms.includes("ref.current.value = ''"), 'the key fields are uncontrolled, never React state, and emptied when read')
+  check(/if \(v\) setBackends\(v\)\s*\n\s*\/\/[^\n]*\n\s*loadBackends\(\)/.test(ui) && ui.includes("res.code === 'config_changed'") && ui.includes('backendTestPath(id, half)'), 'after every save the list is read again (amendment 1: ids change), config_changed reloads, and a test names its half')
   check(ui.includes('b.voice.putBackends(') && !/daemon\.write\(SPEECH_BACKENDS_PATH/.test(ui) && ui.includes('{reveal ? be.url : host}'), 'every engine change goes through voice.putBackends; an address is shown host-only unless revealed')
 }
 
