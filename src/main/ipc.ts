@@ -1,5 +1,6 @@
 import type { ApprovalSurface } from '@shared/approval-critical'
 import { scrubWriteError } from '@shared/connectors'
+import { carriesCustomEngine } from '@shared/speech-route'
 import { exportFilename, renderExport, type ExportFormat } from '@shared/session-export'
 import { ARTIFACT_PREVIEW_MAX_BYTES, previewKindFor, renderKindFor, utf8SafeEnd, type ArtifactPreview } from '@shared/artifacts'
 import type { WatchdogEvent } from '@shared/watchdog-log'
@@ -316,6 +317,9 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   handleFromShell(
     IPC.DAEMON_WRITE,
     async (_e, req: { path: string; body?: unknown; method?: DaemonWriteMethod }) => {
+      // A custom speech engine carries a key: it goes only through its own channel (IPC SPEECH_BACKEND_ADD), which
+      // scrubs the key from every answer. Refused here before anything is sent (@shared/speech-route).
+      if (carriesCustomEngine(req.path, req.body)) throw new Error('a custom speech engine is added through the Voice panel, not this channel')
       try {
         return (await deps.getConnection()?.writeDaemon(req.path, req.body, req.method)) ?? null
       } catch (err) {

@@ -122,6 +122,7 @@ export const IPC = {
   VOICE_TURN_STREAM: 'voice:turn-stream', // renderer -> main: one spoken turn over POST /bridge/voice/stream (NDJSON) — main forwards each line as VOICE_STREAM_EVENT and resolves with the `done` envelope; falls back to /bridge/voice on 404 (older middleware)
   VOICE_STREAM_EVENT: 'voice:stream-event', // main -> renderer: one VoiceStreamEvent (transcript | segment | done | fallback) as it arrives
   VOICE_PREVIEW: 'voice:preview', // renderer -> main: the Voice panel's preview — one sentence through POST /api/speech/speak, the joined WAV back as base64 (speech route only)
+  SPEECH_BACKEND_ADD: 'speech:backend-add', // renderer -> main: add a custom speech engine (address, model, key) — the key's one path to the daemon; answers the engines without any address or key, or the refusal with the key scrubbed out
   VOICE_ROUTE_GET: 'voice:route-get', // renderer -> main: which path voice takes ('prometheus' | 'bridge') — the retirement flag, read from the settings KV
   VAD_START: 'vad:start', // renderer -> main: open the VAD WebSocket (ws://<oara-host>:8011/vad/stream?token=…) — main holds the token
   VAD_STOP: 'vad:stop', // renderer -> main: close it
@@ -998,6 +999,11 @@ export interface BeaconBridge {
      *  direct path, kept until the old voice stack is retired). Hands-free needs the oara entry
      *  either way — its listener is the integration's. */
     route(): Promise<import('@shared/speech-route').VoiceRoute>
+    /** Add a custom speech engine and select it. The key goes to main once and is never handed back: the answer is
+     *  the engines as the panel draws them, or the refusal with the key taken out. */
+    addBackend(args: { half: import('@shared/speech-route').SpeechHalf; label: string; url: string; model: string; key: string }): Promise<
+      { ok: true; backends: import('@shared/speech-route').SpeechBackendsView | null } | { ok: false; error: string; status: number | null }
+    >
   }
   /** Hands-free mode (item 8): main owns the VAD WebSocket (token in the URL); the renderer streams
    * 16 kHz float32 chunks and receives speech_start / speech_end{audio} events. */

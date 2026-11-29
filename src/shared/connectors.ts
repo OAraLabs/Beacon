@@ -280,6 +280,11 @@ export function scrubWriteError(message: string, body: unknown): string {
   const values: string[] = []
   // `values`: provider keys (PUT /api/providers/keys); `workspace.id`: it names the account (@shared/provider-plans). Not the
   // region: a public slug, and blanking it would hide an error about the region itself.
+  // A custom speech engine's key (PUT /api/speech/backends, @shared/speech-route): `{stt|tts: {custom: {key}}}`.
+  for (const half of ['stt', 'tts']) {
+    const custom = ((body as Record<string, unknown>)[half] as Record<string, unknown> | undefined)?.custom as Record<string, unknown> | undefined
+    if (custom && typeof custom === 'object' && typeof custom.key === 'string') values.push(custom.key.trim())
+  }
   for (const key of ['headers', 'env', 'values', 'workspace']) {
     const map = (body as Record<string, unknown>)[key]
     if (!map || typeof map !== 'object') continue

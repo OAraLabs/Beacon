@@ -1,6 +1,6 @@
 import { NOT_RESOLVED_CODE, NO_LONGER_ACTIVE, endingOf, readNotResolved } from '@shared/approval-refusal'
 import { MCP_SERVERS_PATH } from '@shared/connectors'
-import { SPEECH_SETTINGS_PATH } from '@shared/speech-route'
+import { isSlowSpeechPath } from '@shared/speech-route'
 import { originOf, sameOrigin } from '@shared/key-origin'
 import { pinnedFromWire } from '@shared/session-pins'
 import { isTrustedFromWire } from '@shared/provenance'
@@ -437,8 +437,8 @@ export class RestClient {
   /** Scoped generic read: GET any same-origin /api/ path for the read-only panels. Path-guarded. */
   async getDaemon(path: string): Promise<unknown> {
     if (!isAllowedDaemonPath(path)) throw new Error(`blocked daemon path: ${path}`)
-    // The voice settings read asks the voice box three things in turn (up to 4 s each) before it answers.
-    const ms = path.startsWith(SPEECH_SETTINGS_PATH) ? 30_000 : 8_000
+    // The voice settings and engines reads ask the voice box three things in turn (up to 4 s each) before they answer.
+    const ms = isSlowSpeechPath(path) ? 30_000 : 8_000
     const res = await this.send(`${this.apiBase}${path}`, { headers: this.headers(), signal: AbortSignal.timeout(ms) })
     if (!res.ok) throw new Error(`HTTP ${res.status}: GET ${path} — ${await safeText(res)}`)
     return res.json()
@@ -495,8 +495,8 @@ export class RestClient {
       ...(hasBody ? { body: JSON.stringify(body) } : {}),
       // Defining a tool server makes Prometheus CONNECT to it before it answers, and it gives that
       // up to 30 seconds. Giving up at 8 would report a failure for a server that was then added.
-      // A voice settings change asks the voice box what it offers twice and pushes the change to it.
-      signal: AbortSignal.timeout(path.startsWith(MCP_SERVERS_PATH) ? 40_000 : path.startsWith(SPEECH_SETTINGS_PATH) ? 30_000 : 8_000)
+      // A voice settings or engine change asks the voice box what it offers and pushes the change to it (an engine test too).
+      signal: AbortSignal.timeout(path.startsWith(MCP_SERVERS_PATH) ? 40_000 : isSlowSpeechPath(path) ? 30_000 : 8_000)
     })
     if (!res.ok) throw new Error(`HTTP ${res.status}: ${method} ${path} — ${await safeText(res)}`)
     if (res.status === 204) return null

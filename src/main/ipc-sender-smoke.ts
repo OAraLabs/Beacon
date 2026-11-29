@@ -182,7 +182,7 @@ const REGISTRATIONS: Record<string, { helper: number; raw: number }> = {
   'src/main/pair-pin-ipc.ts': { helper: 1, raw: 0 },
   'src/main/model-setup-ipc.ts': { helper: 4, raw: 0 },
   'src/main/screenshot-ipc.ts': { helper: 3, raw: 0 },
-  'src/main/voice.ts': { helper: 7, raw: 0 },
+  'src/main/voice.ts': { helper: 8, raw: 0 },
   'src/main/vad-client.ts': { helper: 4, raw: 0 },
   'src/main/session-window-ipc.ts': { helper: 4, raw: 0 },
   // raw, each handler's first call is paneHost (isShellSender + the pane's two host windows)

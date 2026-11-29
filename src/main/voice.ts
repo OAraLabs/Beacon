@@ -30,7 +30,7 @@ import { loadIntegrations } from './integrations-store'
 import { checkOaraBridge } from './oara-check'
 import { CredentialStore, electronSafeStorageCipher } from './credentials'
 import { handleFromShell } from './shell-windows'
-import { checkSpeechRoute, speechDictate, speechPreview, speechTurnStream, type SpeechVoiceDeps } from './speech-voice'
+import { checkSpeechRoute, speechBackendAdd, speechDictate, speechPreview, speechTurnStream, type BackendAddResult, type SpeechVoiceDeps } from './speech-voice'
 const VOICE_TIMEOUT_S = 120 // bridge cap is 600; 120 covers a long agent turn without hanging the UI path
 
 interface VoiceTurnArgs {
@@ -119,6 +119,10 @@ export function registerVoiceHandlers(deps: VoiceDeps): void {
   // Which path voice takes — the renderer gates hands-free on it (the VAD listener is the oara
   // integration's, so hands-free needs that entry even when turns go through Prometheus).
   handleFromShell(IPC.VOICE_ROUTE_GET, async (): Promise<VoiceRoute> => voiceRoute(deps))
+
+  // Add a custom speech engine (Voice panel → Engines). Its own channel, not the generic daemon write, because it
+  // carries a key: ./speech-voice validates it, sends it once, and scrubs it from any error it hands back.
+  handleFromShell(IPC.SPEECH_BACKEND_ADD, async (_e, args: unknown): Promise<BackendAddResult> => speechBackendAdd(deps, args))
 
   // STREAMING turn. Speech route: transcribe → chat send → reply stream (./speech-voice), same
   // event/envelope contract. Legacy: POST /bridge/voice/stream, forward each NDJSON line to the

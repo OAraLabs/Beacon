@@ -11,10 +11,12 @@
  *                                        keepalive / done{reason}
  *   POST /api/speech/speak               any text as the same stream (the voice preview uses it)
  *
- * The voice-SETTINGS API (GET/PUT /api/speech/settings: current config + live options) is Prometheus PR 970's
- * contract (not merged there yet). A daemon without it answers 404 and the panel says so plainly; a
- * scoped device is told 403 and the panel says only the owner can change voice. parseVoiceSettings
- * is the one place that reads it.
+ * The voice-SETTINGS API (GET/PUT /api/speech/settings: current config + live options) comes in two shapes:
+ * Prometheus PR 977's flat one (merged; PR 978 adds the RMS gate) and PR 970's nested one (closed, still read). parseVoiceSettings is the one
+ * place that reads either. The engine choice (GET/PUT /api/speech/backends) is PROVISIONAL: no
+ * Prometheus serves it yet, and parseSpeechBackends is the one place that reads it. A daemon without
+ * a route answers 404 and the panel says so plainly; a scoped device is told 403 and the panel says
+ * only the owner can change voice.
  *
  * The legacy direct-bridge path stays behind a local flag (VOICE_ROUTE_KEY) until the old
  * oara-voice stack is retired. 'prometheus' is the default; 'bridge' is the opt-back.
@@ -24,6 +26,7 @@
 
 import type { BridgeVoiceResponse } from './voice'
 import { VOICE_SAMPLE_RATE } from './voice'
+import { scrubWriteError } from './connectors'
 
 // ── the route flag ──────────────────────────────────────────────────────────────────────────
 
@@ -219,38 +222,60 @@ export function halfHealthLabel(h: SpeechHalfHealth): string {
   return 'configured — not checked yet'
 }
 
-// ── GET/PUT /api/speech/settings (Prometheus PR 970, docs/design/voice-settings.md) ──────────
+// ── GET/PUT /api/speech/settings ─────────────────────────────────────────────────────────────
 
 /**
  * What the Voice panel renders from GET /api/speech/settings (and from a PUT's answer, which is the same shape plus
- * `changed`). The route is the OPERATOR's: a scoped device is told 403 `operator_only` on reading too, and a daemon
- * that predates it answers 404. Options are what the voice box itself reported (`discovery: "live"`); when it could
- * not be asked (`"unavailable"`) `options` is null and the panel offers fixed steps the daemon's own range checks
- * still guard. null = the body is not this route's answer at all.
+ * `changed`). Two shapes are read, and this is the one place that knows either:
  *
- * The box's address (`box.address`) and the key's env name are in the answer for the operator; the panel shows
- * neither, so neither is read here.
+ *   - **flat** (Prometheus PR 977, merged; docs/design/speech-route.md §11): `{version, current: {stt_model,
+ *     tts_engine, voice, speed, silence_threshold}, options: {...}, fixed: [...]}`. Five fields; `fixed` names the
+ *     ones the box will not change (the STT model, which its whisper server started with). Prometheus PR 978 adds a
+ *     sixth, `silence_gate_rms` (number or null, options.silence_gate_rms {min, max}), shown only when `current` has it.
+ *   - **nested** (Prometheus PR 970, closed as superseded by 977; docs/design/voice-settings.md): `{stt, tts, vad,
+ *     silence_gate, box, options, pending, warnings}`. Still read, for a daemon built from that branch.
+ *
+ * Which fields this Prometheus takes is carried in `wire`: a control whose field is absent there is not drawn (the
+ * panel says so in one line). The route is the OPERATOR's: a scoped device is told 403 `operator_only`, and a daemon
+ * that predates it answers 404. null = the body is not this route's answer at all.
+ *
+ * The box's address and the key's env name may be in the answer; the panel shows neither, so neither is read here.
  */
 /** The settings route; a read or write of it waits longer than other panels' (it asks the voice box first). */
 export const SPEECH_SETTINGS_PATH = '/api/speech/settings'
 
+/** The panel's controls, by what they mean rather than by either shape's field name. */
+export type VoiceControl = 'sttModel' | 'ttsEngine' | 'voice' | 'speed' | 'sensitivity' | 'silenceGate'
+
+/** The fields a PUT /api/speech/settings may carry, across both shapes. `box_address` is deliberately not among them:
+ *  it is a restart change, and the panel never shows the box's address. */
+export type VoiceSettingField = 'stt_model' | 'tts_engine' | 'voice' | 'speed' | 'silence_threshold' | 'vad_sensitivity' | 'silence_gate_rms'
+
 export interface VoiceSettingsView {
+  /** Which shape answered. */
+  shape: 'flat' | 'nested'
   /** Either half is set up on the daemon. */
   configured: boolean
   sttModel: string | null
-  /** cpu | gpu: which compose profile the active model runs in (a change to another tier is refused, 409 tier_change). */
+  /** cpu | gpu: which compose profile the active model runs in (nested only; a change to another tier is refused). */
   sttTier: string | null
   ttsEngine: string | null
   voice: string | null
   speed: number | null
-  vadSensitivity: number | null
+  /** Silence sensitivity: the box's voice-activity threshold, which decides where speech ends in hands-free listening. */
+  sensitivity: number | null
+  /** The RMS silence gate (nested; flat from Prometheus PR 978). */
   silenceGateRms: number | null
   sttModels: { id: string; tier: string | null }[]
   ttsEngines: { id: string; available: boolean; reason: string | null }[]
   voices: string[]
   speedRange: NumRange | null
-  vadRange: NumRange | null
+  sensitivityRange: NumRange | null
   gateRange: NumRange | null
+  /** The PUT field for each control this Prometheus has. A control missing here is not on this Prometheus. */
+  wire: Partial<Record<VoiceControl, VoiceSettingField>>
+  /** Controls shown but not changeable (the flat shape's `fixed`). */
+  fixed: VoiceControl[]
   /** live: the box answered the settings reads; unavailable: it did not (older box, or down). */
   discovery: 'live' | 'unavailable' | null
   /** A saved change waits for a daemon restart (only the box's address does). */
@@ -293,22 +318,69 @@ export function rangeSteps(r: NumRange | null, step: number, presets: number[], 
   return steps.sort((a, b) => a - b)
 }
 
-export function parseVoiceSettings(raw: unknown): VoiceSettingsView | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
-  const m = raw as Record<string, unknown>
-  if (!('stt' in m) && !('tts' in m)) return null
+/** The flat shape's field → control. */
+const FLAT_WIRE: Record<string, VoiceControl> = {
+  stt_model: 'sttModel',
+  tts_engine: 'ttsEngine',
+  voice: 'voice',
+  speed: 'speed',
+  silence_threshold: 'sensitivity',
+  silence_gate_rms: 'silenceGate' // Prometheus PR 978: the box's RMS gate in front of STT (32768 full scale; 0 = off)
+}
+
+function parseFlat(m: Record<string, unknown>): VoiceSettingsView {
+  const cur = obj(m.current)
+  const options = m.options && typeof m.options === 'object' ? obj(m.options) : null
+  const wire: Partial<Record<VoiceControl, VoiceSettingField>> = {}
+  // A field is on this Prometheus when the answer carries a value for it: the route always sends all five keys, with
+  // null for one the box does not have, and that control is not drawn.
+  // The RMS gate (PR 978) is the exception: it is drawn whenever `current` has the key, a null value included.
+  for (const [field, control] of Object.entries(FLAT_WIRE)) {
+    const present = field === 'silence_gate_rms' ? field in cur : cur[field] !== null && cur[field] !== undefined
+    if (present) wire[control] = field as VoiceSettingField
+  }
+  const fixed = strList(m.fixed)
+    .map((f) => FLAT_WIRE[f])
+    .filter((c): c is VoiceControl => !!c)
+  const o = options ?? {}
+  return {
+    shape: 'flat',
+    configured: true, // the flat route answers 503 speech_unavailable when no box is set up, never an empty record
+    sttModel: str(cur.stt_model),
+    sttTier: null,
+    ttsEngine: str(cur.tts_engine),
+    voice: str(cur.voice),
+    speed: num(cur.speed),
+    sensitivity: num(cur.silence_threshold),
+    silenceGateRms: num(cur.silence_gate_rms),
+    sttModels: strList(o.stt_models).map((id) => ({ id, tier: null })),
+    ttsEngines: strList(o.tts_engines).map((id) => ({ id, available: true, reason: null })),
+    voices: strList(o.voices),
+    speedRange: range(o.speed),
+    sensitivityRange: range(o.silence_threshold),
+    gateRange: range(o.silence_gate_rms),
+    wire,
+    fixed,
+    discovery: options ? 'live' : 'unavailable',
+    pending: false,
+    warnings: warningList(m.warnings)
+  }
+}
+
+function parseNested(m: Record<string, unknown>): VoiceSettingsView {
   const stt = obj(m.stt)
   const tts = obj(m.tts)
   const options = obj(m.options)
   const discovery = str(obj(m.box).discovery)
   return {
+    shape: 'nested',
     configured: stt.configured === true || tts.configured === true,
     sttModel: str(stt.model),
     sttTier: str(stt.tier),
     ttsEngine: str(tts.engine),
     voice: str(tts.voice),
     speed: num(tts.speed),
-    vadSensitivity: num(obj(m.vad).sensitivity),
+    sensitivity: num(obj(m.vad).sensitivity),
     silenceGateRms: num(obj(m.silence_gate).threshold_rms),
     sttModels: (Array.isArray(options.stt_models) ? options.stt_models : [])
       .map((x) => obj(x))
@@ -320,43 +392,278 @@ export function parseVoiceSettings(raw: unknown): VoiceSettingsView | null {
       .map((x) => ({ id: str(x.id)!, available: x.available !== false, reason: str(x.reason) })),
     voices: strList(options.voices),
     speedRange: range(options.speed),
-    vadRange: range(options.vad_sensitivity),
+    sensitivityRange: range(options.vad_sensitivity),
     gateRange: range(options.silence_gate_rms),
+    wire: {
+      sttModel: 'stt_model',
+      ttsEngine: 'tts_engine',
+      voice: 'voice',
+      speed: 'speed',
+      sensitivity: 'vad_sensitivity',
+      silenceGate: 'silence_gate_rms'
+    },
+    fixed: [],
     discovery: discovery === 'live' || discovery === 'unavailable' ? discovery : null,
     pending: m.pending === true,
     warnings: warningList(m.warnings)
   }
 }
 
-/** The fields the panel changes, as PUT /api/speech/settings names them. `box_address` is deliberately not among
- *  them: it is a restart change, and the panel never shows the box's address. */
-export type VoiceSettingField = 'stt_model' | 'tts_engine' | 'voice' | 'speed' | 'vad_sensitivity' | 'silence_gate_rms'
-
-/** The PUT body for one changed field. Only that key is sent: a partial PUT must not rewrite what the panel never
- *  showed (and the route refuses any field it does not know). */
-export function settingsPutBody(field: VoiceSettingField, value: string | number): Record<string, string | number> {
-  return { [field]: value }
+export function parseVoiceSettings(raw: unknown): VoiceSettingsView | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const m = raw as Record<string, unknown>
+  if (m.current && typeof m.current === 'object' && !Array.isArray(m.current)) return parseFlat(m)
+  if ('stt' in m || 'tts' in m) return parseNested(m)
+  return null
 }
 
-/** What reading the settings came to, for the panel's one line when there are no controls to draw. */
-export type VoiceSettingsReach = 'ok' | 'absent' | 'owner_only' | 'error'
+/** The PUT body for one changed control, in this Prometheus's own field name; null when it has no such field. Only that
+ *  key is sent: a partial PUT must not rewrite what the panel never showed (and the route refuses any field it does
+ *  not know). */
+export function settingsPutBody(view: Pick<VoiceSettingsView, 'wire'>, control: VoiceControl, value: string | number): Record<string, string | number> | null {
+  const field = view.wire[control]
+  return field ? { [field]: value } : null
+}
 
-/** A failed GET/PUT's status → what the panel says. 404/405: this Prometheus has no settings route yet. 403: only
- *  the owner may read or change voice settings. */
-export function settingsReach(status: number | null): VoiceSettingsReach {
+/** What reading the settings came to, for the panel's one line when there are no controls to draw.
+ *  absent: no settings route on this Prometheus. owner_only: a device that is not the owner's. remote_box: the voice
+ *  box is on another computer and this Prometheus only changes one on its own. unsupported: the box has no settings
+ *  API. down: the box is not answering. */
+export type VoiceSettingsReach = 'ok' | 'absent' | 'owner_only' | 'remote_box' | 'unsupported' | 'down' | 'not_configured' | 'error'
+
+/** A failed GET/PUT's status (and, when there is one, the refusal's code and its `voice` reason) → what the panel says.
+ *  A 503 names why in `voice` (speech/settings.py unavailable_body): `not_configured` is no box at all, not a down one. */
+export function settingsReach(status: number | null, code: string | null = null, voice: string | null = null): VoiceSettingsReach {
   if (status === 404 || status === 405) return 'absent'
-  if (status === 403) return 'owner_only'
+  if (status === 403) return code === 'remote_box' ? 'remote_box' : 'owner_only'
+  if (status === 501) return 'unsupported'
+  if (status === 503) return voice === 'not_configured' ? 'not_configured' : 'down'
   return 'error'
 }
 
-/** A refusal's own words: the route answers `{"error": code, "detail": English}`; the detail is what a person reads. */
-export function settingsRefusal(body: string): string | null {
+/** A 503's `voice` reason (unreachable, refused, not_configured, …), or null. */
+export function unavailableReason(body: string): string | null {
   try {
-    const m = obj(JSON.parse(body))
-    return str(m.detail) ?? str(m.error)
+    return str(obj(JSON.parse(body)).voice)
   } catch {
     return null
   }
+}
+
+/** The body a thrown daemon error carries: rest.ts writes `HTTP <status>: <METHOD> <path> — <body>`. */
+export function errorBody(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err)
+  const dash = msg.indexOf(' — ')
+  return dash >= 0 ? msg.slice(dash + 3) : ''
+}
+
+/** A refusal's own words: the route answers `{"error": code, "detail": English}` (a 503 says it in `message`); the
+ *  English is what a person reads, the code only when there is none. */
+export function settingsRefusal(body: string): string | null {
+  try {
+    const m = obj(JSON.parse(body))
+    return str(m.detail) ?? str(m.message) ?? str(m.error)
+  } catch {
+    return null
+  }
+}
+
+/** A refusal's code (`remote_box`, `voice_pinned`, …), or null. */
+export function refusalErrorCode(body: string): string | null {
+  try {
+    return str(obj(JSON.parse(body)).error)
+  } catch {
+    return null
+  }
+}
+
+// ── GET/PUT /api/speech/backends (PROVISIONAL: no Prometheus serves it yet) ───────────────────
+
+/**
+ * The speech engines Prometheus can use for each half: presets it knows, plus engines the owner added ("custom":
+ * an address, a model and a key). No Prometheus serves this route yet and no design note describes it, so this
+ * contract is Beacon's proposal, kept here and nowhere else (fixture: scripts/fixtures/speech-backends.json):
+ *
+ *   GET  /api/speech/backends        → {version, stt: Half, tts: Half}
+ *        Half = {current: id, can_add_custom: bool, engines: [{id, label, kind: preset|custom, model?, key_set?,
+ *                state?: ok|down|unknown, reason?}]}
+ *   PUT  /api/speech/backends        → one half per call: {stt: {id}} selects an engine;
+ *                                      {stt: {custom: {label, url, model, key?}}} adds one and selects it.
+ *                                      Answers the same record.
+ *   POST /api/speech/backends/test   → {half, id} → {ok, state?, detail?}
+ *
+ * The rules the panel holds the route to, whatever its final shape: an engine's address and key never come back
+ * (a custom engine is shown by its label and model; `key_set` says only whether a key is kept), and the key is
+ * sent once, on the add, by main (IPC SPEECH_BACKEND_ADD), never through the generic daemon write.
+ *
+ * 404/405 on the GET: this Prometheus has no engine choice yet, and the panel says so in one line.
+ */
+export const SPEECH_BACKENDS_PATH = '/api/speech/backends'
+export const SPEECH_BACKENDS_TEST_PATH = '/api/speech/backends/test'
+
+/** Paths whose read or write asks the voice box before it answers, so they wait longer than other panels' 8 s. */
+export function isSlowSpeechPath(path: string): boolean {
+  return path.startsWith(SPEECH_SETTINGS_PATH) || path.startsWith(SPEECH_BACKENDS_PATH)
+}
+
+export type SpeechHalf = 'stt' | 'tts'
+
+export interface SpeechEngine {
+  id: string
+  label: string
+  kind: 'preset' | 'custom'
+  model: string | null
+  /** Whether a key is kept for it. Never the key. */
+  keySet: boolean
+  state: 'ok' | 'down' | 'unknown'
+  reason: string | null
+}
+
+export interface SpeechBackendHalf {
+  current: string | null
+  canAddCustom: boolean
+  engines: SpeechEngine[]
+}
+
+export interface SpeechBackendsView {
+  stt: SpeechBackendHalf
+  tts: SpeechBackendHalf
+}
+
+const ENGINE_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/
+
+function parseEngine(raw: unknown): SpeechEngine | null {
+  const m = obj(raw)
+  const id = str(m.id)
+  if (!id || !ENGINE_ID.test(id)) return null
+  const state = m.state === 'ok' || m.state === 'down' ? m.state : 'unknown'
+  // Deliberately NOT read: url, address, key, api_key, key_env. A route that sends them anyway gets them dropped here.
+  return {
+    id,
+    label: (str(m.label) ?? id).slice(0, 80),
+    kind: m.kind === 'custom' ? 'custom' : 'preset',
+    model: str(m.model)?.slice(0, 128) ?? null,
+    keySet: m.key_set === true,
+    state,
+    reason: state === 'down' ? str(m.reason)?.slice(0, 200) ?? null : null
+  }
+}
+
+function parseBackendHalf(raw: unknown): SpeechBackendHalf {
+  const m = obj(raw)
+  const engines = (Array.isArray(m.engines) ? m.engines : []).map(parseEngine).filter((e): e is SpeechEngine => e !== null)
+  const current = str(m.current)
+  return { current, canAddCustom: m.can_add_custom === true, engines }
+}
+
+export function parseSpeechBackends(raw: unknown): SpeechBackendsView | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const m = raw as Record<string, unknown>
+  if (!(m.stt && typeof m.stt === 'object') && !(m.tts && typeof m.tts === 'object')) return null
+  return { stt: parseBackendHalf(m.stt), tts: parseBackendHalf(m.tts) }
+}
+
+export function backendSelectBody(half: SpeechHalf, id: string): Record<string, { id: string }> {
+  return { [half]: { id } }
+}
+
+export interface CustomEngineInput {
+  label: string
+  url: string
+  model: string
+  /** Optional: a local server may need none. */
+  key: string
+}
+
+/** What is wrong with a custom engine before it is sent, in words; null when it may be sent. */
+export function customEngineProblem(input: CustomEngineInput): string | null {
+  const url = input.url.trim()
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    return 'the address is not a web address (it starts with http:// or https://)'
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return 'the address must start with http:// or https://'
+  // A name and password, a query or a fragment in the address could put a secret in a field that is not treated as one.
+  if (u.username || u.password) return 'put the key in the key field, not in the address'
+  if (u.search || u.hash || url.includes('?') || url.includes('#')) return 'the address can’t have a ? or # part — put a key in the key field'
+  // A key sent in the clear to another computer can be read on the way.
+  if (u.protocol === 'http:' && input.key.trim() && !isLoopbackHost(u.hostname)) return 'a key goes only to an https:// address (or to this computer)'
+  if (url.length > 512) return 'the address is too long'
+  if (!input.model.trim()) return 'name the model'
+  if (input.model.trim().length > 128) return 'the model name is too long'
+  if (input.label.trim().length > 64) return 'the name is too long'
+  if (input.key.trim().length > 4096) return 'the key is too long'
+  if (/[\r\n]/.test(input.key.trim())) return 'the key has a line break in it'
+  return null
+}
+
+export function backendCustomBody(half: SpeechHalf, input: CustomEngineInput): Record<string, { custom: Record<string, string> }> {
+  const custom: Record<string, string> = { url: input.url.trim(), model: input.model.trim() }
+  if (input.label.trim()) custom.label = input.label.trim()
+  // Trimmed: a pasted key often carries a space, and the scrub looks for the key as it was sent.
+  if (input.key.trim()) custom.key = input.key.trim()
+  return { [half]: { custom } }
+}
+
+function isLoopbackHost(host: string): boolean {
+  const h = host.replace(/^\[|\]$/g, '').toLowerCase()
+  return h === 'localhost' || h === '::1' || /^127\./.test(h)
+}
+
+/** POST /api/speech/backends/test's answer. */
+export interface EngineTestResult {
+  ok: boolean
+  state: 'ok' | 'down' | 'unknown'
+  detail: string | null
+}
+
+export function parseEngineTest(raw: unknown): EngineTestResult | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const m = raw as Record<string, unknown>
+  if (typeof m.ok !== 'boolean') return null
+  const state = m.state === 'ok' || m.state === 'down' ? m.state : m.ok ? 'ok' : 'down'
+  return { ok: m.ok, state, detail: str(m.detail)?.slice(0, 200) ?? null }
+}
+
+/**
+ * `text` with every copy of the custom engine's `key` taken out, for anything that went near it: the daemon's refusal
+ * is quoted back to the panel (rest.ts keeps 200 characters of it, so an echo can be cut mid-key), and a server that
+ * repeats what it was sent would otherwise put the key on screen. The forms covered are @shared/connectors
+ * scrubWriteError's: as sent, JSON-escaped, URL-encoded, base64, and cut off at the end. A key too short to search
+ * for safely withholds the text altogether when it appears in it.
+ */
+export function scrubKey(text: string, key: string): string {
+  const k = key.trim()
+  if (!k) return text
+  if (k.length < 8) return text.includes(k) ? 'the server’s answer was withheld because it may hold the key' : text
+  return scrubWriteError(text, { stt: { custom: { key: k } } })
+}
+
+/** The engines view with every string run through scrubKey: an engine's label, model or down reason is the daemon's
+ *  free text, and one that names the key ("401 for key sk-…") must not draw it. */
+export function scrubBackendsView(v: SpeechBackendsView | null, key: string): SpeechBackendsView | null {
+  if (!v || !key.trim()) return v
+  const engine = (e: SpeechEngine): SpeechEngine => ({
+    ...e,
+    label: scrubKey(e.label, key),
+    model: e.model === null ? null : scrubKey(e.model, key),
+    reason: e.reason === null ? null : scrubKey(e.reason, key)
+  })
+  const half = (h: SpeechBackendHalf): SpeechBackendHalf => ({ ...h, engines: h.engines.map(engine) })
+  return { stt: half(v.stt), tts: half(v.tts) }
+}
+
+/** Whether a generic daemon write would carry a custom engine (and so a key): those go only through main's own
+ *  channel (IPC SPEECH_BACKEND_ADD), which scrubs and answers without the key; ipc.ts refuses them elsewhere. */
+export function carriesCustomEngine(_path: string, body: unknown): boolean {
+  // Whatever the path: an encoded or doubled-slash path may reach the same daemon handler, so the BODY decides.
+  if (!body || typeof body !== 'object') return false
+  return ['stt', 'tts'].some((h) => {
+    const half = (body as Record<string, unknown>)[h]
+    return !!half && typeof half === 'object' && 'custom' in (half as Record<string, unknown>)
+  })
 }
 
 /** The preview sentence. One sentence → one phrase → one WAV, which is all the preview plays. */

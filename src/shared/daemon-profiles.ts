@@ -22,6 +22,7 @@ import { SPLIT_LAYOUT_KEY } from './split-panes'
 import { THEME_KEY } from './theme'
 import { THEME_INSTANCE_KEY, THEME_SEEDED_KEY } from './theme-instance'
 import { CLOSE_MODE_KEY, TRAY_HINT_SHOWN_KEY } from './tray-hint'
+import { VOICE_DEVICE_FALLBACK_KEY, VOICE_HANDS_FREE_KEY, VOICE_PTT_KEY } from './voice-prefs'
 
 /** hello's `fp`: the first 16 hex of the SHA-256 of the instance key, which Prometheus never regenerates. */
 export const FP_PATTERN = /^[0-9a-f]{16}$/
@@ -56,7 +57,11 @@ export const PROMETHEUS_SETTING_KEYS: readonly string[] = [
   // The facts about that Prometheus's key (layout 3): which kind of credential it is, and the device role it last answered.
   CREDENTIAL_KIND_KEY,
   'connection.deviceRole', // src/main/index.ts DEVICE_ROLE_KEY
-  THEME_INSTANCE_KEY // the skin chosen on THIS Prometheus (@shared/theme-instance)
+  THEME_INSTANCE_KEY, // the skin chosen on THIS Prometheus (@shared/theme-instance)
+  // The Voice panel's local choices for THIS Prometheus (@shared/voice-prefs), kept per Prometheus the way the skin is.
+  VOICE_HANDS_FREE_KEY,
+  VOICE_PTT_KEY,
+  VOICE_DEVICE_FALLBACK_KEY
 ]
 
 /** This Beacon's own, whichever Prometheus is open. */
