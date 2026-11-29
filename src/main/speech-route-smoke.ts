@@ -37,13 +37,25 @@ import {
   SPEED_PRESETS,
   VOICE_PREVIEW_TEXT,
   parseSpeechBackends,
-  parseEngineTest,
-  backendSelectBody,
-  backendCustomBody,
-  customEngineProblem,
   scrubKey,
+  scrubKeys,
   scrubBackendsView,
-  carriesCustomEngine,
+  carriesKey,
+  keysIn,
+  parseBackendTest,
+  testStateWords,
+  backendErrorWords,
+  backendTestPath,
+  hostOnly,
+  whereOf,
+  keptEntries,
+  moveEntry,
+  removeEntry,
+  newBackendEntry,
+  newBackendProblem,
+  keyProblem,
+  keyMayGoTo,
+  type NewBackendInput,
   unavailableReason,
   errorBody,
   refusalErrorCode,
@@ -213,52 +225,76 @@ console.log('\n[smoke] === 5. health and settings ===')
   check(SPEED_PRESETS.includes(1) && GATE_PRESETS.length > 0 && VOICE_PREVIEW_TEXT.length > 10, 'the fallback steps and the preview sentence exist')
 }
 
-// ── 5b. the engines (PROVISIONAL /api/speech/backends) ────────────────────────────────────
-console.log('\n[smoke] === 5b. engines (provisional) ===')
+// ── 5b. the engines (speech-backends contract v1) ────────────────────────────────────────
+console.log('\n[smoke] === 5b. engines (contract v1) ===')
 {
   const fx = JSON.parse(readFileSync('scripts/fixtures/speech-backends.json', 'utf8'))
   const v = parseSpeechBackends(fx)
-  check(v !== null && v.stt.current === 'whisper-local' && v.stt.canAddCustom && !v.tts.canAddCustom, 'each half has its current engine and whether a custom one may be added')
-  check(v !== null && v.stt.engines.length === 2 && v.stt.engines[1].kind === 'custom' && v.stt.engines[1].keySet && v.stt.engines[1].state === 'down' && v.stt.engines[1].reason === 'not answering', 'a custom engine parses with its label, model, key_set and state')
-  check(v !== null && v.tts.engines.length === 1 && v.tts.engines[0].state === 'unknown', 'an engine with a bad id is dropped; one with no state is unknown, not healthy')
+  // A synthetic address: the first one of the mesh VPN range itself, not any machine's (built from parts so it is plainly that).
+  const MESH_EXAMPLE = [100, 64, 0, 1].join('.')
+  check(v !== null && v.perHalf === 4 && v.presets.map((p) => p.id).join() === 'oara_voice,openai_compatible,elevenlabs', 'the presets and the per-half limit parse')
+  const el = v!.presets.find((p) => p.id === 'elevenlabs')!
+  check(el.halves.join() === 'tts' && el.url === 'fixed' && el.key === 'required' && el.defaultModel === 'eleven_flash_v2_5' && v!.presets[0].defaultUrl === 'http://127.0.0.1:8015', 'each preset keeps its halves, rules and defaults')
+  check(v!.stt.source === 'saved' && v!.stt.editable && v!.stt.backends.length === 4 && v!.stt.backends[0].active && v!.stt.backends[1].state === 'down' && v!.stt.backends[1].reason === 'refused', 'a saved half lists its backends in order, the active one and a down one with its reason')
+  check(v!.stt.backends[1].keySet && v!.stt.backends[1].where === 'remote' && v!.stt.backends[1].allowRemote && v!.stt.backends[1].model === 'whisper-1', 'key_set, where, allow_remote and the model parse')
+  check(v!.tts.source === 'prometheus.yaml' && !v!.tts.editable && v!.tts.backends[0].readOnly && v!.tts.backends[0].id === 'config', 'prometheus.yaml makes the half read-only (even if editable is said), its row read-only')
+  check(v!.stt.backends[2].id === 'stt3' && v!.stt.backends[2].url === null && v!.stt.backends[3].url === null && v!.presets.find((p) => p.id === 'openai_compatible')!.defaultUrl === null, 'a bad id is dropped; an address with a login, a query or a path (or such a preset default) is dropped rather than drawn')
   const drawn = JSON.stringify(v)
-  check(!drawn.includes('sk-fixture') && !drawn.includes('127.0.0.1') && !drawn.includes('9100') && !drawn.includes('"url"') && !drawn.includes('"key"'), 'an engine\'s address and key are NEVER carried into what the panel draws, even when the answer has them')
-  check(parseSpeechBackends(null) === null && parseSpeechBackends({}) === null && parseSpeechBackends({ error: 'not_found' }) === null && parseSpeechBackends([]) === null, 'a body that is not the engines answer → null')
-  check(JSON.stringify(backendSelectBody('tts', 'kokoro-local')) === '{"tts":{"id":"kokoro-local"}}', 'selecting an engine sends one half, by id')
-  const body = backendCustomBody('stt', { label: ' Mine ', url: ' https://stt.example/v1 ', model: ' whisper-1 ', key: 'k' })
-  check(JSON.stringify(body) === '{"stt":{"custom":{"url":"https://stt.example/v1","model":"whisper-1","label":"Mine","key":"k"}}}', 'adding a custom engine sends the half, address, model, name and key')
-  check(!('key' in backendCustomBody('stt', { label: '', url: 'http://x.example', model: 'm', key: '' }).stt.custom), 'no key typed → no key field (a local server may need none)')
-  const ok = { label: '', url: 'https://stt.example/v1', model: 'm', key: '' }
-  check(customEngineProblem(ok) === null, 'a good custom engine has no problem')
-  check(customEngineProblem({ ...ok, url: 'ftp://x' }) !== null && customEngineProblem({ ...ok, url: 'nope' }) !== null, 'only http(s) addresses')
-  check(customEngineProblem({ ...ok, url: 'https://user:pw@stt.example' })!.includes('key field'), 'a name and password in the address are refused: a secret belongs in the key field')
-  check(customEngineProblem({ ...ok, model: ' ' }) !== null && customEngineProblem({ ...ok, key: 'a\nb' }) !== null && customEngineProblem({ ...ok, key: 'x'.repeat(5000) }) !== null, 'no model, a key with a line break, or a key too long are refused before anything is sent')
+  check(!drawn.includes('sk-fixture') && !drawn.includes('KEY') && !drawn.includes('api_key') && !drawn.includes('user:pw'), 'a key and its variable are NEVER carried into what the panel draws, even when the answer has them')
+  check(parseSpeechBackends(null) === null && parseSpeechBackends({}) === null && parseSpeechBackends({ stt: {} }) === null && parseSpeechBackends([]) === null, 'a body that is not the engines answer → null')
+  check(hostOnly('https://stt.example.com:8443/v1') === 'stt.example.com' && hostOnly('http://[::1]:8015') === '[::1]' && hostOnly(null) === null && hostOnly('nope') === null, 'an address is shown as its host only')
+  check(whereOf('localhost') === 'this_computer' && whereOf('127.0.0.1') === 'this_computer' && whereOf('[::1]') === 'this_computer' && whereOf(MESH_EXAMPLE) === 'mesh' && whereOf([100, 128, 0, 1].join('.')) === 'remote' && whereOf('nas.local') === 'remote', 'where an address is, by the contract’s rule')
+  check(backendTestPath('stt1') === '/api/speech/backends/stt1/test' && backendTestPath('a/b') === '/api/speech/backends/a%2Fb/test', 'the test route is per backend id, the id encoded')
+  const kept = keptEntries(v!.stt)
+  check(JSON.stringify(kept.slice(0, 2)) === '[{"id":"stt1"},{"id":"stt2"}]' && keptEntries(v!.tts).length === 0, 'a change starts from the kept list by id; read-only rows are never sent')
+  const piece = parseSpeechBackends({ stt: { source: 'piece', editable: true, backends: [{ id: 'piece', preset: 'oara_voice', state: 'ok', active: true }] }, tts: { source: 'none', editable: true, backends: [] } })
+  check(piece !== null && piece.stt.editable && piece.stt.backends[0].readOnly && keptEntries(piece.stt).length === 0 && piece.tts.source === 'none', 'a piece half is editable (a saved engine takes over) with its row read-only; none is an empty list')
+  check(JSON.stringify(moveEntry(kept, 1, -1).slice(0, 2)) === '[{"id":"stt2"},{"id":"stt1"}]' && moveEntry(kept, 0, -1) === kept && removeEntry(kept, 'stt1')[0].id === 'stt2', 'reorder and remove change only the order and membership')
+  const P = (id: string) => v!.presets.find((p) => p.id === id)
+  const base: NewBackendInput = { preset: 'openai_compatible', url: 'https://stt.example.com/v1', model: 'whisper-1', voice: '', allowRemote: true, key: '' }
+  check(newBackendProblem(P('openai_compatible'), 'stt', base) === null, 'a good new engine has no problem')
+  check(newBackendProblem(P('elevenlabs'), 'stt', { ...base, preset: 'elevenlabs' })!.includes('can’t do'), 'ElevenLabs is text-to-speech only')
+  check(newBackendProblem(P('openai_compatible'), 'stt', { ...base, url: '' }) !== null && newBackendProblem(P('openai_compatible'), 'stt', { ...base, model: '' }) !== null, 'the preset’s required address and model are asked for')
+  check(newBackendProblem(P('openai_compatible'), 'stt', { ...base, url: 'https://stt.example.com/v2/audio' }) !== null && newBackendProblem(P('openai_compatible'), 'stt', { ...base, url: 'https://stt.example.com?k=1' }) !== null && newBackendProblem(P('openai_compatible'), 'stt', { ...base, url: 'https://u:p@stt.example.com' })!.includes('key field'), 'an address with a path, a query or a login is refused')
+  check(newBackendProblem(P('openai_compatible'), 'stt', { ...base, allowRemote: false })!.includes('Not on this computer') && newBackendProblem(P('oara_voice'), 'stt', { ...base, preset: 'oara_voice', url: '', model: '', allowRemote: false }) === null, 'an engine not on this computer needs the opt-in; OAra Voice at its default address does not')
+  check(newBackendProblem(P('elevenlabs'), 'tts', { ...base, preset: 'elevenlabs', voice: 'v', key: '', url: '' })!.includes('needs a key') && newBackendProblem(P('elevenlabs'), 'tts', { ...base, preset: 'elevenlabs', voice: 'v', key: 'k1', url: '', allowRemote: false })!.includes('Not on this computer'), 'ElevenLabs needs a key and the remote opt-in')
+  check(newBackendProblem(P('openai_compatible'), 'stt', { ...base, url: 'http://stt.example.com', key: 'k1' })!.includes('https') && newBackendProblem(P('openai_compatible'), 'stt', { ...base, url: `http://${MESH_EXAMPLE}:9000`, key: 'k1' }) === null, 'a key over plain http only to this computer or the private network')
+  check(newBackendProblem(P('openai_compatible'), 'stt', { ...base, key: 'a b' }) !== null && newBackendProblem(P('openai_compatible'), 'stt', { ...base, key: 'a$b' }) !== null && newBackendProblem(P('openai_compatible'), 'stt', { ...base, model: 'bad name' }) !== null, 'a key with a space or $, or a model with a space, is refused before anything is sent')
+  const entry = newBackendEntry(P('elevenlabs')!, { ...base, preset: 'elevenlabs', url: 'https://ignored.example', model: '', voice: ' v1 ', key: ' k-123 ' })
+  check(JSON.stringify(entry) === '{"preset":"elevenlabs","voice":"v1","allow_remote":true,"api_key":"k-123"}', 'a new entry: no url for a fixed one, empty optionals left out, the key trimmed', JSON.stringify(entry))
+  const body = { half: 'tts', backends: [{ id: 'tts1' }, entry] }
+  check(carriesKey('/api/speech/backends', body) && carriesKey('/api/speech/%62ackends', body) && !carriesKey('/api/speech/backends', { half: 'tts', backends: [{ id: 'tts1' }, { id: 'tts2', clear_key: true }] }), 'a body that carries a key is recognised whatever its path; one that only clears a key is not')
+  check(keysIn(body).join() === 'k-123', 'the keys a body carries are found for scrubbing')
   const secret = 'sk-live-abcdef123456'
-  const said = (body: string): string => scrubKey(`HTTP 400: PUT /api/speech/backends — ${body}`, secret)
+  const said = (b2: string): string => scrubKey(`HTTP 400: PUT /api/speech/backends — ${b2}`, secret)
   check(!said(`{"detail":"bad key ${secret}"}`).includes(secret) && said('{"detail":"x"}').startsWith('HTTP 400: PUT /api/speech/backends — '), 'an error that repeats the key has it taken out; Beacon’s own prefix stays')
   check(!said(`{"detail":"bad key ${secret.slice(0, 12)}`).includes(secret.slice(0, 12)), 'a key cut off at the end of the message (rest.ts keeps 200 characters) is taken out too')
   check(!said(`{"echo":"${Buffer.from(secret).toString('base64')}"}`).includes(Buffer.from(secret).toString('base64')), 'the base64 form of the key is taken out')
-  check(!scrubKey('x "sk-\\"q\\"-1234567"', 'sk-"q"-1234567').includes('1234567'), 'the JSON-escaped form of the key is taken out')
-  check(!scrubKey(`echo ${secret}`, `  ${secret} `).includes(secret), 'a key pasted with spaces is searched for as it was sent (trimmed)')
+  check(!scrubKeys(`a ${secret} b sk-other-key-777777`, [secret, 'sk-other-key-777777']).match(/sk-/), 'every key of a body is taken out')
   check(scrubKey('nothing here', secret) === 'nothing here' && scrubKey('has abc in it', 'abc').includes('withheld') && scrubKey('x', '') === 'x', 'a short key withholds the text instead of guessing; no key leaves it as it was')
-  const leaky = scrubBackendsView(parseSpeechBackends({ stt: { current: 'c', engines: [{ id: 'c', label: `x ${secret}`, kind: 'custom', state: 'down', reason: `401 for key ${secret}` }] } }), secret)
-  check(leaky !== null && !JSON.stringify(leaky).includes(secret), 'the engines answered after an add are scrubbed too (a label or a down reason is the daemon’s free text)')
-  check(carriesCustomEngine(SPEECH_BACKENDS_PATH, { stt: { custom: { key: 'k' } } }) && !carriesCustomEngine(SPEECH_BACKENDS_PATH, { stt: { id: 'x' } }) && carriesCustomEngine('/api/speech/%62ackends', { stt: { custom: {} } }) && carriesCustomEngine('/api/speech//backends', { tts: { custom: { key: 'k' } } }), 'a generic write that would carry a custom engine is recognised whatever its path (an encoded path may reach the same handler)')
+  const leaky = scrubBackendsView(parseSpeechBackends({ stt: { source: 'saved', editable: true, backends: [{ id: 'stt1', preset: 'openai_compatible', model: `m`, state: 'down', reason: `401 ${secret}` }] }, tts: {} }), [secret])
+  check(leaky !== null && !JSON.stringify(leaky).includes(secret), 'the engines answered after a save are scrubbed too')
+  check(newBackendEntry(P('openai_compatible')!, { ...base, url: 'https://stt.example.com/v1/' }).url === 'https://stt.example.com/v1' && keyProblem('a b') !== null && keyProblem(' ok-key ') === null && !keyMayGoTo('http://stt.example.com') && keyMayGoTo(`http://${MESH_EXAMPLE}:1`) && keyMayGoTo('https://stt.example.com') && !keyMayGoTo(null) && keyMayGoTo(null, true), 'a trailing slash after /v1 is dropped; a replaced key is held to the same rules')
+  const scrubbedPresets = scrubBackendsView({ ...v!, presets: v!.presets.map((p) => ({ ...p, defaultModel: `m-${secret}` })) }, [secret])
+  check(!JSON.stringify(scrubbedPresets).includes(secret), 'the preset defaults are scrubbed too')
+  check(readFileSync('src/main/speech-voice.ts', 'utf8').includes("/^[a-z_]{1,40}$/.test(code)"), 'only a code-shaped refusal code goes back to the page')
+  check(backendErrorWords('{"error":"key_for_other_host","detail":"x"}')!.includes('key must be replaced') && backendErrorWords('{"error":"new_code","detail":"The daemon’s words."}') === 'The daemon’s words.' && backendErrorWords('{"error":"remote_backend"}')!.includes('ticked'), 'a refusal is said in Beacon’s words for a known code, the daemon’s detail otherwise')
+  const t = parseBackendTest({ id: 'tts2', ok: false, state: 'refused', message: 'The voice server refused its key.', ms: 380 })
+  check(t !== null && t.state === 'refused' && testStateWords(t) === 'The voice server refused its key.' && testStateWords(parseBackendTest({ id: 'x', ok: true, state: 'ok', ms: 412 })!) === 'Answered in 412 ms' && parseBackendTest({}) === null, 'a test answer reads its state, the daemon’s sentence and the time')
+  const h = parseSpeechHealth({ stt: { configured: true, state: 'ok', backend: 'stt2', fallback: true }, tts: { configured: true, state: 'ok' } })
+  check(h !== null && h.stt.backend === 'stt2' && h.stt.fallback === true && h.tts.fallback === undefined, 'GET /api/speech says which backend each half is on and whether that is a fallback')
+
+  // A key's one path: main's handler, never the generic write, never logged.
+  const main = readFileSync('src/main/speech-voice.ts', 'utf8')
+  const put = main.slice(main.indexOf('export async function speechBackendsPut'))
+  check(put.includes('scrubKeys(words, keys)') && put.includes('scrubBackendsView(parseSpeechBackends(answer), keys)') && !/console\.(log|warn|error|info|debug)/.test(put), 'the PUT handler scrubs every key from errors and the answer, and logs nothing')
   const ipc = readFileSync('src/main/ipc.ts', 'utf8')
   const dw = ipc.slice(ipc.indexOf('IPC.DAEMON_WRITE,'), ipc.indexOf('IPC.SETTINGS_GET'))
-  check(dw.indexOf('carriesCustomEngine(') >= 0 && dw.indexOf('carriesCustomEngine(') < dw.indexOf('writeDaemon('), 'the generic daemon write refuses a custom engine before anything is sent')
-  check(customEngineProblem({ ...ok, url: 'https://stt.example/v1?api_key=x' }) !== null && customEngineProblem({ ...ok, url: 'https://stt.example/v1#k' }) !== null, 'an address with a query or a fragment is refused (a secret belongs in the key field)')
-  check(customEngineProblem({ ...ok, url: 'http://stt.example/v1', key: 'k' }) !== null && customEngineProblem({ ...ok, url: 'http://127.0.0.1:9100/v1', key: 'k' }) === null && customEngineProblem({ ...ok, url: 'http://stt.example/v1' }) === null, 'a key goes only to https or to this computer; plain http with no key is allowed')
-  check(parseEngineTest({ ok: true })!.state === 'ok' && parseEngineTest({ ok: false, detail: 'refused its key' })!.state === 'down' && parseEngineTest({}) === null, 'a test answer reads ok, state and the daemon\'s words')
-
-  // The key's one path: main's handler, never the generic write, never logged.
-  const main = readFileSync('src/main/speech-voice.ts', 'utf8')
-  const add = main.slice(main.indexOf('export async function speechBackendAdd'))
-  check(add.includes('scrubKey(msg, input.key)') && add.includes('scrubBackendsView(parseSpeechBackends(answer), input.key)') && !/console\.(log|warn|error|info|debug)/.test(add), 'the add handler scrubs the key from errors, answers with the parsed engines only, and logs nothing')
+  check(dw.indexOf('carriesKey(') >= 0 && dw.indexOf('carriesKey(') < dw.indexOf('writeDaemon('), 'the generic daemon write refuses a key before anything is sent')
   const ui = readFileSync('src/renderer/src/components/VoiceSection.tsx', 'utf8')
-  const form = ui.slice(ui.indexOf('function CustomEngineForm'))
-  check(form.includes('ref={keyRef}') && !/useState[^\n]*[Kk]ey/.test(form) && !/value=\{key/.test(form) && form.includes("field.value = ''"), 'the key field is uncontrolled, never React state, and emptied before the request goes')
-  check(ui.includes('b.voice.addBackend(') && !/daemon\.write\([^)]*custom/.test(ui), 'the panel adds a custom engine only through voice.addBackend, never the generic daemon write')
+  const forms = ui.slice(ui.indexOf('function useKeyField'))
+  check(forms.includes('ref={field.ref}') && !/useState[^\n]*[Kk]ey/.test(forms) && !/value=\{key/.test(forms) && forms.includes("ref.current.value = ''"), 'the key fields are uncontrolled, never React state, and emptied when read')
+  check(ui.includes('b.voice.putBackends(') && !/daemon\.write\(SPEECH_BACKENDS_PATH/.test(ui) && ui.includes('{reveal ? be.url : host}'), 'every engine change goes through voice.putBackends; an address is shown host-only unless revealed')
 }
 
 // ── 6. the WAV join (preview playback) ──────────────────────────────────────────────────────

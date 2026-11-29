@@ -280,11 +280,12 @@ export function scrubWriteError(message: string, body: unknown): string {
   const values: string[] = []
   // `values`: provider keys (PUT /api/providers/keys); `workspace.id`: it names the account (@shared/provider-plans). Not the
   // region: a public slug, and blanking it would hide an error about the region itself.
-  // A custom speech engine's key (PUT /api/speech/backends, @shared/speech-route): `{stt|tts: {custom: {key}}}`.
-  for (const half of ['stt', 'tts']) {
-    const custom = ((body as Record<string, unknown>)[half] as Record<string, unknown> | undefined)?.custom as Record<string, unknown> | undefined
-    if (custom && typeof custom === 'object' && typeof custom.key === 'string') values.push(custom.key.trim())
-  }
+  // A speech engine's key (PUT /api/speech/backends, @shared/speech-route): `{backends: [{api_key}]}`; and the one-key
+  // form scrubKey hands in, `{stt: {custom: {key}}}`.
+  const list = (body as Record<string, unknown>).backends
+  if (Array.isArray(list)) for (const e of list) if (e && typeof e === 'object' && typeof (e as Record<string, unknown>).api_key === 'string') values.push(((e as Record<string, unknown>).api_key as string).trim())
+  const custom = ((body as Record<string, unknown>).stt as Record<string, unknown> | undefined)?.custom as Record<string, unknown> | undefined
+  if (custom && typeof custom === 'object' && typeof custom.key === 'string') values.push(custom.key.trim())
   for (const key of ['headers', 'env', 'values', 'workspace']) {
     const map = (body as Record<string, unknown>)[key]
     if (!map || typeof map !== 'object') continue

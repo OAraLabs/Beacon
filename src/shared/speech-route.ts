@@ -13,8 +13,8 @@
  *
  * The voice-SETTINGS API (GET/PUT /api/speech/settings: current config + live options) comes in two shapes:
  * Prometheus PR 977's flat one (merged; PR 978 adds the RMS gate) and PR 970's nested one (closed, still read). parseVoiceSettings is the one
- * place that reads either. The engine choice (GET/PUT /api/speech/backends) is PROVISIONAL: no
- * Prometheus serves it yet, and parseSpeechBackends is the one place that reads it. A daemon without
+ * place that reads either. The engine choice (GET/PUT /api/speech/backends) is
+ * Prometheus's speech-backends contract v1, and parseSpeechBackends is the one place that reads it. A daemon without
  * a route answers 404 and the panel says so plainly; a scoped device is told 403 and the panel says
  * only the owner can change voice.
  *
@@ -191,6 +191,9 @@ export interface SpeechHalfHealth {
   state: 'ok' | 'down' | 'unknown'
   /** Why it is down: unreachable | refused. Only present when down. */
   reason?: string
+  /** Which saved backend the next request uses, and whether that is a fallback (speech-backends contract v1). */
+  backend?: string
+  fallback?: boolean
 }
 
 export interface SpeechHealth {
@@ -202,7 +205,13 @@ function parseHalf(raw: unknown): SpeechHalfHealth {
   const m = (raw ?? {}) as Record<string, unknown>
   if (m.configured !== true) return { configured: false, state: 'unknown' }
   const state = m.state === 'ok' || m.state === 'down' ? m.state : 'unknown'
-  return { configured: true, state, ...(state === 'down' && typeof m.reason === 'string' ? { reason: m.reason } : {}) }
+  return {
+    configured: true,
+    state,
+    ...(state === 'down' && typeof m.reason === 'string' ? { reason: m.reason } : {}),
+    ...(typeof m.backend === 'string' && m.backend ? { backend: m.backend.slice(0, 16) } : {}),
+    ...(m.fallback === true ? { fallback: true } : {})
+  }
 }
 
 /** Defensive read of GET /api/speech. null when the body is not the route's answer at all. */
@@ -477,162 +486,447 @@ export function refusalErrorCode(body: string): string | null {
   }
 }
 
-// ── GET/PUT /api/speech/backends (PROVISIONAL: no Prometheus serves it yet) ───────────────────
+// ── GET/PUT /api/speech/backends, POST /api/speech/backends/{id}/test (contract v1) ──────────
 
 /**
- * The speech engines Prometheus can use for each half: presets it knows, plus engines the owner added ("custom":
- * an address, a model and a key). No Prometheus serves this route yet and no design note describes it, so this
- * contract is Beacon's proposal, kept here and nowhere else (fixture: scripts/fixtures/speech-backends.json):
+ * Which speech engines Prometheus uses for each half, in fallback order: the first that is not down is the one used.
+ * Prometheus's speech-backends contract v1 (approved 2026-11-29; branch feat/speech-backends, not on main yet; fixture:
+ * scripts/fixtures/speech-backends.json). All three routes are the owner's (403 operator_only); errors are
+ * `{error, detail}` and the panel matches on `error`, with its own words for each code (backendErrorWords).
  *
- *   GET  /api/speech/backends        → {version, stt: Half, tts: Half}
- *        Half = {current: id, can_add_custom: bool, engines: [{id, label, kind: preset|custom, model?, key_set?,
- *                state?: ok|down|unknown, reason?}]}
- *   PUT  /api/speech/backends        → one half per call: {stt: {id}} selects an engine;
- *                                      {stt: {custom: {label, url, model, key?}}} adds one and selects it.
- *                                      Answers the same record.
- *   POST /api/speech/backends/test   → {half, id} → {ok, state?, detail?}
+ *   GET  /api/speech/backends               {version, presets, limits, stt: Half, tts: Half}
+ *        Half = {source: saved|prometheus.yaml|piece|none, editable, backends: [Backend]}
+ *        Backend = {id, preset, url, model, voice, allow_remote, where, key_set, state, reason?, active}
+ *   PUT  /api/speech/backends               {half, backends: [Entry]}: the WHOLE list for one half, in order. An entry
+ *                                           with an id keeps that backend (fields sent replace); one without is new
+ *                                           (preset required); a saved id left out is removed with its key.
+ *   POST /api/speech/backends/{id}/test     no body → {id, ok, state, message?, ms}
  *
- * The rules the panel holds the route to, whatever its final shape: an engine's address and key never come back
- * (a custom engine is shown by its label and model; `key_set` says only whether a key is kept), and the key is
- * sent once, on the add, by main (IPC SPEECH_BACKEND_ADD), never through the generic daemon write.
- *
- * 404/405 on the GET: this Prometheus has no engine choice yet, and the panel says so in one line.
+ * THE KEY is write-once. An answer never carries it (nor its variable's name); only `key_set` is read. A PUT that sets
+ * one (`api_key`) goes through main's own channel (IPC SPEECH_BACKENDS_PUT), which scrubs it from every answer, and
+ * the generic daemon write refuses such a body (carriesKey). The URL IS readable back (the owner's call), and the
+ * panel shows its host only unless the person asks to see the whole address (hostOnly).
  */
 export const SPEECH_BACKENDS_PATH = '/api/speech/backends'
-export const SPEECH_BACKENDS_TEST_PATH = '/api/speech/backends/test'
 
-/** Paths whose read or write asks the voice box before it answers, so they wait longer than other panels' 8 s. */
+/** The test route for one backend. The id is the daemon's own (`stt1`, `config`, ...), checked before it is used. */
+export function backendTestPath(id: string): string {
+  return `${SPEECH_BACKENDS_PATH}/${encodeURIComponent(id)}/test`
+}
+
+/** Paths whose read or write asks the voice box (or a backend) before it answers, so they wait longer than other
+ *  panels' 8 s. A backend test may take 15 s by the contract. */
 export function isSlowSpeechPath(path: string): boolean {
   return path.startsWith(SPEECH_SETTINGS_PATH) || path.startsWith(SPEECH_BACKENDS_PATH)
 }
 
 export type SpeechHalf = 'stt' | 'tts'
+export type BackendPresetId = 'oara_voice' | 'openai_compatible' | 'elevenlabs'
+export type PresetRule = 'required' | 'optional' | 'fixed'
 
-export interface SpeechEngine {
+export interface BackendPreset {
+  id: BackendPresetId
+  halves: SpeechHalf[]
+  url: PresetRule
+  model: PresetRule
+  voice: PresetRule
+  key: PresetRule
+  defaultUrl: string | null
+  defaultModel: string | null
+}
+
+export type BackendWhere = 'this_computer' | 'mesh' | 'remote'
+
+export interface SpeechBackend {
   id: string
-  label: string
-  kind: 'preset' | 'custom'
+  preset: string
+  /** The address as saved (a server, no path). Shown as its host unless revealed. */
+  url: string | null
   model: string | null
-  /** Whether a key is kept for it. Never the key. */
+  voice: string | null
+  allowRemote: boolean
+  where: BackendWhere | null
+  /** Whether a key is saved for it. Never the key. */
   keySet: boolean
   state: 'ok' | 'down' | 'unknown'
   reason: string | null
+  /** The one the next request uses. */
+  active: boolean
+  /** A row the daemon reports but Beacon cannot change (`config`: prometheus.yaml; `piece`: an approved voice box). */
+  readOnly: boolean
 }
 
+export type BackendSource = 'saved' | 'prometheus.yaml' | 'piece' | 'none'
+
 export interface SpeechBackendHalf {
-  current: string | null
-  canAddCustom: boolean
-  engines: SpeechEngine[]
+  source: BackendSource
+  editable: boolean
+  backends: SpeechBackend[]
 }
 
 export interface SpeechBackendsView {
+  presets: BackendPreset[]
+  perHalf: number
   stt: SpeechBackendHalf
   tts: SpeechBackendHalf
 }
 
-const ENGINE_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/
+const BACKEND_ID = /^(stt|tts)[1-9]$|^config$|^piece$/
+const READ_ONLY_IDS = new Set(['config', 'piece'])
+const PRESET_IDS: readonly BackendPresetId[] = ['oara_voice', 'openai_compatible', 'elevenlabs']
+const rule = (v: unknown): PresetRule => (v === 'required' || v === 'fixed' ? v : 'optional')
 
-function parseEngine(raw: unknown): SpeechEngine | null {
+/** The daemon's preset table; a preset it does not list is not offered. */
+function parsePresets(raw: unknown): BackendPreset[] {
+  const m = obj(raw)
+  const out: BackendPreset[] = []
+  for (const id of PRESET_IDS) {
+    if (!(id in m)) continue
+    const p = obj(m[id])
+    const halves = strList(p.halves).filter((h): h is SpeechHalf => h === 'stt' || h === 'tts')
+    if (halves.length === 0) continue
+    out.push({
+      id,
+      halves,
+      url: rule(p.url),
+      model: rule(p.model),
+      voice: rule(p.voice),
+      key: rule(p.key),
+      defaultUrl: safeUrl(p.default_url),
+      defaultModel: (() => { const d = str(p.default_model); return d && NAME.test(d) ? d : null })()
+    })
+  }
+  return out
+}
+
+function parseBackend(raw: unknown): SpeechBackend | null {
   const m = obj(raw)
   const id = str(m.id)
-  if (!id || !ENGINE_ID.test(id)) return null
+  if (!id || !BACKEND_ID.test(id)) return null
   const state = m.state === 'ok' || m.state === 'down' ? m.state : 'unknown'
-  // Deliberately NOT read: url, address, key, api_key, key_env. A route that sends them anyway gets them dropped here.
+  const where = m.where === 'this_computer' || m.where === 'mesh' || m.where === 'remote' ? m.where : null
+  // Deliberately NOT read: any key, api_key or key variable a route might send anyway.
   return {
     id,
-    label: (str(m.label) ?? id).slice(0, 80),
-    kind: m.kind === 'custom' ? 'custom' : 'preset',
-    model: str(m.model)?.slice(0, 128) ?? null,
+    preset: str(m.preset)?.slice(0, 40) ?? 'unknown',
+    url: safeUrl(m.url),
+    model: str(m.model)?.slice(0, 64) ?? null,
+    voice: str(m.voice)?.slice(0, 64) ?? null,
+    allowRemote: m.allow_remote === true,
+    where,
     keySet: m.key_set === true,
     state,
-    reason: state === 'down' ? str(m.reason)?.slice(0, 200) ?? null : null
+    reason: state === 'down' ? str(m.reason)?.slice(0, 40) ?? null : null,
+    active: m.active === true,
+    readOnly: READ_ONLY_IDS.has(id)
+  }
+}
+
+/** An answer's URL, kept only when it is the plain `http(s)://host[:port]` with an empty, `/` or `/v1` path the
+ *  contract promises: one carrying a login, a query, a fragment or any other path is dropped rather than drawn. */
+function safeUrl(v: unknown): string | null {
+  const s = str(v)
+  if (!s || s.length > 512) return null
+  try {
+    const u = new URL(s)
+    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || u.username || u.password || u.search || u.hash) return null
+    if (!['', '/', '/v1', '/v1/'].includes(u.pathname) || s.includes('?') || s.includes('#')) return null
+    return s
+  } catch {
+    return null
   }
 }
 
 function parseBackendHalf(raw: unknown): SpeechBackendHalf {
   const m = obj(raw)
-  const engines = (Array.isArray(m.engines) ? m.engines : []).map(parseEngine).filter((e): e is SpeechEngine => e !== null)
-  const current = str(m.current)
-  return { current, canAddCustom: m.can_add_custom === true, engines }
+  const source: BackendSource = m.source === 'saved' || m.source === 'prometheus.yaml' || m.source === 'piece' ? m.source : 'none'
+  const backends = (Array.isArray(m.backends) ? m.backends : []).map(parseBackend).filter((b): b is SpeechBackend => b !== null)
+  return { source, editable: m.editable === true && source !== 'prometheus.yaml', backends }
 }
 
 export function parseSpeechBackends(raw: unknown): SpeechBackendsView | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const m = raw as Record<string, unknown>
-  if (!(m.stt && typeof m.stt === 'object') && !(m.tts && typeof m.tts === 'object')) return null
-  return { stt: parseBackendHalf(m.stt), tts: parseBackendHalf(m.tts) }
+  if (!(m.stt && typeof m.stt === 'object') || !(m.tts && typeof m.tts === 'object')) return null
+  const per = num(obj(m.limits).backends_per_half)
+  return {
+    presets: parsePresets(m.presets),
+    perHalf: per !== null && per >= 1 && per <= 9 ? Math.floor(per) : 4,
+    stt: parseBackendHalf(m.stt),
+    tts: parseBackendHalf(m.tts)
+  }
 }
 
-export function backendSelectBody(half: SpeechHalf, id: string): Record<string, { id: string }> {
-  return { [half]: { id } }
+/** The host of an address, which is what the panel shows by default (the whole address only when revealed). */
+export function hostOnly(url: string | null): string | null {
+  if (!url) return null
+  try {
+    const h = new URL(url).hostname
+    return h || null
+  } catch {
+    return null
+  }
 }
 
-export interface CustomEngineInput {
-  label: string
+export const PRESET_LABELS: Record<string, string> = {
+  oara_voice: 'OAra Voice',
+  openai_compatible: 'OpenAI-compatible',
+  elevenlabs: 'ElevenLabs'
+}
+
+export function presetLabel(id: string): string {
+  return PRESET_LABELS[id] ?? id
+}
+
+export const WHERE_LABELS: Record<BackendWhere, string> = {
+  this_computer: 'on this computer',
+  mesh: 'on your private network',
+  remote: 'on the internet'
+}
+
+// ── the PUT: the whole list for one half ──────────────────────────────────────────────────────
+
+/** One entry of a PUT. Kept: `{id}` (plus any field that changes). New: no id, `preset` required. */
+export interface BackendEntry {
+  id?: string
+  preset?: string
+  url?: string | null
+  model?: string | null
+  voice?: string | null
+  allow_remote?: boolean
+  api_key?: string
+  clear_key?: true
+}
+
+/** The kept list as the daemon has it, by id only: the base every change is made on. Read-only rows are not sent. */
+export function keptEntries(half: SpeechBackendHalf): BackendEntry[] {
+  return half.backends.filter((b) => !b.readOnly).map((b) => ({ id: b.id }))
+}
+
+export function moveEntry(list: BackendEntry[], index: number, by: -1 | 1): BackendEntry[] {
+  const to = index + by
+  if (index < 0 || index >= list.length || to < 0 || to >= list.length) return list
+  const out = [...list]
+  ;[out[index], out[to]] = [out[to], out[index]]
+  return out
+}
+
+export function removeEntry(list: BackendEntry[], id: string): BackendEntry[] {
+  return list.filter((e) => e.id !== id)
+}
+
+export function backendsPutBody(half: SpeechHalf, backends: BackendEntry[]): { half: SpeechHalf; backends: BackendEntry[] } {
+  return { half, backends }
+}
+
+/** What a new backend's form holds (the key is read from its field at send time, never kept). */
+export interface NewBackendInput {
+  preset: string
   url: string
   model: string
-  /** Optional: a local server may need none. */
+  voice: string
+  allowRemote: boolean
   key: string
 }
 
-/** What is wrong with a custom engine before it is sent, in words; null when it may be sent. */
-export function customEngineProblem(input: CustomEngineInput): string | null {
-  const url = input.url.trim()
-  let u: URL
-  try {
-    u = new URL(url)
-  } catch {
-    return 'the address is not a web address (it starts with http:// or https://)'
-  }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') return 'the address must start with http:// or https://'
-  // A name and password, a query or a fragment in the address could put a secret in a field that is not treated as one.
-  if (u.username || u.password) return 'put the key in the key field, not in the address'
-  if (u.search || u.hash || url.includes('?') || url.includes('#')) return 'the address can’t have a ? or # part — put a key in the key field'
-  // A key sent in the clear to another computer can be read on the way.
-  if (u.protocol === 'http:' && input.key.trim() && !isLoopbackHost(u.hostname)) return 'a key goes only to an https:// address (or to this computer)'
-  if (url.length > 512) return 'the address is too long'
-  if (!input.model.trim()) return 'name the model'
-  if (input.model.trim().length > 128) return 'the model name is too long'
-  if (input.label.trim().length > 64) return 'the name is too long'
-  if (input.key.trim().length > 4096) return 'the key is too long'
-  if (/[\r\n]/.test(input.key.trim())) return 'the key has a line break in it'
+const NAME = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/
+// The contract's bad_key: a space, quote, backslash, $, backtick or control character.
+const BAD_KEY = /[\s"'\\$`\u0000-\u001f\u007f]/
+
+/** What is wrong with a key by itself (the contract's bad_key), in words; null when it may be sent. Trimmed first. */
+export function keyProblem(key: string): string | null {
+  const k = key.trim()
+  if (!k) return 'type the key'
+  if (k.length > 4096) return 'the key is too long'
+  if (BAD_KEY.test(k)) return 'the key has a space, a quote, a backslash, $, ` or a control character in it'
   return null
 }
 
-export function backendCustomBody(half: SpeechHalf, input: CustomEngineInput): Record<string, { custom: Record<string, string> }> {
-  const custom: Record<string, string> = { url: input.url.trim(), model: input.model.trim() }
-  if (input.label.trim()) custom.label = input.label.trim()
-  // Trimmed: a pasted key often carries a space, and the scrub looks for the key as it was sent.
-  if (input.key.trim()) custom.key = input.key.trim()
-  return { [half]: { custom } }
+/** Whether a key may go to this saved address over plain http (the contract's plaintext_key). No address is a yes
+ *  only for a preset whose address is fixed (the daemon's own https one); an address Beacon dropped as unsafe is a no. */
+export function keyMayGoTo(url: string | null, urlFixed = false): boolean {
+  if (!url) return urlFixed
+  try {
+    const u = new URL(url)
+    return u.protocol !== 'http:' || whereOf(u.hostname) !== 'remote'
+  } catch {
+    return true
+  }
 }
 
-function isLoopbackHost(host: string): boolean {
-  const h = host.replace(/^\[|\]$/g, '').toLowerCase()
-  return h === 'localhost' || h === '::1' || /^127\./.test(h)
+/** The address as sent: a trailing slash after /v1 is dropped (the contract takes an empty path, / or /v1). */
+export function sendableUrl(typed: string): string {
+  const t = typed.trim()
+  return t.endsWith('/v1/') ? t.slice(0, -1) : t
 }
 
-/** POST /api/speech/backends/test's answer. */
-export interface EngineTestResult {
+/** Where an address is, by the contract's own rule: localhost / 127.x / ::1 is this computer; the mesh VPN's
+ *  carrier-grade range (first octet 100, second 64 to 127) is mesh; anything else, any other name included, remote. */
+export function whereOf(hostname: string): BackendWhere {
+  const h = hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  if (h === 'localhost' || h === '::1' || /^127\.\d+\.\d+\.\d+$/.test(h)) return 'this_computer'
+  const m = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(h)
+  if (m && Number(m[1]) === 100 && Number(m[2]) >= 64 && Number(m[2]) <= 127) return 'mesh'
+  return 'remote'
+}
+
+/** The address a new backend will have: what was typed, else the preset's fixed or default one. */
+export function effectiveUrl(preset: BackendPreset, typed: string): string | null {
+  if (preset.url === 'fixed') return null
+  return typed.trim() || preset.defaultUrl
+}
+
+/** What is wrong with a new backend before it is sent, in words (the same rules the daemon holds it to); null when
+ *  it may be sent. `elevenlabs`'s address is fixed by the daemon, so its `remote` is known without one. */
+export function newBackendProblem(preset: BackendPreset | undefined, half: SpeechHalf, input: NewBackendInput): string | null {
+  if (!preset) return 'choose what kind of engine it is'
+  if (!preset.halves.includes(half)) return `${presetLabel(preset.id)} can’t do ${half === 'stt' ? 'speech-to-text' : 'text-to-speech'}`
+  const key = input.key.trim()
+  let where: BackendWhere = preset.url === 'fixed' ? 'remote' : 'this_computer'
+  let plainHttp = false
+  if (preset.url !== 'fixed') {
+    const typed = input.url.trim()
+    if (preset.url === 'required' && !typed) return 'give the engine’s address'
+    if (typed) {
+      let u: URL
+      try {
+        u = new URL(typed)
+      } catch {
+        return 'the address is not a web address (it starts with http:// or https://)'
+      }
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return 'the address must start with http:// or https://'
+      if (u.username || u.password) return 'put the key in the key field, not in the address'
+      if (u.search || u.hash || typed.includes('?') || typed.includes('#')) return 'the address can’t have a ? or # part'
+      if (!['', '/', '/v1', '/v1/'].includes(u.pathname)) return 'the address is the server only: nothing after it but /v1'
+      // (a trailing slash after /v1 is dropped when it is sent: sendableUrl)
+      where = whereOf(u.hostname)
+      plainHttp = u.protocol === 'http:'
+    } else if (preset.defaultUrl) {
+      where = whereOf(hostOnly(preset.defaultUrl) ?? '')
+    }
+  }
+  if (preset.model === 'required' && !input.model.trim()) return 'name the model'
+  if (input.model.trim() && !NAME.test(input.model.trim())) return 'the model name is letters, digits and _ . : - only (up to 64)'
+  if (preset.voice === 'required' && !input.voice.trim()) return 'give the voice'
+  if (input.voice.trim() && !NAME.test(input.voice.trim())) return 'the voice is letters, digits and _ . : - only (up to 64)'
+  if (preset.key === 'required' && !key) return 'this engine needs a key'
+  if (key) {
+    const kp = keyProblem(key)
+    if (kp) return kp
+  }
+  if (key && plainHttp && where === 'remote') return 'a key goes only to an https:// address (or to this computer or your private network)'
+  if (where !== 'this_computer' && !input.allowRemote) return 'this engine is not on this computer: tick “Not on this computer” to allow it'
+  return null
+}
+
+/** A new backend's PUT entry. Empty optional fields are left out (the server then uses its own default). */
+export function newBackendEntry(preset: BackendPreset, input: NewBackendInput): BackendEntry {
+  const e: BackendEntry = { preset: preset.id }
+  if (preset.url !== 'fixed' && input.url.trim()) e.url = sendableUrl(input.url)
+  if (input.model.trim()) e.model = input.model.trim()
+  if (input.voice.trim()) e.voice = input.voice.trim()
+  if (input.allowRemote) e.allow_remote = true
+  if (input.key.trim()) e.api_key = input.key.trim()
+  return e
+}
+
+/** The keys a body carries (trimmed), for scrubbing. */
+export function keysIn(body: unknown): string[] {
+  const list = (obj(body).backends as unknown[] | undefined) ?? []
+  if (!Array.isArray(list)) return []
+  return list.map((e) => obj(e).api_key).filter((k): k is string => typeof k === 'string' && !!k.trim()).map((k) => k.trim())
+}
+
+/** Whether a generic daemon write would carry a key: those go only through main's own channel (IPC
+ *  SPEECH_BACKENDS_PUT), which scrubs and answers without it; ipc.ts refuses them elsewhere. Read from the BODY,
+ *  whatever the path: an encoded or doubled-slash path may reach the same daemon handler. */
+export function carriesKey(_path: string, body: unknown): boolean {
+  if (!body || typeof body !== 'object') return false
+  const list = (body as Record<string, unknown>).backends
+  return Array.isArray(list) && list.some((e) => !!e && typeof e === 'object' && 'api_key' in (e as Record<string, unknown>))
+}
+
+// ── the test ──────────────────────────────────────────────────────────────────────────────────
+
+export interface BackendTestResult {
   ok: boolean
-  state: 'ok' | 'down' | 'unknown'
-  detail: string | null
+  state: 'ok' | 'unreachable' | 'refused' | 'rejected' | 'failed'
+  message: string | null
+  ms: number | null
 }
 
-export function parseEngineTest(raw: unknown): EngineTestResult | null {
+export function parseBackendTest(raw: unknown): BackendTestResult | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const m = raw as Record<string, unknown>
   if (typeof m.ok !== 'boolean') return null
-  const state = m.state === 'ok' || m.state === 'down' ? m.state : m.ok ? 'ok' : 'down'
-  return { ok: m.ok, state, detail: str(m.detail)?.slice(0, 200) ?? null }
+  const s = m.state
+  const state = s === 'ok' || s === 'unreachable' || s === 'refused' || s === 'rejected' || s === 'failed' ? s : m.ok ? 'ok' : 'failed'
+  return { ok: m.ok, state, message: str(m.message)?.slice(0, 200) ?? null, ms: num(m.ms) }
 }
 
+export function testStateWords(r: BackendTestResult): string {
+  if (r.ok) return `Answered${r.ms !== null ? ` in ${Math.round(r.ms)} ms` : ''}`
+  if (r.message) return r.message
+  switch (r.state) {
+    case 'unreachable':
+      return 'Not answering'
+    case 'refused':
+      return 'It refused its key'
+    case 'rejected':
+      return 'It would not take the request (check the model or voice name)'
+    default:
+      return 'It answered with something that could not be used'
+  }
+}
+
+// ── the refusals, in Beacon's own words (the contract: match on `error`) ──────────────────────
+
+const BACKEND_ERRORS: Record<string, string> = {
+  operator_only: 'Only the owner of this Prometheus can change its speech engines.',
+  invalid_body: 'Prometheus could not read the change.',
+  unknown_field: 'Prometheus did not recognise part of the change (it may need a newer Beacon).',
+  bad_half: 'Prometheus did not recognise which half this is for.',
+  bad_preset: 'Prometheus does not offer that kind of engine.',
+  preset_not_for_half: 'That kind of engine can’t do this half.',
+  unknown_backend: 'That engine is no longer saved (another device may have changed the list). The list has been read again.',
+  duplicate_backend: 'The same engine is in the list twice.',
+  too_many: 'There is room for at most four engines per half.',
+  bad_url: 'The address must be http(s)://host[:port], with nothing after it but /v1.',
+  url_credentials: 'The address can’t have a name and password in it; use the key field.',
+  url_fixed: 'This engine’s address is fixed.',
+  url_required: 'This engine needs an address.',
+  model_required: 'This engine needs a model name.',
+  voice_required: 'This engine needs a voice.',
+  key_required: 'This engine needs a key.',
+  bad_model: 'The model name is letters, digits and _ . : - only (up to 64).',
+  bad_voice: 'The voice is letters, digits and _ . : - only (up to 64).',
+  bad_key: 'Prometheus would not take that key (it is empty, too long, or has a space, quote or other odd character in it).',
+  plaintext_key: 'A key goes only to an https:// address, unless the engine is on this computer or your private network.',
+  remote_backend: 'This engine is not on this computer, and allowing that has to be ticked.',
+  set_in_config: 'This half is set in prometheus.yaml on that computer; change it there.',
+  preset_change: 'An engine’s kind can’t change; remove it and add a new one.',
+  key_for_other_host: 'The address changed, so the key must be replaced or removed too.',
+  no_config_file: 'Prometheus was started without a config file, so it has nowhere to save engines.',
+  too_large: 'The change is too large.',
+  save_failed: 'Prometheus could not save the change; nothing was changed.',
+  test_running: 'A test of this engine is already running.'
+}
+
+/** A refusal's words: Beacon's own for a code it knows, else the daemon's `detail`, else the code. */
+export function backendErrorWords(body: string): string | null {
+  const code = refusalErrorCode(body)
+  if (code && BACKEND_ERRORS[code]) return BACKEND_ERRORS[code]
+  return settingsRefusal(body)
+}
+
+// ── keeping the key out of what comes back ────────────────────────────────────────────────────
+
 /**
- * `text` with every copy of the custom engine's `key` taken out, for anything that went near it: the daemon's refusal
- * is quoted back to the panel (rest.ts keeps 200 characters of it, so an echo can be cut mid-key), and a server that
- * repeats what it was sent would otherwise put the key on screen. The forms covered are @shared/connectors
- * scrubWriteError's: as sent, JSON-escaped, URL-encoded, base64, and cut off at the end. A key too short to search
- * for safely withholds the text altogether when it appears in it.
+ * `text` with every copy of `key` taken out, for anything that went near it: the daemon's refusal is quoted back
+ * (rest.ts keeps 200 characters of it, so an echo can be cut mid-key), and a server that repeats what it was sent
+ * would otherwise put the key on screen. The forms covered are @shared/connectors scrubWriteError's: as sent,
+ * JSON-escaped, URL-encoded, base64, and cut off at the end. A key too short to search for safely withholds the text
+ * when it appears in it.
  */
 export function scrubKey(text: string, key: string): string {
   const k = key.trim()
@@ -641,29 +935,27 @@ export function scrubKey(text: string, key: string): string {
   return scrubWriteError(text, { stt: { custom: { key: k } } })
 }
 
-/** The engines view with every string run through scrubKey: an engine's label, model or down reason is the daemon's
- *  free text, and one that names the key ("401 for key sk-…") must not draw it. */
-export function scrubBackendsView(v: SpeechBackendsView | null, key: string): SpeechBackendsView | null {
-  if (!v || !key.trim()) return v
-  const engine = (e: SpeechEngine): SpeechEngine => ({
-    ...e,
-    label: scrubKey(e.label, key),
-    model: e.model === null ? null : scrubKey(e.model, key),
-    reason: e.reason === null ? null : scrubKey(e.reason, key)
-  })
-  const half = (h: SpeechBackendHalf): SpeechBackendHalf => ({ ...h, engines: h.engines.map(engine) })
-  return { stt: half(v.stt), tts: half(v.tts) }
+export function scrubKeys(text: string, keys: string[]): string {
+  return keys.reduce((t, k) => scrubKey(t, k), text)
 }
 
-/** Whether a generic daemon write would carry a custom engine (and so a key): those go only through main's own
- *  channel (IPC SPEECH_BACKEND_ADD), which scrubs and answers without the key; ipc.ts refuses them elsewhere. */
-export function carriesCustomEngine(_path: string, body: unknown): boolean {
-  // Whatever the path: an encoded or doubled-slash path may reach the same daemon handler, so the BODY decides.
-  if (!body || typeof body !== 'object') return false
-  return ['stt', 'tts'].some((h) => {
-    const half = (body as Record<string, unknown>)[h]
-    return !!half && typeof half === 'object' && 'custom' in (half as Record<string, unknown>)
-  })
+/** The engines view with every string run through scrubKeys: the daemon's text must not draw a key it was sent. */
+export function scrubBackendsView(v: SpeechBackendsView | null, keys: string[]): SpeechBackendsView | null {
+  if (!v || keys.length === 0) return v
+  const s = (x: string | null): string | null => (x === null ? null : scrubKeys(x, keys))
+  const one = (b: SpeechBackend): SpeechBackend => ({ ...b, url: s(b.url), model: s(b.model), voice: s(b.voice), reason: s(b.reason), preset: scrubKeys(b.preset, keys) })
+  const half = (h: SpeechBackendHalf): SpeechBackendHalf => ({ ...h, backends: h.backends.map(one) })
+  const presets = v.presets.map((p) => ({ ...p, defaultUrl: s(p.defaultUrl), defaultModel: s(p.defaultModel) }))
+  return { ...v, presets, stt: half(v.stt), tts: half(v.tts) }
+}
+
+// ── GET /api/speech: which backend a half is on now ───────────────────────────────────────────
+
+/** The additive `backend` / `fallback` fields of GET /api/speech, per half: which backend the next request uses, and
+ *  whether that is not the first in its list. */
+export function parseHalfBackend(raw: unknown): { backend: string | null; fallback: boolean } {
+  const m = obj(raw)
+  return { backend: str(m.backend), fallback: m.fallback === true }
 }
 
 /** The preview sentence. One sentence → one phrase → one WAV, which is all the preview plays. */
