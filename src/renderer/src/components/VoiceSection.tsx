@@ -1,31 +1,43 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from 'react'
 import {
   VOICE_ROUTE_KEY,
+  backendErrorWords,
   parseVoiceRoute,
   parseSpeechHealth,
   parseVoiceSettings,
   parseSpeechBackends,
-  parseEngineTest,
+  parseBackendTest,
   settingsPutBody,
   settingsReach,
   settingsRefusal,
   refusalErrorCode,
   unavailableReason,
   errorBody,
-  backendSelectBody,
-  customEngineProblem,
+  backendTestPath,
+  hostOnly,
+  keyMayGoTo,
+  keyProblem,
+  keptEntries,
+  moveEntry,
+  removeEntry,
+  newBackendEntry,
+  newBackendProblem,
+  presetLabel,
+  testStateWords,
+  WHERE_LABELS,
   SPEECH_SETTINGS_PATH,
   SPEECH_BACKENDS_PATH,
-  SPEECH_BACKENDS_TEST_PATH,
   rangeSteps,
   halfHealthLabel,
   SPEED_PRESETS,
   VAD_PRESETS,
   GATE_PRESETS,
-  type EngineTestResult,
+  type BackendEntry,
+  type BackendPreset,
+  type BackendTestResult,
+  type SpeechBackend,
   type SpeechBackendHalf,
   type SpeechBackendsView,
-  type SpeechEngine,
   type SpeechHalf,
   type SpeechHalfHealth,
   type SpeechHealth,
@@ -54,16 +66,17 @@ import { httpStatusFromError } from '@shared/daemon-api'
 //
 //   Voice      the voices the box offers, each with a play button, and the speed       GET/PUT /api/speech/settings
 //   Listening  silence sensitivity (the daemon's), hands-free and push-to-talk (this Beacon's, per Prometheus)
-//   Engines    which STT and TTS engine Prometheus uses, presets plus custom ones       GET/PUT /api/speech/backends
+//   Engines    which STT and TTS engines Prometheus uses, in fallback order             GET/PUT /api/speech/backends
 //   Fallback   this computer's own voice when the voice box is down (this Beacon's, per Prometheus)
 //
 // FEATURE-DETECTED, every part: a route this Prometheus lacks (404/405), a field its settings answer does not carry, a
 // device that is not the owner's (403) — each gets one plain line instead of empty controls. /api/speech/backends is
-// PROVISIONAL: no Prometheus serves it yet (@shared/speech-route says which fields are Beacon's proposal).
+// Prometheus's speech-backends contract v1 (@shared/speech-route).
 //
-// THE KEY of a custom engine is typed into an uncontrolled field and read once, on Save: it is never React state,
-// the field is emptied before the request goes, and it travels to main on its own channel (voice.addBackend), which
-// sends it to the daemon and scrubs it from any error. Nothing hands it back.
+// AN ENGINE'S KEY is typed into an uncontrolled field and read once, on Save: it is never React state, the field is
+// emptied before the request goes, and it travels to main on its own channel (voice.putBackends), which sends it to
+// the daemon and scrubs it from every answer. Nothing hands it back; only `key_set` is read. An engine's address is
+// shown as its host unless the person asks to see the whole of it.
 //
 // Data flows only through window.beacon: daemon.get/write for the API (main owns the address and bearer), voice.preview
 // for the audio (main collects the WAV; the renderer only plays it), settings.get/set for this Beacon's own choices.
@@ -156,7 +169,9 @@ function reachLine(r: VoiceSettingsReach, what: 'settings' | 'engines'): string 
     case 'remote_box':
       return 'The voice box is on another computer, and this Prometheus only changes one on its own computer (the owner can allow it with speech.settings.allow_remote).'
     case 'unsupported':
-      return 'The voice box this Prometheus uses has no settings to change.'
+      // 501 settings_not_supported: a box with no settings API, or (speech-backends v1) an engine in use that is not
+      // OAra Voice, whose voice and speed choices these are.
+      return 'The voice and speed choices here are OAra Voice’s, and the engine Prometheus is using has none to change.'
     case 'down':
       return 'The voice box is not answering, so its choices can’t be read right now.'
     case 'not_configured':
@@ -186,14 +201,10 @@ export function VoiceSection() {
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const urlRef = useRef<string | null>(null)
 
-  // Engines (provisional route).
+  // Engines (speech-backends contract v1).
   const [backends, setBackends] = useState<SpeechBackendsView | null>(null)
   const [backendsReach, setBackendsReach] = useState<VoiceSettingsReach | null>(null)
   const [backendsErr, setBackendsErr] = useState<string | null>(null)
-  const [engineBusy, setEngineBusy] = useState(false)
-  const [engineErr, setEngineErr] = useState<string | null>(null)
-  const [tests, setTests] = useState<Partial<Record<SpeechHalf, EngineTestResult | 'testing'>>>({})
-  const [testAbsent, setTestAbsent] = useState(false)
 
   // This Beacon's own choices for this Prometheus.
   const [handsFree, setHandsFree] = useState(true)
@@ -241,19 +252,32 @@ export function VoiceSection() {
   }, [])
   useEffect(() => { loadSettings() }, [loadSettings])
 
+  /** Bumped by every read and every save: an answer older than the newest is dropped, so a read that started before
+   *  a save can never draw the list as it was. */
+  const backendsSeq = useRef(0)
   const loadBackends = useCallback((): void => {
+    const seq = ++backendsSeq.current
     void b.daemon.get(SPEECH_BACKENDS_PATH).then(
       (raw) => {
+        if (seq !== backendsSeq.current) return
         const v = parseSpeechBackends(raw)
         setBackends(v)
         setBackendsReach(v ? 'ok' : 'absent')
         setBackendsErr(null)
       },
       (e) => {
-        setBackends(null)
+        if (seq !== backendsSeq.current) return
         const r = reachOf(e)
-        setBackendsReach(r)
-        setBackendsErr(r === 'error' ? ipcErrorMessage(e, 'the speech engines could not be read') : null)
+        // A failed re-read keeps the list on screen (and any open form); only a first read's failure is drawn.
+        setBackends((old) => {
+          if (old && r === 'error') {
+            setBackendsErr(null)
+            return old
+          }
+          setBackendsReach(r)
+          setBackendsErr(r === 'error' ? ipcErrorMessage(e, 'the speech engines could not be read') : null)
+          return null
+        })
       }
     )
   }, [])
@@ -359,47 +383,10 @@ export function VoiceSection() {
     play(voice)
   }, [settings, save, play])
 
-  const selectEngine = useCallback((half: SpeechHalf, id: string): void => {
-    setEngineErr(null)
-    setEngineBusy(true)
-    setTests((t) => ({ ...t, [half]: undefined }))
-    void b.daemon.write(SPEECH_BACKENDS_PATH, backendSelectBody(half, id), 'PUT').then(
-      (raw) => {
-        setEngineBusy(false)
-        const v = parseSpeechBackends(raw)
-        if (v) setBackends(v)
-        else loadBackends()
-        loadSettings() // another engine offers other voices and models
-      },
-      (e) => {
-        setEngineBusy(false)
-        setEngineErr(refusalWords(e, 'the engine was not changed'))
-        loadBackends()
-      }
-    )
-  }, [loadBackends, loadSettings])
-
-  const testEngine = useCallback((half: SpeechHalf, id: string): void => {
-    setTests((t) => ({ ...t, [half]: 'testing' }))
-    void b.daemon.write(SPEECH_BACKENDS_TEST_PATH, { half, id }, 'POST').then(
-      (raw) => {
-        const r = parseEngineTest(raw)
-        setTests((t) => ({ ...t, [half]: r ?? { ok: false, state: 'unknown', detail: 'Prometheus answered the test with something Beacon does not read' } }))
-      },
-      (e) => {
-        const status = httpStatusFromError(e)
-        if (status === 404 || status === 405) {
-          setTestAbsent(true)
-          setTests((t) => ({ ...t, [half]: undefined }))
-          return
-        }
-        setTests((t) => ({ ...t, [half]: { ok: false, state: 'down', detail: refusalWords(e, 'the test did not run') } }))
-      }
-    )
-  }, [])
-
-  const onAdded = useCallback((v: SpeechBackendsView | null): void => {
-    setTests({}) // the added engine is now in use: an earlier test was of another one
+  /** A save of one half answered: draw what Prometheus now has, and read the settings again (another engine has other
+   *  voices, or none: settings are OAra Voice's). */
+  const onBackendsSaved = useCallback((v: SpeechBackendsView | null): void => {
+    backendsSeq.current++ // a read still in flight started before this save: its answer is older
     if (v) setBackends(v)
     else loadBackends()
     loadSettings()
@@ -535,32 +522,8 @@ export function VoiceSection() {
         ) : null}
         {backendsReach === 'ok' && backends ? (
           <>
-            <EnginePicker
-              half="stt"
-              label="Speech-to-text"
-              data={backends.stt}
-              health={health?.stt}
-              disabled={!onRoute || engineBusy}
-              test={tests.stt}
-              testAbsent={testAbsent}
-              onSelect={selectEngine}
-              onTest={testEngine}
-              onAdded={onAdded}
-            />
-            <EnginePicker
-              half="tts"
-              label="Text-to-speech"
-              data={backends.tts}
-              health={health?.tts}
-              disabled={!onRoute || engineBusy}
-              test={tests.tts}
-              testAbsent={testAbsent}
-              onSelect={selectEngine}
-              onTest={testEngine}
-              onAdded={onAdded}
-            />
-            {testAbsent ? <div style={dim} data-testid="voice-engine-test-absent">This Prometheus can’t test an engine yet; the dot shows its last health check.</div> : null}
-            {engineErr ? <div style={errText} data-testid="voice-engine-error">{engineErr}</div> : null}
+            <EngineHalf half="stt" label="Speech-to-text" view={backends} health={health?.stt} disabled={!onRoute} onSaved={onBackendsSaved} onReload={loadBackends} />
+            <EngineHalf half="tts" label="Text-to-speech" view={backends} health={health?.tts} disabled={!onRoute} onSaved={onBackendsSaved} onReload={loadBackends} />
           </>
         ) : (
           // No engine choice here: the health of what it uses, and the box's own model and engine when its settings
@@ -678,142 +641,309 @@ function VoiceList({ settings, disabled, canPlay, previewing, onPlay }: {
   )
 }
 
-/** One half's engine choice: the picker, its status dot, Test, and Add custom. */
-function EnginePicker({ half, label, data, health, disabled, test, testAbsent, onSelect, onTest, onAdded }: {
-  half: SpeechHalf
-  label: string
-  data: SpeechBackendHalf
-  health: SpeechHalfHealth | undefined
-  disabled: boolean
-  test: EngineTestResult | 'testing' | undefined
-  testAbsent: boolean
-  onSelect: (half: SpeechHalf, id: string) => void
-  onTest: (half: SpeechHalf, id: string) => void
-  onAdded: (v: SpeechBackendsView | null) => void
-}) {
-  const [adding, setAdding] = useState(false)
-  const current: SpeechEngine | undefined = data.engines.find((e) => e.id === data.current)
-  // The dot: a test's answer first, then the engine's own state, then the route's health for the half in use.
-  const dot: Dot =
-    test && test !== 'testing' ? test.state : current && current.state !== 'unknown' ? current.state : halfDot(health)
-  const engineLabel = (e: SpeechEngine): string => `${e.label}${e.model ? ` · ${e.model}` : ''}${e.kind === 'custom' ? ' (custom)' : ''}`
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }} data-testid={`voice-engine-${half}`}>
-      <div style={rowStyle}>
-        <span style={badge(dotColor(dot))} data-testid={`voice-engine-${half}-dot`} title={dot} />
-        <span style={{ ...labelStyle, width: 136 }}>{label}</span>
-        <select
-          style={{ ...selectStyle, color: disabled ? 'var(--c-text-faint)' : 'var(--c-text)' }}
-          disabled={disabled || data.engines.length === 0}
-          value={data.current ?? ''}
-          onChange={(e) => onSelect(half, e.target.value)}
-          data-testid={`voice-engine-${half}-select`}
-        >
-          {!current ? <option value={data.current ?? ''}>{data.current ?? 'none chosen'}</option> : null}
-          {data.engines.map((e) => <option key={e.id} value={e.id}>{engineLabel(e)}</option>)}
-        </select>
-        {!testAbsent ? (
-          <button
-            style={btn(disabled || !data.current || test === 'testing')}
-            disabled={disabled || !data.current || test === 'testing'}
-            onClick={() => data.current && onTest(half, data.current)}
-            data-testid={`voice-engine-${half}-test`}
-          >
-            {test === 'testing' ? 'Testing…' : 'Test'}
-          </button>
-        ) : null}
-        {data.canAddCustom && !adding ? (
-          <button style={btn(disabled)} disabled={disabled} onClick={() => setAdding(true)} data-testid={`voice-engine-${half}-add`}>Add custom…</button>
-        ) : null}
-      </div>
-      {test && test !== 'testing' ? (
-        <div style={{ ...(test.ok ? dim : errText), paddingLeft: 164 }} data-testid={`voice-engine-${half}-test-result`}>
-          {test.ok ? `Answered${test.detail ? ` — ${test.detail}` : ''}` : `Did not answer${test.detail ? ` — ${test.detail}` : ''}`}
-        </div>
-      ) : null}
-      {current?.state === 'down' && current.reason && !(test && test !== 'testing') ? (
-        <div style={{ ...errText, paddingLeft: 164 }}>{current.reason}</div>
-      ) : null}
-      {current?.kind === 'custom' ? (
-        <div style={{ ...dim, fontSize: 11, paddingLeft: 164 }}>{current.keySet ? 'a key is kept for it (never shown)' : 'no key kept for it'}</div>
-      ) : null}
-      {!data.canAddCustom ? null : adding ? (
-        <CustomEngineForm half={half} onDone={(v) => { setAdding(false); if (v !== undefined) onAdded(v) }} />
-      ) : null}
-    </div>
-  )
-}
+
+const indent: CSSProperties = { paddingLeft: 24 }
 
 /**
- * Add a custom engine: a name, an address, a model and a key. The key field is UNCONTROLLED: its value is read once,
- * on Save, the field is emptied at once, and the value goes to main on voice.addBackend — never into React state,
- * never into a log, and never shown again. A refusal comes back with the key already taken out by main.
+ * One half's engines, in fallback order: Prometheus uses the first that is not down. Each row has its status dot, its
+ * kind, its host (the whole address only on Show address), Test, and, when the half is Beacon's to change, Up/Down,
+ * Key and Remove; Add engine appends one. Every change is a PUT of the whole list (keptEntries + the change) through
+ * voice.putBackends, so a key travels only on main's own channel.
  */
-function CustomEngineForm({ half, onDone }: { half: SpeechHalf; onDone: (v: SpeechBackendsView | null | undefined) => void }) {
-  const [name, setName] = useState('')
-  const [url, setUrl] = useState('')
-  const [model, setModel] = useState('')
+function EngineHalf({ half, label, view, health, disabled, onSaved, onReload }: {
+  half: SpeechHalf
+  label: string
+  view: SpeechBackendsView
+  health: SpeechHalfHealth | undefined
+  disabled: boolean
+  onSaved: (v: SpeechBackendsView | null) => void
+  onReload: () => void
+}) {
+  const data: SpeechBackendHalf = view[half]
+  const presets = view.presets.filter((p) => p.halves.includes(half))
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  const keyRef = useRef<HTMLInputElement | null>(null)
+  const [adding, setAdding] = useState(false)
+  const [tests, setTests] = useState<Record<string, BackendTestResult | 'testing'>>({})
+  const canChange = data.editable && !disabled && !busy
+  const kept = keptEntries(data)
 
-  const submit = (): void => {
-    const problem = customEngineProblem({ label: name, url, model, key: keyRef.current?.value ?? '' })
-    if (problem) {
-      setErr(problem)
-      return
-    }
-    const field = keyRef.current
-    const key = field?.value ?? ''
-    if (field) field.value = '' // emptied before the request goes: a failed save asks for the key again
+  /** Save the whole list. Resolves whether it was taken, so a form can close only then. */
+  const put = async (list: BackendEntry[]): Promise<boolean> => {
     setErr(null)
     setBusy(true)
-    void b.voice.addBackend({ half, label: name, url, model, key }).then(
-      (res) => {
-        setBusy(false)
-        if (res.ok) onDone(res.backends)
-        else setErr(res.error)
+    try {
+      const res = await b.voice.putBackends({ half, backends: list })
+      if (res.ok) {
+        setTests({})
+        onSaved(res.backends)
+        return true
+      }
+      setErr(res.error)
+      if (res.code === 'unknown_backend' || res.code === 'set_in_config') onReload()
+      return false
+    } catch (e) {
+      setErr(ipcErrorMessage(e, 'the engines were not saved'))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const test = (id: string): void => {
+    setTests((t) => ({ ...t, [id]: 'testing' }))
+    void b.daemon.write(backendTestPath(id), undefined, 'POST').then(
+      (raw) => {
+        const r = parseBackendTest(raw)
+        setTests((t) => ({ ...t, [id]: r ?? { ok: false, state: 'failed', message: 'Prometheus answered the test with something Beacon does not read', ms: null } }))
+        onReload() // the test updates that engine's state in the list
       },
       (e) => {
-        setBusy(false)
-        setErr(ipcErrorMessage(e, 'the engine was not added'))
+        const body = errorBody(e)
+        setTests((t) => ({ ...t, [id]: { ok: false, state: 'failed', message: backendErrorWords(body) ?? ipcErrorMessage(e, 'the test did not run'), ms: null } }))
+        if (refusalErrorCode(body) === 'unknown_backend') onReload()
       }
     )
   }
 
+  const sourceLine =
+    data.source === 'prometheus.yaml'
+      ? 'Set in prometheus.yaml on that computer. Change it there.'
+      : data.source === 'piece'
+        ? 'Using the voice box approved by its address. Adding an engine here takes over from it.'
+        : data.source === 'none' && data.backends.length === 0
+          ? 'No engine is set up for this half.'
+          : null
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, marginLeft: 150, border: '1px dashed var(--c-line)', borderRadius: 8 }} data-testid={`voice-engine-${half}-form`}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }} data-testid={`voice-engine-${half}`}>
       <div style={rowStyle}>
-        <span style={{ ...labelStyle, width: 70 }}>Name</span>
-        <input style={inputStyle} value={name} onChange={(e) => setName(e.target.value)} placeholder="optional" maxLength={64} spellCheck={false} data-testid="voice-custom-name" />
+        <span style={{ ...labelStyle, fontWeight: 600 }}>{label}</span>
+        {health?.fallback ? <span style={{ color: 'var(--c-warn)', fontSize: 12 }} data-testid={`voice-engine-${half}-fallback`}>using a fallback: the first engine is not answering or refused its key</span> : null}
       </div>
-      <div style={rowStyle}>
-        <span style={{ ...labelStyle, width: 70 }}>Address</span>
-        <input style={inputStyle} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" spellCheck={false} autoComplete="off" data-testid="voice-custom-url" />
-      </div>
-      <div style={rowStyle}>
-        <span style={{ ...labelStyle, width: 70 }}>Model</span>
-        <input style={inputStyle} value={model} onChange={(e) => setModel(e.target.value)} maxLength={128} spellCheck={false} autoComplete="off" data-testid="voice-custom-model" />
-      </div>
-      <div style={rowStyle}>
-        <span style={{ ...labelStyle, width: 70 }}>Key</span>
-        <input
-          style={inputStyle}
-          ref={keyRef}
-          type="password"
-          defaultValue=""
-          placeholder="optional"
-          autoComplete="new-password"
-          spellCheck={false}
-          data-testid="voice-custom-key"
+      {sourceLine ? <div style={{ ...dim, ...indent }} data-testid={`voice-engine-${half}-source`}>{sourceLine}</div> : null}
+      {data.backends.map((be, i) => (
+        <EngineRow
+          key={be.id}
+          backend={be}
+          index={i}
+          count={data.backends.length}
+          test={tests[be.id]}
+          canChange={canChange && !be.readOnly}
+          keyRequired={view.presets.find((p) => p.id === be.preset)?.key === 'required'}
+          urlFixed={view.presets.find((p) => p.id === be.preset)?.url === 'fixed'}
+          canTest={!disabled}
+          onTest={() => test(be.id)}
+          onMove={(by) => void put(moveEntry(kept, kept.findIndex((e) => e.id === be.id), by))}
+          onRemove={() => void put(removeEntry(kept, be.id))}
+          onKey={(entry) => put(kept.map((e) => (e.id === be.id ? { ...e, ...entry } : e)))}
         />
+      ))}
+      {data.editable && !adding && kept.length < view.perHalf && presets.length > 0 ? (
+        <div style={indent}>
+          <button style={btn(!canChange)} disabled={!canChange} onClick={() => setAdding(true)} data-testid={`voice-engine-${half}-add`}>
+            {data.backends.length === 0 || data.source === 'piece' ? 'Add engine…' : 'Add a fallback…'}
+          </button>
+        </div>
+      ) : null}
+      {data.editable && kept.length >= view.perHalf ? <div style={{ ...dim, ...indent }}>There is room for {view.perHalf} engines per half.</div> : null}
+      {adding ? (
+        <AddEngineForm
+          half={half}
+          presets={presets}
+          busy={busy}
+          replaces={data.source === 'piece'}
+          onAdd={(entry) => put([...kept, entry]).then((ok) => { if (ok) setAdding(false) })}
+          onCancel={() => setAdding(false)}
+        />
+      ) : null}
+      {err ? <div style={{ ...errText, ...indent }} data-testid={`voice-engine-${half}-error`}>{err}</div> : null}
+    </div>
+  )
+}
+
+function EngineRow({ backend: be, index, count, test, canChange, keyRequired, urlFixed, canTest, onTest, onMove, onRemove, onKey }: {
+  backend: SpeechBackend
+  keyRequired: boolean
+  urlFixed: boolean
+  index: number
+  count: number
+  test: BackendTestResult | 'testing' | undefined
+  canChange: boolean
+  canTest: boolean
+  onTest: () => void
+  onMove: (by: -1 | 1) => void
+  onRemove: () => void
+  onKey: (entry: Pick<BackendEntry, 'api_key' | 'clear_key'>) => Promise<boolean>
+}) {
+  const [reveal, setReveal] = useState(false)
+  const [keyOpen, setKeyOpen] = useState(false)
+  // The dot: a test's answer first, then the engine's own state.
+  const dot: Dot = test && test !== 'testing' ? (test.ok ? 'ok' : 'down') : be.state
+  const host = hostOnly(be.url)
+  const detail = [be.model, be.voice ? `voice ${be.voice}` : null].filter(Boolean).join(' · ')
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, ...indent }} data-testid={`voice-engine-row-${be.id}`}>
+      <div style={{ ...rowStyle, flexWrap: 'wrap', gap: 8 }}>
+        <span style={badge(dotColor(dot))} title={be.state === 'down' && be.reason ? `down: ${be.reason}` : be.state} data-testid={`voice-engine-dot-${be.id}`} />
+        <span style={{ ...mono, color: 'var(--c-text-faint)' }}>{index + 1}.</span>
+        <span style={{ fontSize: 12.5, fontWeight: be.active ? 600 : 400 }}>{presetLabel(be.preset)}</span>
+        {host ? (
+          <span style={{ ...mono, fontSize: 11 }} data-testid={`voice-engine-host-${be.id}`}>{reveal ? be.url : host}</span>
+        ) : null}
+        {be.url && be.url !== host ? (
+          <button style={{ ...playBtn(false), fontSize: 11 }} onClick={() => setReveal((r) => !r)} data-testid={`voice-engine-reveal-${be.id}`}>
+            {reveal ? 'Hide address' : 'Show address'}
+          </button>
+        ) : null}
+        {detail ? <span style={{ ...mono, fontSize: 11, color: 'var(--c-text-dim)' }}>{detail}</span> : null}
+        {be.where ? <span style={{ ...dim, fontSize: 11 }}>{WHERE_LABELS[be.where]}</span> : null}
+        {be.active ? <span style={{ ...dim, fontSize: 11 }} data-testid={`voice-engine-active-${be.id}`}>in use</span> : null}
+        <span style={{ ...dim, fontSize: 11 }}>{be.keySet ? 'key saved' : 'no key'}</span>
       </div>
-      <div style={{ ...dim, fontSize: 11 }}>Prometheus keeps the key. Beacon sends it once and never shows it again.</div>
+      <div style={{ ...rowStyle, minHeight: 24, gap: 6, paddingLeft: 14 }}>
+        <button
+          style={playBtn(!canTest || test === 'testing')}
+          disabled={!canTest || test === 'testing'}
+          onClick={onTest}
+          title={be.where === 'this_computer' ? 'Makes one real request' : 'Makes one real request: a paid engine may charge for it'}
+          data-testid={`voice-engine-test-${be.id}`}
+        >
+          {test === 'testing' ? 'Testing…' : 'Test'}
+        </button>
+        {canChange ? (
+          <>
+            <button style={playBtn(index === 0)} disabled={index === 0} onClick={() => onMove(-1)} aria-label="Move up (tried earlier)" data-testid={`voice-engine-up-${be.id}`}>↑</button>
+            <button style={playBtn(index === count - 1)} disabled={index === count - 1} onClick={() => onMove(1)} aria-label="Move down (tried later)" data-testid={`voice-engine-down-${be.id}`}>↓</button>
+            <button style={playBtn(false)} onClick={() => setKeyOpen((o) => !o)} data-testid={`voice-engine-key-${be.id}`}>Key…</button>
+            <button
+              style={playBtn(false)}
+              onClick={() => { if (window.confirm(`Remove this ${presetLabel(be.preset)} engine? Its saved key is removed with it.`)) onRemove() }}
+              data-testid={`voice-engine-remove-${be.id}`}
+            >
+              Remove
+            </button>
+          </>
+        ) : null}
+        {test && test !== 'testing' ? (
+          <span style={test.ok ? dim : errText} data-testid={`voice-engine-test-result-${be.id}`}>{testStateWords(test)}</span>
+        ) : null}
+      </div>
+      {keyOpen && canChange ? <KeyForm keySet={be.keySet} canClear={be.keySet && !keyRequired} url={be.url} urlFixed={urlFixed} onSave={(entry) => onKey(entry).then((ok) => { if (ok) setKeyOpen(false) })} onCancel={() => setKeyOpen(false)} /> : null}
+    </div>
+  )
+}
+
+/** A key field read once and emptied at once: never React state, never shown again (see the file's head). */
+function useKeyField(): { ref: MutableRefObject<HTMLInputElement | null>; take: () => string; clear: () => void } {
+  const ref = useRef<HTMLInputElement | null>(null)
+  const clear = (): void => { if (ref.current) ref.current.value = '' }
+  const take = (): string => {
+    const k = ref.current?.value ?? ''
+    clear() // emptied before the request goes: a failed save asks for the key again
+    return k
+  }
+  return { ref, take, clear }
+}
+
+function KeyInput({ field, testId, placeholder }: { field: ReturnType<typeof useKeyField>; testId: string; placeholder: string }) {
+  return <input style={inputStyle} ref={field.ref} type="password" defaultValue="" placeholder={placeholder} autoComplete="new-password" spellCheck={false} data-testid={testId} />
+}
+
+function KeyForm({ keySet, canClear, url, urlFixed, onSave, onCancel }: { keySet: boolean; canClear: boolean; url: string | null; urlFixed: boolean; onSave: (entry: Pick<BackendEntry, 'api_key' | 'clear_key'>) => void; onCancel: () => void }) {
+  const field = useKeyField()
+  const [problem, setProblem] = useState<string | null>(null)
+  return (
+    <div style={{ ...rowStyle, paddingLeft: 14, flexWrap: 'wrap' }} data-testid="voice-engine-key-form">
+      <KeyInput field={field} testId="voice-engine-key-input" placeholder={keySet ? 'a new key replaces the saved one' : 'the key'} />
+      <button
+        style={playBtn(false)}
+        onClick={() => {
+          const k = field.take().trim()
+          const p = keyProblem(k) ?? (keyMayGoTo(url, urlFixed) ? null : 'a key goes only to an https:// address (or to this computer or your private network)')
+          if (p) return setProblem(p)
+          setProblem(null)
+          onSave({ api_key: k })
+        }}
+        data-testid="voice-engine-key-save"
+      >
+        Save key
+      </button>
+      {canClear ? (
+        <button style={playBtn(false)} onClick={() => { field.clear(); onSave({ clear_key: true }) }} data-testid="voice-engine-key-clear">Remove key</button>
+      ) : null}
+      <button style={playBtn(false)} onClick={() => { field.clear(); onCancel() }}>Cancel</button>
+      <span style={{ ...dim, fontSize: 11 }}>Prometheus keeps the key. Beacon sends it once and never shows it again.</span>
+      {problem ? <span style={errText}>{problem}</span> : null}
+    </div>
+  )
+}
+
+/** A new engine: its kind (the daemon's presets for this half), address, model, voice, the remote opt-in and a key. */
+function AddEngineForm({ half, presets, busy, replaces, onAdd, onCancel }: {
+  half: SpeechHalf
+  presets: BackendPreset[]
+  busy: boolean
+  /** The half is on the approved voice box (source piece): a saved engine takes over from it. */
+  replaces: boolean
+  onAdd: (entry: BackendEntry) => void
+  onCancel: () => void
+}) {
+  const [presetId, setPresetId] = useState<string>(presets[0]?.id ?? '')
+  const [url, setUrl] = useState('')
+  const [model, setModel] = useState('')
+  const [voice, setVoice] = useState('')
+  const [allowRemote, setAllowRemote] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const field = useKeyField()
+  const preset = presets.find((p) => p.id === presetId)
+  const show = (r: string | undefined): boolean => r !== undefined && r !== 'fixed'
+
+  const submit = (): void => {
+    const input = { preset: presetId, url, model, voice, allowRemote, key: field.ref.current?.value ?? '' }
+    const p = newBackendProblem(preset, half, input)
+    if (p || !preset) {
+      setProblem(p)
+      return
+    }
+    const entry = newBackendEntry(preset, { ...input, key: field.take() })
+    setProblem(null)
+    onAdd(entry)
+  }
+
+  const row = (name: string, el: ReactNode): ReactNode => (
+    <div style={rowStyle}>
+      <span style={{ ...labelStyle, width: 90 }}>{name}</span>
+      {el}
+    </div>
+  )
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, marginLeft: 24, border: '1px dashed var(--c-line)', borderRadius: 8 }} data-testid={`voice-engine-${half}-form`}>
+      {row('Kind', (
+        <select style={selectStyle} value={presetId} onChange={(e) => { setPresetId(e.target.value); setProblem(null) }} data-testid="voice-new-preset">
+          {presets.map((p) => <option key={p.id} value={p.id}>{presetLabel(p.id)}</option>)}
+        </select>
+      ))}
+      {preset && show(preset.url)
+        ? row('Address', <input style={inputStyle} value={url} onChange={(e) => setUrl(e.target.value)} placeholder={preset.defaultUrl ?? 'https://…'} spellCheck={false} autoComplete="off" data-testid="voice-new-url" />)
+        : null}
+      {preset && show(preset.model)
+        ? row('Model', <input style={inputStyle} value={model} onChange={(e) => setModel(e.target.value)} placeholder={preset.defaultModel ?? (preset.model === 'required' ? '' : 'optional')} maxLength={64} spellCheck={false} autoComplete="off" data-testid="voice-new-model" />)
+        : null}
+      {preset && show(preset.voice) && half === 'tts'
+        ? row('Voice', <input style={inputStyle} value={voice} onChange={(e) => setVoice(e.target.value)} placeholder={preset.voice === 'required' ? 'the voice id' : 'optional'} maxLength={64} spellCheck={false} autoComplete="off" data-testid="voice-new-voice" />)
+        : null}
+      {preset && show(preset.key) ? row('Key', <KeyInput field={field} testId="voice-new-key" placeholder={preset.key === 'required' ? 'required' : 'optional'} />) : null}
+      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, paddingLeft: 90 }}>
+        <input type="checkbox" checked={allowRemote} onChange={(e) => setAllowRemote(e.target.checked)} data-testid="voice-new-allow-remote" />
+        {half === 'stt' ? 'Not on this computer (allow Prometheus to send recordings of your speech there)' : 'Not on this computer (allow Prometheus to send the replies to be read aloud there)'}
+      </label>
+      <div style={{ ...dim, fontSize: 11 }}>Prometheus keeps the key. Beacon sends it once and never shows it again. {replaces ? 'Saving it takes over from the voice box this Prometheus uses now.' : 'The new engine goes last: it is tried when the ones above it are not answering.'}</div>
       <div style={{ display: 'flex', gap: 8 }}>
-        <button style={btn(busy)} disabled={busy} onClick={submit} data-testid="voice-custom-save">{busy ? 'Adding…' : 'Add and use'}</button>
-        <button style={btn(busy)} disabled={busy} onClick={() => { if (keyRef.current) keyRef.current.value = ''; onDone(undefined) }} data-testid="voice-custom-cancel">Cancel</button>
+        <button style={btn(busy)} disabled={busy} onClick={submit} data-testid="voice-new-save">{busy ? 'Saving…' : 'Add'}</button>
+        <button style={btn(busy)} disabled={busy} onClick={() => { field.clear(); onCancel() }} data-testid="voice-new-cancel">Cancel</button>
       </div>
-      {err ? <div style={errText} data-testid="voice-custom-error">{err}</div> : null}
+      {problem ? <div style={errText} data-testid="voice-new-problem">{problem}</div> : null}
     </div>
   )
 }

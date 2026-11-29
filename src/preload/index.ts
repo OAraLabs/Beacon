@@ -139,7 +139,7 @@ const api: BeaconBridge = {
     preflight: () => ipcRenderer.invoke(IPC.VOICE_PREFLIGHT),
     preview: () => ipcRenderer.invoke(IPC.VOICE_PREVIEW),
     route: () => ipcRenderer.invoke(IPC.VOICE_ROUTE_GET),
-    addBackend: (args) => ipcRenderer.invoke(IPC.SPEECH_BACKEND_ADD, args)
+    putBackends: (args) => ipcRenderer.invoke(IPC.SPEECH_BACKENDS_PUT, args)
   },
   vad: {
     start: () => ipcRenderer.invoke(IPC.VAD_START),

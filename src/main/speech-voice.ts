@@ -39,11 +39,14 @@ import {
   wrapPcm16Wav,
   VOICE_PREVIEW_TEXT,
   SPEECH_BACKENDS_PATH,
-  backendCustomBody,
-  customEngineProblem,
+  backendErrorWords,
+  errorBody,
+  keysIn,
   parseSpeechBackends,
+  refusalErrorCode,
   scrubBackendsView,
-  scrubKey,
+  scrubKeys,
+  type BackendEntry,
   type SpeechBackendsView,
   type SpeechHalf,
   type SpeechLine
@@ -338,36 +341,70 @@ export function joinWavs(wavs: Buffer[]): Buffer {
   return out
 }
 
-/** What adding a custom engine came to. Never the key: a success answers with the engines as the panel draws them
- *  (no address, no key), a refusal with the daemon's words with every copy of the key taken out. */
-export type BackendAddResult = { ok: true; backends: SpeechBackendsView | null } | { ok: false; error: string; status: number | null }
+/** What a PUT of one half's engines came to. Never a key: a success answers with the engines as the panel draws them
+ *  (key_set only), a refusal with words and its code, every key it carried taken out. */
+export type BackendsPutResult =
+  | { ok: true; backends: SpeechBackendsView | null }
+  | { ok: false; error: string; code: string | null; status: number | null }
+
+const ENTRY_FIELDS = new Set(['id', 'preset', 'url', 'model', 'voice', 'allow_remote', 'api_key', 'clear_key'])
+
+/** One entry, checked for shape only (the daemon holds it to the contract's rules); null when it is not an entry. */
+function entryOf(raw: unknown): BackendEntry | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const m = raw as Record<string, unknown>
+  if (Object.keys(m).some((k) => !ENTRY_FIELDS.has(k))) return null
+  const e: BackendEntry = {}
+  for (const k of ['id', 'preset', 'api_key'] as const) {
+    if (k in m) {
+      if (typeof m[k] !== 'string' || (m[k] as string).length > 4096) return null
+      e[k] = k === 'api_key' ? (m[k] as string).trim() : (m[k] as string)
+    }
+  }
+  for (const k of ['url', 'model', 'voice'] as const) {
+    if (k in m) {
+      if (m[k] !== null && (typeof m[k] !== 'string' || (m[k] as string).length > 512)) return null
+      e[k] = m[k] as string | null
+    }
+  }
+  if ('allow_remote' in m) {
+    if (typeof m.allow_remote !== 'boolean') return null
+    e.allow_remote = m.allow_remote
+  }
+  if ('clear_key' in m) {
+    if (m.clear_key !== true || 'api_key' in m) return null
+    e.clear_key = true
+  }
+  return e
+}
 
 /**
- * Add a custom speech engine (Voice panel → Engines → Add custom): PUT /api/speech/backends with the address, model
- * and key. The ONE path the key travels: renderer → this handler → the daemon, once. It is not logged, not kept, and
- * not echoed: the answer handed back is parsed here first (parseSpeechBackends reads no address or key), and an error
- * is scrubbed of the key before it crosses back to the renderer, because rest.ts quotes the daemon's answer in its
- * errors and a server that repeats what it was sent would otherwise put the key on screen. The engines it answers with
- * are scrubbed too: a label or a down reason is the daemon's free text.
+ * Save one half's engines (Voice panel → Engines): PUT /api/speech/backends with the whole list, in order. The ONE
+ * path a key travels: renderer → this handler → the daemon, once. It is not logged, not kept, and not echoed: the
+ * answer handed back is parsed here first (parseSpeechBackends reads no key) and scrubbed of every key the body
+ * carried, and so is an error, because rest.ts quotes the daemon's answer in its errors and a server that repeats
+ * what it was sent would otherwise put the key on screen.
  */
-export async function speechBackendAdd(deps: SpeechVoiceDeps, args: unknown): Promise<BackendAddResult> {
+export async function speechBackendsPut(deps: SpeechVoiceDeps, args: unknown): Promise<BackendsPutResult> {
   const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>
   const half: SpeechHalf | null = a.half === 'stt' || a.half === 'tts' ? a.half : null
-  const input = {
-    label: typeof a.label === 'string' ? a.label : '',
-    url: typeof a.url === 'string' ? a.url : '',
-    model: typeof a.model === 'string' ? a.model : '',
-    key: typeof a.key === 'string' ? a.key : ''
-  }
-  if (!half) return { ok: false, error: 'say which half the engine is for (speech-to-text or text-to-speech)', status: null }
-  const problem = customEngineProblem(input)
-  if (problem) return { ok: false, error: problem, status: null }
+  if (!half) return { ok: false, error: 'say which half the engines are for (speech-to-text or text-to-speech)', code: null, status: null }
+  const raw = Array.isArray(a.backends) ? a.backends : null
+  const backends = raw && raw.length <= 9 ? raw.map(entryOf) : null
+  if (!backends || backends.some((e) => e === null)) return { ok: false, error: 'the list of engines was not in the form Prometheus takes', code: null, status: null }
+  const body = { half, backends: backends as BackendEntry[] }
+  const keys = keysIn(body)
   try {
     const conn = connected(deps)
-    const answer = await conn.writeDaemon(SPEECH_BACKENDS_PATH, backendCustomBody(half, input), 'PUT')
-    return { ok: true, backends: scrubBackendsView(parseSpeechBackends(answer), input.key) }
+    const answer = await conn.writeDaemon(SPEECH_BACKENDS_PATH, body, 'PUT')
+    return { ok: true, backends: scrubBackendsView(parseSpeechBackends(answer), keys) }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    return { ok: false, error: scrubKey(msg, input.key), status: httpStatusFromError(msg) }
+    const said = errorBody(msg)
+    const words = backendErrorWords(said) ?? msg
+    const code = refusalErrorCode(said)
+    // Only a code-shaped code goes back (it is compared, never shown): a daemon that echoed a key into `error` hands
+    // nothing over.
+    return { ok: false, error: scrubKeys(words, keys), code: code && /^[a-z_]{1,40}$/.test(code) ? code : null, status: httpStatusFromError(msg) }
   }
 }
