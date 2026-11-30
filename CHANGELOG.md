@@ -6,6 +6,8 @@ later update themselves.
 
 ## Unreleased
 
+- **The model switcher says how each model is paid.** Every row now carries one: "local" for the default box and each backend (with its health, as before), the plan's own name for a provider on a subscription plan ("Token Plan", read from Config → Models' plan, only once its key is saved), or "subscription" / "API key". The chip's tooltip names the plan too. A Prometheus that won't share its provider keys with this device leaves out the plan names, and the rows say subscription or API key as before.
+
 ## 0.5.0 (2026-11-29)
 
 Beacon 0.5.0 is for everyday use as well as for running an assistant: a Today home, saved prompts, files and screenshots in quick capture, tool servers at an address, and a folder to work in. Adding a phone is now a scan and an approval, Beacon keeps several Prometheus side by side, approvals are harder to answer by accident, and voice goes through Prometheus. Projects can live on a Prometheus, the Git panel shows and does the git for a conversation's folder, and a Gym view follows a fine-tuning round.

@@ -24,6 +24,9 @@ import {
   coerceAuthMode,
   MODELS_CATALOG_PATH
 } from '@shared/model-auth'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { paidBadge, paidBy, planNamesByService, PROVIDER_KEYS_PATH } from '@shared/model-paid'
 
 let failures = 0
 let checks = 0
@@ -43,7 +46,7 @@ if (
   process.exit(1)
 }
 
-const EXPECTED = 20
+const EXPECTED = 30
 
 function main(): void {
   // ── 1. coercion ──
@@ -86,6 +89,20 @@ function main(): void {
 
   // ── 5. path bridge-allowlisted ──
   assert(isAllowedDaemonPath(MODELS_CATALOG_PATH), 'models catalog path is bridge-allowlisted')
+
+  // ── 6. how each switcher row is paid (local / a plan's name / subscription / API key) ──
+  const keys = JSON.parse(readFileSync(join(process.cwd(), 'src/main/fixtures/provider_plans_assumed.json'), 'utf8')) as unknown
+  const plans = planNamesByService(keys)
+  assert(plans.qwen === 'Token Plan', "plan names: Qwen's keyed Token Plan, in Config → Models' words")
+  assert(!('mimo' in plans) && !('kimi' in plans), 'plan names: a custom endpoint and a pay-as-you-go row carry no plan name')
+  assert(Object.keys(planNamesByService(null)).length === 0, 'plan names: a refused or junk /api/providers/keys → none (rows fall back to auth)')
+  assert(paidBy({ key: 'local', label: 'Local', backend: 'local' }, 'local', plans)?.text === 'local', 'the default box reads "local"')
+  assert(paidBadge({ key: '4090', label: '4090', backend: '4090' }, 'local', plans, '32k · vision') === 'local · 32k · vision', 'a backend keeps its health, led by "local"')
+  assert(paidBy({ key: 'qwen:qwen3.8-max', label: 'qwen', provider: 'openai', auth: 'api_key' }, 'local', plans)?.text === 'Token Plan', 'a cloud row on a plan names the plan, over "API key"')
+  assert(paidBy({ key: 'other:m', label: 'other', provider: 'openai', auth: 'api_key' }, 'local', plans)?.text === 'API key', "another preset with the same provider does not borrow Qwen's plan")
+  assert(paidBy({ key: 'xai', label: 'xAI', provider: 'xai', auth: 'subscription' }, 'local', plans)?.text === 'SuperGrok subscription' && paidBy({ key: 'gpt', label: 'GPT', provider: 'openai' }, 'local', plans) === null, 'subscription wording stays; nothing known → no badge')
+  assert(paidBy({ key: 'local', label: 'Claude', is_default: true, provider: 'anthropic', auth: 'api_key' }, 'local', plans)?.text === 'API key', 'a cloud default model (no backend) says "API key", not "local"')
+  assert(isAllowedDaemonPath(PROVIDER_KEYS_PATH), 'the provider keys path is bridge-allowlisted')
 
   if (checks !== EXPECTED) {
     console.error(`[model-auth-smoke] FAIL — ran ${checks} checks, expected ${EXPECTED} (a section silently skipped?)`)
