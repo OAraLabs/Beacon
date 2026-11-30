@@ -12,10 +12,10 @@
 import { readFileSync } from 'node:fs'
 import { CONFIG_TABS } from '@shared/daemon-api'
 import { isOwnerOnlyConfigTab, ownerOnlyText } from '@shared/device-role'
-import { SOUL_DISPLAY_LIMIT, SOUL_PATH, parseSoul, soulEdited, soulEmptyLine, soulFromError, soulSentence, soulShown, soulSize, type SoulAnswer } from '@shared/soul'
+import { SOUL_DISPLAY_LIMIT, SOUL_MAX_BYTES, SOUL_PATH, parseSoul, parseSoulSaved, soulBaseRev, soulConflictSentence, soulDraftProblem, soulOutgoing, soulUsesCrlf, soulEdited, soulEmptyLine, soulFromError, soulPutBody, soulSaveRefusal, soulSaveSentence, soulSavedSentence, soulSentence, soulShown, soulSize, type SoulAnswer } from '@shared/soul'
 import { configTabVisible } from '@shared/ui-mode'
 
-const MIN_CHECKS = 60
+const MIN_CHECKS = 102
 let checks = 0
 let failures = 0
 function check(cond: boolean, name: string, detail = ''): void {
@@ -103,15 +103,57 @@ check(soulSize(1_048_576) === '1.0 MB' && soulSize(3_145_728) === '3.0 MB', 'meg
 check(soulEdited(1793667600) === 'Edited 2026-11-03' && soulEdited(0) === 'Edited 1970-01-01', 'the edited day is the file\'s own, in UTC (the phone\'s format)')
 check(soulEdited(1793663999.9) === 'Edited 2026-11-02' && soulEdited(1793664000) === 'Edited 2026-11-03', 'a time just before midnight UTC does not throw')
 check(/did not say/.test(soulEdited(Number.NaN)) && /did not say/.test(soulEdited(1e20)), 'a time that is not a time says so')
-const short = soulShown({ content: 'abc', bytes: 3, modifiedAt: 1 })
+const short = soulShown({ content: 'abc', bytes: 3, modifiedAt: 1, rev: null })
 check(short.text === 'abc' && short.note === null, 'a short persona is shown whole')
-const long = soulShown({ content: 'x'.repeat(SOUL_DISPLAY_LIMIT + 5), bytes: SOUL_DISPLAY_LIMIT + 5, modifiedAt: 1 })
+const long = soulShown({ content: 'x'.repeat(SOUL_DISPLAY_LIMIT + 5), bytes: SOUL_DISPLAY_LIMIT + 5, modifiedAt: 1, rev: null })
 check(long.text.length === SOUL_DISPLAY_LIMIT && long.note === 'Showing the first 100,000 of 100,005 characters.', 'a long one is clipped, and says how much')
-const exact = soulShown({ content: 'x'.repeat(SOUL_DISPLAY_LIMIT), bytes: 1, modifiedAt: 1 })
+const exact = soulShown({ content: 'x'.repeat(SOUL_DISPLAY_LIMIT), bytes: 1, modifiedAt: 1, rev: null })
 check(exact.note === null, 'exactly the limit is not clipped')
-const emoji = soulShown({ content: '😀'.repeat(6), bytes: 24, modifiedAt: 1 }, 4)
+const emoji = soulShown({ content: '😀'.repeat(6), bytes: 24, modifiedAt: 1, rev: null }, 4)
 check(emoji.text === '😀😀😀😀' && /first 4 of 6/.test(emoji.note ?? ''), 'clipping counts characters and never cuts one in half')
-check(soulShown({ content: '<img src=x onerror=alert(1)>', bytes: 1, modifiedAt: 1 }).text === '<img src=x onerror=alert(1)>', 'markup is returned as the text it is')
+check(soulShown({ content: '<img src=x onerror=alert(1)>', bytes: 1, modifiedAt: 1, rev: null }).text === '<img src=x onerror=alert(1)>', 'markup is returned as the text it is')
+
+console.log('6. saving (PUT /api/soul, recorded from Prometheus PR 986)')
+const put = JSON.parse(readFileSync(new URL('../../scripts/fixtures/soul-put.json', import.meta.url), 'utf8')) as { cases: { case: string; request: { method: string; body: unknown }; status: number; response: unknown }[] }
+const pc = (name: string): { request: { method: string; body: unknown }; status: number; response: unknown } => {
+  const c = put.cases.find((x) => x.case.startsWith(name))
+  if (!c) throw new Error(`fixture case missing: ${name}`)
+  return c
+}
+const putErr = (name: string): Error => {
+  const c = pc(name)
+  return new Error(`HTTP ${c.status}: PUT /api/soul — ${JSON.stringify(c.response)}`)
+}
+const none = soulFromError(new Error(`HTTP 404: GET /api/soul — ${JSON.stringify(pc('GET with no SOUL.md').response)}`))
+check(none.kind === 'noPersona' && soulBaseRev(none) === '', 'no persona on a Prometheus that can save one: create from rev ""')
+check(soulBaseRev(soulFromError(thrown(fx.refusals.missing.status, fx.refusals.missing.body))) === null, 'no persona on an older Prometheus (no rev): nothing to create')
+const after = parseSoul(pc('GET after create').response)
+check(after.kind === 'document' && soulBaseRev(after) === (pc('PUT creates').response as { rev: string }).rev, 'a read carries the rev a save names')
+check(soulBaseRev(parseSoul(fx.document)) === null, 'a read from an older Prometheus carries none: read-only')
+check(JSON.stringify(soulPutBody('You are Prometheus. Be direct.\n', '')) === JSON.stringify(pc('PUT creates').request.body), 'the body is exactly {content, base_rev}, as the route takes it')
+const created = parseSoulSaved(pc('PUT creates').response)
+const replaced = parseSoulSaved(pc('PUT replaces').response)
+const same = parseSoulSaved(pc('PUT unchanged').response)
+check(created?.created === true && created.backup === null && /^Persona created\. It applies after Prometheus restarts\.$/.test(soulSavedSentence(created)), 'create: says so, and that it applies after a restart')
+check(replaced?.changed === true && replaced.backup === 'SOUL.md.bak-20270115T080000000000Z' && soulSavedSentence(replaced).includes(replaced.backup), 'replace: names the backup it kept')
+check(same?.changed === false && /Nothing to save/.test(soulSavedSentence(same)), 'unchanged: nothing was written, and it says so')
+check(parseSoulSaved({ ok: true }) === null && parseSoulSaved(null) === null, 'a body that is not the daemon\'s is not read as saved')
+const stale = soulSaveRefusal(putErr('PUT with a stale base_rev'))
+check(stale.kind === 'conflict' && stale.rev === (pc('PUT unchanged').response as { rev: string }).rev, 'a stale rev: conflict, with the current rev to save over')
+check(soulSaveRefusal(putErr('PUT create over')).kind === 'conflict', 'create over an existing file: conflict too')
+check(soulSaveRefusal(putErr('PUT bad body')).kind === 'badRequest', '400 bad_request')
+const bigPut = soulSaveRefusal(putErr('PUT too large'))
+check(bigPut.kind === 'tooLarge' && bigPut.limit === SOUL_MAX_BYTES && /256 KB/.test(soulSaveSentence(bigPut)), '413: over 256 KB, in words')
+check(soulSaveRefusal(putErr('PUT from a scoped')).kind === 'refused' && soulSaveRefusal(putErr('PUT with no credential')).kind === 'refused', '403 and 401: only the owner may change it')
+check(soulSaveRefusal(putErr('PUT when SOUL.md is a link')).kind === 'linked', 'a link is never replaced')
+check(soulSaveRefusal(new Error('HTTP 405: PUT /api/soul — {"detail":"Method Not Allowed"}')).kind === 'unsupported' && soulSaveRefusal(new Error('HTTP 404: PUT /api/soul — {"detail":"Not Found"}')).kind === 'unsupported', 'an older Prometheus (405, or FastAPI\'s 404): no write route, read-only')
+check(soulSaveRefusal(new Error('timeout')).kind === 'failed' && /Try again/.test(soulSaveSentence({ kind: 'failed' })), 'no answer: unknown, and a retry is safe (a save that landed makes it a conflict)')
+check(soulDraftProblem('x'.repeat(SOUL_MAX_BYTES)) === null && soulDraftProblem('x'.repeat(SOUL_MAX_BYTES + 1)) !== null && soulDraftProblem('é'.repeat(SOUL_MAX_BYTES / 2 + 1)) !== null, 'the cap is in UTF-8 bytes, checked before sending')
+check(soulDraftProblem('a\u0000b') !== null, 'a NUL is refused before sending')
+check(soulSaveRefusal(new Error('HTTP 409: PUT /api/soul — {"error":"current_too_large","detail":"x"}')).kind === 'currentTooLarge' && soulSaveRefusal(new Error('HTTP 503: PUT /api/soul — {"error":"write_failed","detail":"x"}')).kind === 'diskError' && soulSaveRefusal(new Error('HTTP 503: PUT /api/soul — {"error":"unreadable","detail":"x"}')).kind === 'diskError', '409 current_too_large and both 503s, in words')
+check(soulUsesCrlf('a\r\nb\r\n') && !soulUsesCrlf('a\nb\n'), 'a CRLF file is noticed')
+check(soulOutgoing('a\nb\n', true) === 'a\r\nb\r\n' && soulOutgoing('a\r\nb', true) === 'a\r\nb' && soulOutgoing('a\nb', false) === 'a\nb', 'its line endings go back as CRLF, never doubled; an LF file is sent as typed')
+check(/below/.test(soulConflictSentence('shown')) && !/below/.test(soulConflictSentence('unread')) && /couldn't read/.test(soulConflictSentence('unread')) && /removed/.test(soulConflictSentence('gone')), 'a conflict says "below" only when there is something below')
 
 console.log('5. wiring')
 const src = (rel: string): string => readFileSync(new URL(`../../${rel}`, import.meta.url), 'utf8')
@@ -125,7 +167,13 @@ check(/id === 'soul'\) return <SoulTab \/>/.test(panel), 'the panel mounts it')
 check(isOwnerOnlyConfigTab('soul') && /owner of this Prometheus/.test(ownerOnlyText('soul')) && /persona/.test(ownerOnlyText('soul')), 'the route is the owner\'s: an approved device gets the note, and the tab never mounts for it')
 check(configTabVisible('soul', 'everyday') && configTabVisible('soul', 'full'), 'shown wherever Memory is')
 check(/daemon\.get\(SOUL_PATH\)/.test(tab), 'one read of /api/soul')
-check(!/daemon\.write|<textarea|<input|contentEditable|contenteditable/.test(tab) && /Read-only\./.test(tab), 'no write and no editor: read-only, and it says so')
+check(/daemon\.write\(SOUL_PATH, soulPutBody\(/.test(tab) && (tab.match(/daemon\.write\(/g) ?? []).length === 1, 'one write, to /api/soul, with the contract\'s body')
+check(/const editable = baseRev !== null/.test(tab) && /editable \? \(\s*<button data-testid="soul-edit"/.test(tab), 'Edit is offered only when the read carried a rev')
+check(/answer\.kind === 'noPersona' && editable/.test(tab) && /Create persona/.test(tab), '"Create persona" only when there is none and this Prometheus can save one')
+check(/let nextRev = edit\.baseRev/.test(tab) && /now\.kind === 'document' && now\.document\.rev !== null\) \{\s*latest = now\.document\s*nextRev = now\.document\.rev/.test(tab), 'after a conflict the next save names a new rev only once that version is shown')
+check(/soulPutBody\(soulOutgoing\(edit\.draft, edit\.crlf\)/.test(tab) && /soulDraftProblem\(outgoing\)/.test(tab), 'what is sent, and what is size-checked, is the CRLF-restored text')
+check(/edit\.confirming \?/.test(tab) && /onClick=\{\(\) => void save\(\)\}/.test(tab) && (tab.match(/void save\(\)/g) ?? []).length === 1, 'the only way to save is the confirmation\'s button')
+check(/Read-only\./.test(tab) && /editable \? null : \(/.test(tab), 'a Prometheus without the write route: read-only, and it says so')
 check(!/dangerouslySetInnerHTML|innerHTML|marked|markdown/i.test(tab), 'the text is shown as text, never as markup')
 check(/<pre\b/.test(tab) && /soulShown\(d\)/.test(tab), 'in a plain block, clipped by the rule')
 check(!/refused[\s\S]{0,40}Try again/.test(tab), 'a refusal does not offer to try again')

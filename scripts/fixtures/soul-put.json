@@ -1,0 +1,209 @@
+{
+  "_generated": "recorded from PR #986's PUT /api/soul through the test client; modified_at and backup stamp normalized",
+  "cases": [
+    {
+      "case": "GET with no SOUL.md yet",
+      "request": {
+        "method": "GET",
+        "path": "/api/soul",
+        "body": null
+      },
+      "status": 404,
+      "response": {
+        "error": "not_found",
+        "rev": ""
+      }
+    },
+    {
+      "case": "PUT creates (base_rev \"\")",
+      "request": {
+        "method": "PUT",
+        "path": "/api/soul",
+        "body": {
+          "content": "You are Prometheus. Be direct.\n",
+          "base_rev": ""
+        }
+      },
+      "status": 200,
+      "response": {
+        "ok": true,
+        "changed": true,
+        "created": true,
+        "rev": "d7c01172c2780385134229c75e316a561e5b7edc9f4b3fa6459004314850b64d",
+        "backup": null,
+        "bytes": 31,
+        "takes_effect": "next_start"
+      }
+    },
+    {
+      "case": "GET after create",
+      "request": {
+        "method": "GET",
+        "path": "/api/soul",
+        "body": null
+      },
+      "status": 200,
+      "response": {
+        "content": "You are Prometheus. Be direct.\n",
+        "bytes": 31,
+        "modified_at": 1800000000.0,
+        "rev": "d7c01172c2780385134229c75e316a561e5b7edc9f4b3fa6459004314850b64d"
+      }
+    },
+    {
+      "case": "PUT replaces (base_rev from GET)",
+      "request": {
+        "method": "PUT",
+        "path": "/api/soul",
+        "body": {
+          "content": "You are Prometheus. Be brief and exact.\n",
+          "base_rev": "d7c01172c2780385134229c75e316a561e5b7edc9f4b3fa6459004314850b64d"
+        }
+      },
+      "status": 200,
+      "response": {
+        "ok": true,
+        "changed": true,
+        "created": false,
+        "rev": "150caf8945b6a586f5ec98d0a1f488a4da766de360b2102940cff03be705b2e5",
+        "backup": "SOUL.md.bak-20270115T080000000000Z",
+        "bytes": 40,
+        "takes_effect": "next_start"
+      }
+    },
+    {
+      "case": "PUT unchanged content",
+      "request": {
+        "method": "PUT",
+        "path": "/api/soul",
+        "body": {
+          "content": "You are Prometheus. Be brief and exact.\n",
+          "base_rev": "150caf8945b6a586f5ec98d0a1f488a4da766de360b2102940cff03be705b2e5"
+        }
+      },
+      "status": 200,
+      "response": {
+        "ok": true,
+        "changed": false,
+        "created": false,
+        "rev": "150caf8945b6a586f5ec98d0a1f488a4da766de360b2102940cff03be705b2e5",
+        "backup": null,
+        "bytes": 40,
+        "takes_effect": "next_start"
+      }
+    },
+    {
+      "case": "PUT with a stale base_rev",
+      "request": {
+        "method": "PUT",
+        "path": "/api/soul",
+        "body": {
+          "content": "another text\n",
+          "base_rev": "d7c01172c2780385134229c75e316a561e5b7edc9f4b3fa6459004314850b64d"
+        }
+      },
+      "status": 409,
+      "response": {
+        "error": "conflict",
+        "detail": "SOUL.md changed since it was read; read it again",
+        "rev": "150caf8945b6a586f5ec98d0a1f488a4da766de360b2102940cff03be705b2e5"
+      }
+    },
+    {
+      "case": "PUT create over an existing SOUL.md",
+      "request": {
+        "method": "PUT",
+        "path": "/api/soul",
+        "body": {
+          "content": "x\n",
+          "base_rev": ""
+        }
+      },
+      "status": 409,
+      "response": {
+        "error": "conflict",
+        "detail": "SOUL.md changed since it was read; read it again",
+        "rev": "150caf8945b6a586f5ec98d0a1f488a4da766de360b2102940cff03be705b2e5"
+      }
+    },
+    {
+      "case": "PUT bad body (base_rev missing)",
+      "request": {
+        "method": "PUT",
+        "path": "/api/soul",
+        "body": {
+          "content": "x\n"
+        }
+      },
+      "status": 400,
+      "response": {
+        "error": "bad_request",
+        "detail": "send {\"content\": \"...\", \"base_rev\": \"<rev from GET /api/soul>\"}"
+      }
+    },
+    {
+      "case": "PUT too large",
+      "request": {
+        "method": "PUT",
+        "path": "/api/soul",
+        "body": {
+          "content": "<262145 x 'x'>",
+          "base_rev": "150caf8945b6a586f5ec98d0a1f488a4da766de360b2102940cff03be705b2e5"
+        }
+      },
+      "status": 413,
+      "response": {
+        "error": "too_large",
+        "detail": "at most 262144 bytes (UTF-8)",
+        "limit": 262144
+      }
+    },
+    {
+      "case": "PUT from a scoped (non-owner) device",
+      "request": {
+        "method": "PUT",
+        "path": "/api/soul",
+        "body": {
+          "content": "x\n",
+          "base_rev": "150caf8945b6a586f5ec98d0a1f488a4da766de360b2102940cff03be705b2e5"
+        }
+      },
+      "status": 403,
+      "response": {
+        "error": "operator_only",
+        "detail": "this device may chat and manage its own sessions and device; everything else belongs to the owner (the master token or an owner device)"
+      }
+    },
+    {
+      "case": "PUT with no credential",
+      "request": {
+        "method": "PUT",
+        "path": "/api/soul",
+        "body": {
+          "content": "x\n",
+          "base_rev": "150caf8945b6a586f5ec98d0a1f488a4da766de360b2102940cff03be705b2e5"
+        }
+      },
+      "status": 401,
+      "response": {
+        "error": "unauthorized \u2014 set Authorization: Bearer <token>"
+      }
+    },
+    {
+      "case": "PUT when SOUL.md is a link",
+      "request": {
+        "method": "PUT",
+        "path": "/api/soul",
+        "body": {
+          "content": "x\n",
+          "base_rev": ""
+        }
+      },
+      "status": 409,
+      "response": {
+        "error": "not_a_regular_file",
+        "detail": "SOUL.md is a link; it is not followed or replaced"
+      }
+    }
+  ]
+}

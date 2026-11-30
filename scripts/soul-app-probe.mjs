@@ -6,6 +6,7 @@
 //
 // PROBE_SHOT_DIR=<dir> writes screenshots there. Own scratch profile and stand-in daemon.
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -31,7 +32,27 @@ const FX = JSON.parse(readFileSync(new URL('./fixtures/soul.json', import.meta.u
 const HOSTILE = { content: '# Soul\n\n<img src=x onerror="window.__soulPwn=1">\n<script>window.__soulPwn=2</script>\n[a link](https://evil.example/)\n', bytes: 120, modified_at: 1793667600 }
 const BIG = { content: 'line of persona\n'.repeat(8000), bytes: 128000, modified_at: 1793667600 }
 
-const state = { mode: 'document', gets: 0, other: [] }
+const state = { mode: 'document', gets: 0, other: [], puts: [], failReads: 0 }
+// A Prometheus that can save the persona (PR 986): every read carries `rev`, the sha256 of the file's bytes.
+const sha = (t) => createHash('sha256').update(Buffer.from(t, 'utf8')).digest('hex')
+const soulFile = { content: null }
+const writableRead = (res) =>
+  soulFile.content === null
+    ? json(res, 404, { error: 'not_found', rev: '' })
+    : json(res, 200, { content: soulFile.content, bytes: Buffer.byteLength(soulFile.content), modified_at: 1793667600, rev: sha(soulFile.content) })
+const writablePut = (res, body) => {
+  let b = null
+  try { b = JSON.parse(body) } catch { return json(res, 400, { error: 'bad_request', detail: 'invalid JSON' }) }
+  state.puts.push(b)
+  const keys = Object.keys(b ?? {}).sort().join()
+  if (keys !== 'base_rev,content' || typeof b.content !== 'string' || typeof b.base_rev !== 'string') return json(res, 400, { error: 'bad_request', detail: 'send {content, base_rev}' })
+  const cur = soulFile.content === null ? '' : sha(soulFile.content)
+  if (b.base_rev !== cur) return json(res, 409, { error: 'conflict', detail: 'SOUL.md changed since it was read; read it again', rev: cur })
+  const created = soulFile.content === null
+  const changed = soulFile.content !== b.content
+  soulFile.content = b.content
+  return json(res, 200, { ok: true, changed, created, rev: sha(b.content), backup: created || !changed ? null : 'SOUL.md.bak-20270115T080000000000Z', bytes: Buffer.byteLength(b.content), takes_effect: 'next_start' })
+}
 const answer = (res) => {
   switch (state.mode) {
     case 'document': return json(res, 200, FX.document)
@@ -46,9 +67,19 @@ const answer = (res) => {
   }
 }
 const rest = createServer((req, res) => {
-  req.on('data', () => undefined)
+  let body = ''
+  req.on('data', (c) => { body += c })
   req.on('end', () => {
     const url = decodeURIComponent((req.url ?? '').split('?')[0])
+    if (url === '/api/soul' && state.mode === 'writable') {
+      if (req.method === 'PUT') return writablePut(res, body)
+      state.gets++
+      if (state.failReads > 0) {
+        state.failReads--
+        return json(res, 503, { error: 'unreadable', detail: 'stand-in fault' })
+      }
+      return writableRead(res)
+    }
     if (url === '/api/soul') {
       state.gets++
       if (req.method !== 'GET') state.other.push(`${req.method} ${url}`)
@@ -118,7 +149,7 @@ try {
   const doc = await open('document', (v) => v.doc)
   check(doc.doc && /^# Soul/.test(doc.text ?? '') && /Never invent a fact/.test(doc.text ?? ''), 'the persona is shown, as the daemon sent it', doc.text)
   check(doc.size === '189 bytes' && doc.edited === 'Edited 2026-11-03. This is the file Prometheus puts into every prompt.', 'with its size and the day it was last edited', JSON.stringify([doc.size, doc.edited]))
-  check(/Read-only\./.test(doc.note) && !doc.editable, 'it says read-only and offers no way to edit')
+  check(/Read-only\./.test(doc.note) && !(await ev(`!!document.querySelector('[data-testid="soul-edit"]')`)), 'an older Prometheus (no rev): it says read-only and offers no Edit')
   await shot('soul-document')
   const refusals = [
     ['missing', /^This Prometheus has no persona file yet\.$/],
@@ -130,6 +161,7 @@ try {
   for (const [mode, re] of refusals) {
     const v = await open(mode, (x) => x.statement !== null)
     check(re.test(v.statement ?? '') && !v.retry && !/\b[45]\d\d\b|HTTP|\/api\/|error/i.test(v.statement ?? ''), `${mode}: a plain sentence, no code and no retry`, v.statement)
+    if (mode === 'missing') check(!(await ev(`!!document.querySelector('[data-testid="soul-create"]')`)), 'missing on an older Prometheus (no rev): no "Create persona"')
     if (mode === 'route_absent') await shot('soul-old-daemon')
   }
   const fault = await open('fault', (x) => x.statement !== null)
@@ -146,7 +178,97 @@ try {
   await shot('soul-hostile-text')
   const big = await open('big', (v) => v.doc)
   check(/Showing the first 100,000 of 128,000 characters\./.test(big.note) && (big.text ?? '').length === 100000 && big.size === '125.0 KB', 'a long persona is clipped, and says how much', big.size)
-  check(state.other.length === 0, 'nothing but reads reached Prometheus: no write, no edit', state.other.join(' | '))
+  check(state.other.length === 0, 'an older Prometheus (no rev) gets nothing but reads: no write, no edit', state.other.join(' | '))
+
+  // ── A Prometheus that can save the persona ──
+  const setDraft = (text) => ev(`(() => { const t = document.querySelector('[data-testid="soul-draft"]'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, ${JSON.stringify(text)}); t.dispatchEvent(new Event('input', { bubbles: true })); return t.value })()`)
+  const click = (id) => ev(`(() => { const b = document.querySelector('[data-testid="${id}"]'); if (!b || b.disabled) return false; b.click(); return true })()`)
+  const has = (id) => ev(`!!document.querySelector('[data-testid="${id}"]')`)
+  const textOf = (id) => ev(`document.querySelector('[data-testid="${id}"]')?.innerText ?? null`)
+
+  soulFile.content = null
+  const none = await open('writable', (v) => v.statement !== null)
+  check(/no persona file yet/.test(none.statement ?? '') && (await has('soul-create')), 'no persona, on a Prometheus that can save one: "Create persona" is offered', none.statement)
+  await click('soul-create')
+  await until(() => has('soul-draft'), (v) => v === true, 4000)
+  await setDraft('You are Atlas. Be direct.\n')
+  check(await click('soul-save'), 'Save… is enabled with text in it')
+  check(await until(() => has('soul-confirm'), (v) => v === true, 3000), 'Save asks once more before writing')
+  check(state.puts.length === 0, 'nothing is sent until the confirmation is answered')
+  await shot('soul-confirm-create')
+  await click('soul-confirm-save')
+  const createdNote = await until(() => textOf('soul-notice'), (v) => v !== null, 5000)
+  check(/^Persona created\. It applies after Prometheus restarts\.$/.test(createdNote ?? ''), 'created: says so, and that it applies after a restart', createdNote)
+  check(state.puts.length === 1 && state.puts[0].base_rev === '' && state.puts[0].content === 'You are Atlas. Be direct.\n', 'the create named base_rev "" and carried the text exactly', JSON.stringify(state.puts[0]))
+  const afterCreate = await until(view, (v) => v.doc && (v.text ?? '').startsWith('You are Atlas'), 5000)
+  check(afterCreate.doc && (await has('soul-edit')) && !/Read-only\./.test(afterCreate.note), 'it reads the new persona back, with Edit and without "Read-only"')
+
+  await click('soul-edit')
+  await until(() => has('soul-draft'), (v) => v === true, 4000)
+  await setDraft('You are Atlas. Be brief and exact.\n')
+  await click('soul-save')
+  await click('soul-confirm-save')
+  const savedNote = await until(() => textOf('soul-notice'), (v) => v !== null, 5000)
+  check(/^Saved\. It applies after Prometheus restarts\. The previous version is kept beside it \(SOUL\.md\.bak-20270115T080000000000Z\)\.$/.test(savedNote ?? ''), 'replaced: names the backup', savedNote)
+  check(state.puts[1]?.base_rev === sha('You are Atlas. Be direct.\n'), 'the replace named the rev it read', state.puts[1]?.base_rev)
+
+  // Someone else saves while this device is editing.
+  await until(view, (v) => v.doc && /brief and exact/.test(v.text ?? ''), 5000)
+  await click('soul-edit')
+  await until(() => has('soul-draft'), (v) => v === true, 4000)
+  soulFile.content = 'Changed on the phone.\n'
+  await setDraft('My version.\n')
+  await click('soul-save')
+  await click('soul-confirm-save')
+  const conflict = await until(() => textOf('soul-save-error'), (v) => v !== null, 5000)
+  check(/changed since you opened it/.test(conflict ?? '') && (await ev(`document.querySelector('[data-testid="soul-draft"]').value`)) === 'My version.\n', 'a change made elsewhere: refused, and the draft is kept', conflict)
+  check(/Changed on the phone\./.test((await textOf('soul-latest')) ?? ''), 'the version saved elsewhere is shown to read')
+  check(soulFile.content === 'Changed on the phone.\n', 'nothing was overwritten')
+  await shot('soul-conflict')
+  await click('soul-save')
+  await click('soul-confirm-save')
+  const overNote = await until(() => textOf('soul-notice'), (v) => v !== null, 5000)
+  check(/^Saved\./.test(overNote ?? '') && soulFile.content === 'My version.\n', 'saving again, having seen it, replaces it', overNote)
+
+  // A conflict whose re-read fails: the next save must not take the new rev unseen.
+  await until(view, (v) => v.doc, 5000)
+  await click('soul-edit')
+  await until(() => has('soul-draft'), (v) => v === true, 4000)
+  soulFile.content = 'Changed again elsewhere.\n'
+  await setDraft('Blind overwrite?\n')
+  state.failReads = 1
+  await click('soul-save')
+  await click('soul-confirm-save')
+  const unread = await until(() => textOf('soul-save-error'), (v) => /couldn't read the new version/.test(v ?? ''), 5000)
+  check(/couldn't read the new version/.test(unread ?? '') && !(await has('soul-latest')), 'a conflict it could not read says so, and shows nothing as "below"', unread)
+  await click('soul-save')
+  await click('soul-confirm-save')
+  const reread = await until(() => textOf('soul-latest'), (v) => /Changed again elsewhere/.test(v ?? ''), 5000)
+  check(/Changed again elsewhere/.test(reread ?? '') && soulFile.content === 'Changed again elsewhere.\n', 'the next save is refused again and reads it, instead of overwriting it unseen')
+  await click('soul-save')
+  await click('soul-confirm-save')
+  await until(() => textOf('soul-notice'), (v) => v !== null, 5000)
+  check(soulFile.content === 'Blind overwrite?\n', 'once it has been shown, saving again replaces it')
+
+  // A CRLF file keeps CRLF through an edit.
+  soulFile.content = 'Line one.\r\nLine two.\r\n'
+  await open('writable', (v) => v.doc)
+  await click('soul-edit')
+  await until(() => has('soul-draft'), (v) => v === true, 4000)
+  await setDraft('Line one.\nLine 2.\n')
+  await click('soul-save')
+  await click('soul-confirm-save')
+  await until(() => textOf('soul-notice'), (v) => v !== null, 5000)
+  check(soulFile.content === 'Line one.\r\nLine 2.\r\n', 'a CRLF persona keeps its line endings through an edit', JSON.stringify(soulFile.content))
+
+  // Cancel sends nothing.
+  await until(view, (v) => v.doc, 5000)
+  const before = state.puts.length
+  await click('soul-edit')
+  await until(() => has('soul-draft'), (v) => v === true, 4000)
+  await setDraft('thrown away\n')
+  await click('soul-cancel')
+  check(state.puts.length === before && soulFile.content === 'Line one.\r\nLine 2.\r\n' && (await until(view, (v) => v.doc, 3000)).doc, 'Cancel sends nothing and goes back to the persona')
   check(state.gets >= 9, `each opening asked for it again (${state.gets} reads)`)
 } catch (e) {
   check(false, 'the probe ran to the end', e?.stack ?? String(e))
