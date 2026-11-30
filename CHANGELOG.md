@@ -6,6 +6,7 @@ later update themselves.
 
 ## Unreleased
 
+- **Usage shows a model that was paid for two ways.** When a model's tokens in the window were paid for more than one way (a plan that lapsed mid-month, say), Prometheus marks the row `mixed` and sends the split. Config → Usage used to call that row "unknown". It now says mixed, and lists each period under it: its calls, how it was paid, its tokens, and its cost (a plan period still says "on a plan", never $0.00).
 - **The model switcher says how each model is paid.** Every row now carries one: "local" for the default box and each backend (with its health, as before), the plan's own name for a provider on a subscription plan ("Token Plan", read from Config → Models' plan, only once its key is saved), or "subscription" / "API key". The chip's tooltip names the plan too. A Prometheus that won't share its provider keys with this device leaves out the plan names, and the rows say subscription or API key as before.
 
 ## 0.5.0 (2026-11-29)
