@@ -268,6 +268,36 @@ console.log('\ngroupForRender — the same turn groups the same, streamed or rel
   check('string content stays a message', groupForRender(rows as never)[0].kind === 'msg')
 }
 
+console.log('\ngroupForRender — rows that did not change keep their identity (MessageBody stays memoized):')
+{
+  // groupForRender runs on every streamed frame. A fresh object per row per frame made every message
+  // on screen re-run the markdown pipeline per frame (measured: each of 120 rows rendered 20 times in
+  // 2 s with one reply streaming). Same input rows -> the same message objects.
+  const prose = { key: 'p', role: 'assistant', content: [{ type: 'text', text: 'all prose' }] }
+  const mixed = {
+    key: 'x',
+    role: 'assistant',
+    content: [
+      { type: 'text', text: 'before' },
+      { type: 'toolCall', id: 'c1', name: 'bash', args: {} },
+      { type: 'toolResult', toolUseId: 'c1', output: 'ok' },
+      { type: 'text', text: 'after' }
+    ]
+  }
+  const tail = { key: 't', role: 'assistant', content: [{ type: 'toolCall', id: 'c2', name: 'bash', args: {} }] }
+  const rows = [prose, mixed, tail]
+  const a = groupForRender(rows as never) as { kind: string; key: string; m?: unknown; calls?: unknown[] }[]
+  const b = groupForRender(rows as never) as { kind: string; key: string; m?: unknown; calls?: unknown[] }[]
+  check('an all-prose row is rendered as the row itself', a[0]?.m === prose)
+  check('every message object is the same across two calls on unchanged rows', a.length === b.length && a.every((it, i) => it.kind !== 'msg' || it.m === b[i].m))
+  check('the strip still merges calls across rows (cache does not change grouping)', JSON.stringify(a.map((i) => i.kind)) === JSON.stringify(b.map((i) => i.kind)) && a.filter((i) => i.kind === 'timeline').every((t, i) => t.calls?.length === b.filter((x) => x.kind === 'timeline')[i]?.calls?.length))
+  const strips = () => (groupForRender(rows as never) as { kind: string; calls?: unknown[] }[]).filter((i) => i.kind === 'timeline').map((t) => t.calls?.length)
+  check('merging a strip never grows the cached calls (same counts on a third call)', JSON.stringify(strips()) === JSON.stringify(a.filter((i) => i.kind === 'timeline').map((t) => t.calls?.length)))
+  const changed = { ...prose, content: [{ type: 'text', text: 'all prose, edited' }] }
+  const c = groupForRender([changed, mixed, tail] as never) as { kind: string; m?: unknown }[]
+  check('a row that changed is a new object, the others are not', c[0]?.m === changed && c[1]?.m === a[1]?.m)
+}
+
 if (failures > 0) {
   console.error(`\n[timeline-smoke] FAILED — ${failures} check(s)`)
   process.exit(1)
