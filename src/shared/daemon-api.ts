@@ -700,6 +700,15 @@ export const STORY_COLUMNS: { id: StoryStatus; label: string }[] = [
   { id: 'done', label: 'Done' }
 ]
 
+/** The line a card shows under its title saying why the story is blocked: only for a story in the Blocked column that
+ *  gives a reason (the phone's rule, BoardRules.blockedLine). A reason left on a story that has since moved on is not
+ *  shown: it no longer describes the story. */
+export function storyBlockedLine(story: Pick<StoryDTO, 'status' | 'blocked_reason'>): string | null {
+  if (story.status !== 'blocked') return null
+  const reason = typeof story.blocked_reason === 'string' ? story.blocked_reason.trim() : ''
+  return reason ? reason : null
+}
+
 /** Bucket stories into the four board columns (caller's order preserved within each). Pure. */
 export function groupStoriesByStatus(stories: StoryDTO[]): Record<StoryStatus, StoryDTO[]> {
   const cols: Record<StoryStatus, StoryDTO[]> = { todo: [], in_progress: [], blocked: [], done: [] }
