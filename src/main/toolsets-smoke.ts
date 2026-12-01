@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import { isAllowedDaemonPath } from '@shared/daemon-api'
 import { groupLine, parseToolsets, toolsetsCount, toolsetsFromError, toolsetsPath, toolsetsSentence, type Toolsets } from '@shared/toolsets'
 
-const MIN_CHECKS = 30
+const MIN_CHECKS = 31
 let checks = 0
 let failures = 0
 function check(cond: boolean, name: string): void {
@@ -81,7 +81,8 @@ check(toolsetsFromError(err('no agent loop')).kind === 'noAgent', '503 unavailab
 check(toolsetsFromError(err('no agent loop', false)).kind === 'noAgent', 'the same without the bridge\'s prefix')
 check(toolsetsFromError(new Error('HTTP 404: GET /api/sessions/x/toolsets — {"detail":"Not Found"}')).kind === 'daemonTooOld', "FastAPI's own 404: a Prometheus that predates the route")
 check(toolsetsFromError(new Error('HTTP 404: GET /api/sessions/x/toolsets — {"error":"nope"}')).kind === 'failed', 'a 404 that is neither: an error, not a statement')
-check(toolsetsFromError(new Error('HTTP 401: GET /api/sessions/x/toolsets — {}')).kind === 'refused' && toolsetsFromError(new Error('HTTP 403: GET /api/sessions/x/toolsets — {}')).kind === 'refused', '401 / 403: refused')
+check(toolsetsFromError(new Error('HTTP 401: GET /api/sessions/x/toolsets — {}')).kind === 'refused' && toolsetsFromError(new Error('HTTP 403: GET /api/sessions/x/toolsets — {}')).kind === 'refused', '401, or a 403 that is not operator_only: refused')
+check(toolsetsFromError(new Error('HTTP 403: GET /api/sessions/x/toolsets — {"error":"operator_only","detail":"this device may chat and manage its own sessions and device; everything else belongs to the owner"}')).kind === 'daemonTooOld', "403 operator_only: an approved device asking a Prometheus that predates the route (where it exists, it is open to such a device)")
 check(toolsetsFromError(new Error('socket hang up')).kind === 'failed', 'no answer: failed')
 check(/next update/.test(toolsetsSentence({ kind: 'daemonTooOld' }) ?? '') && /No agent is running/.test(toolsetsSentence({ kind: 'noAgent' }) ?? ''), 'each says so in words')
 check(parseToolsets({ groups: 'x' }).kind === 'failed' && parseToolsets(null).kind === 'failed', 'a body that is not the daemon\'s is a failure')

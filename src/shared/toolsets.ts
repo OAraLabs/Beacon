@@ -81,7 +81,6 @@ export function toolsetsFromError(err: unknown): ToolsetsAnswer {
   const m = /HTTP (\d{3}): GET \/api\/sessions\/[^\s]*\/toolsets(?:\s|—|-)+([\s\S]*)$/.exec(message)
   if (!m) return { kind: 'failed' }
   const status = Number(m[1])
-  if (status === 401 || status === 403) return { kind: 'refused' }
   let obj: Record<string, unknown> | null = null
   try {
     const parsed: unknown = JSON.parse(m[2].trim())
@@ -89,6 +88,11 @@ export function toolsetsFromError(err: unknown): ToolsetsAnswer {
   } catch {
     obj = null
   }
+  // An approved (scoped) device asking a Prometheus that predates the route is refused by the gate that turns away every
+  // route it does not list for such a device: 403 operator_only, not FastAPI's 404. Wherever the route exists it is
+  // open to a scoped device for its own chats, so that refusal can only mean "too old" (as the phone reads it).
+  if (status === 403 && obj?.error === 'operator_only') return { kind: 'daemonTooOld' }
+  if (status === 401 || status === 403) return { kind: 'refused' }
   if (status === 404 && obj?.error === 'unknown session') return { kind: 'unknownSession' }
   if (status === 404 && obj && obj.error === undefined && obj.detail === 'Not Found') return { kind: 'daemonTooOld' }
   if (status === 503 && obj?.kind === 'unavailable') return { kind: 'noAgent' }
