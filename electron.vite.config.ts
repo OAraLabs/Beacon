@@ -116,6 +116,7 @@ export default defineConfig({
           'git-actions-smoke': resolve('src/main/git-actions-smoke.ts'),
           'git-daemon-smoke': resolve('src/main/git-daemon-smoke.ts'),
           'soul-smoke': resolve('src/main/soul-smoke.ts'),
+          'approval-signal-smoke': resolve('src/main/approval-signal-smoke.ts'),
           'toolsets-smoke': resolve('src/main/toolsets-smoke.ts'),
           'approval-not-resolved-smoke': resolve('src/main/approval-not-resolved-smoke.ts'),
           'theme-instance-smoke': resolve('src/main/theme-instance-smoke.ts'),

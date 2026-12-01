@@ -15,6 +15,8 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, onClose: () =
     if (!ref.current?.contains(document.activeElement)) (items()[0] ?? ref.current)?.focus()
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
+        // A confirm inside the dialog that answers Esc itself (it says so with data-esc-local) closes only itself.
+        if (e.target instanceof Element && e.target.closest('[data-esc-local]')) return
         e.preventDefault()
         e.stopPropagation()
         close.current()
