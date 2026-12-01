@@ -32,7 +32,7 @@ const FX = JSON.parse(readFileSync(new URL('./fixtures/soul.json', import.meta.u
 const HOSTILE = { content: '# Soul\n\n<img src=x onerror="window.__soulPwn=1">\n<script>window.__soulPwn=2</script>\n[a link](https://evil.example/)\n', bytes: 120, modified_at: 1793667600 }
 const BIG = { content: 'line of persona\n'.repeat(8000), bytes: 128000, modified_at: 1793667600 }
 
-const state = { mode: 'document', gets: 0, other: [], puts: [], failReads: 0 }
+const state = { mode: 'document', gets: 0, other: [], puts: [], failReads: 0, notUtf8: false }
 // A Prometheus that can save the persona (PR 986): every read carries `rev`, the sha256 of the file's bytes.
 const sha = (t) => createHash('sha256').update(Buffer.from(t, 'utf8')).digest('hex')
 const soulFile = { content: null }
@@ -74,6 +74,11 @@ const rest = createServer((req, res) => {
     if (url === '/api/soul' && state.mode === 'writable') {
       if (req.method === 'PUT') return writablePut(res, body)
       state.gets++
+      if (state.notUtf8) {
+        // "Café\n" saved as Latin-1: the daemon decodes 0xE9 as U+FFFD; rev is the hash of the real bytes.
+        const raw = Buffer.from([0x43, 0x61, 0x66, 0xe9, 0x0a])
+        return json(res, 200, { content: 'Caf\uFFFD\n', bytes: raw.length, modified_at: 1793667600, rev: createHash('sha256').update(raw).digest('hex') })
+      }
       if (state.failReads > 0) {
         state.failReads--
         return json(res, 503, { error: 'unreadable', detail: 'stand-in fault' })
@@ -261,7 +266,15 @@ try {
   await until(() => textOf('soul-notice'), (v) => v !== null, 5000)
   check(soulFile.content === 'Line one.\r\nLine 2.\r\n', 'a CRLF persona keeps its line endings through an edit', JSON.stringify(soulFile.content))
 
+  // A file with bytes that are not UTF-8: shown, never offered for editing.
+  state.notUtf8 = true
+  const latin = await open('writable', (v) => v.doc && /Caf/.test(v.text ?? ''))
+  const latinNote = await until(() => textOf('soul-readonly'), (v) => v !== null, 4000)
+  check(latin.doc && !(await has('soul-edit')) && /aren't UTF-8 text/.test(latinNote ?? ''), 'a persona with bytes that are not UTF-8 is read-only, and says why', latinNote)
+  state.notUtf8 = false
+
   // Cancel sends nothing.
+  await open('writable', (v) => v.doc)
   await until(view, (v) => v.doc, 5000)
   const before = state.puts.length
   await click('soul-edit')

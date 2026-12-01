@@ -150,6 +150,29 @@ export function soulBaseRev(a: SoulAnswer): string | null {
   return null
 }
 
+/** Whether the text Beacon was sent IS the file. `rev` is the sha256 of the file's raw bytes; the daemon decodes bytes
+ *  that are not UTF-8 with replacement characters (U+FFFD), so such a file's text no longer hashes to its rev, and saving
+ *  it back would write the replacements over the original bytes. Editing is offered only when the two agree. */
+export async function soulFaithful(doc: Pick<SoulDocument, 'content' | 'rev'>): Promise<boolean> {
+  if (doc.rev === null) return false
+  if (!soulLineEndingsKept(doc.content)) return false
+  const subtle = globalThis.crypto?.subtle
+  if (!subtle) return false
+  const digest = await subtle.digest('SHA-256', new TextEncoder().encode(doc.content))
+  const hex = [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('')
+  return hex === doc.rev
+}
+
+/** Whether an edit can keep the file's line endings exactly: all LF, or all CRLF. A text field turns a bare CR into LF,
+ *  and a mixed file would be sent back all-CRLF, so either would change bytes the person never touched. */
+export function soulLineEndingsKept(content: string): boolean {
+  const crlf = (content.match(/\r\n/g) ?? []).length
+  const cr = (content.match(/\r/g) ?? []).length
+  const lf = (content.match(/\n/g) ?? []).length
+  if (cr !== crlf) return false // a bare CR
+  return crlf === 0 || crlf === lf // all LF, or every LF is part of a CRLF
+}
+
 export function soulUtf8Bytes(text: string): number {
   return new TextEncoder().encode(text).length
 }
