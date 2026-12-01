@@ -11,11 +11,11 @@ import { moveBoundary } from '@shared/split-panes'
 
 /** The rendered widths of the panes, left to right (CSS px). */
 function paneWidths(container: HTMLElement): number[] {
-  return [...container.querySelectorAll<HTMLElement>(':scope > .pane')].map((el) => el.getBoundingClientRect().width)
+  return [...container.querySelectorAll<HTMLElement>(':scope > .pane:not(.is-kept)')].map((el) => el.getBoundingClientRect().width)
 }
 
 function applyWidths(container: HTMLElement, widths: number[]): void {
-  const els = [...container.querySelectorAll<HTMLElement>(':scope > .pane')]
+  const els = [...container.querySelectorAll<HTMLElement>(':scope > .pane:not(.is-kept)')]
   widths.forEach((w, i) => {
     if (els[i]) els[i].style.flexGrow = String(w)
   })

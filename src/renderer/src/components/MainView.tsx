@@ -128,6 +128,7 @@ import { setUiMode, useUiMode } from '../ui-mode-store'
 import { TodayHome } from './TodayHome'
 import { ErrorBoundary } from './ErrorBoundary'
 import { HOME, LAST_SESSION_KEY, beginFromHome, resolveLaunchTarget, type ChatTarget } from '@shared/chat-home'
+import { keptToRender, nextKept } from '@shared/kept-panes'
 import {
   closePane,
   evenWidths,
@@ -1189,6 +1190,15 @@ export function MainView() {
     [setActive]
   )
   const onScreenSet = useMemo(() => new Set(onScreenKey ? onScreenKey.split('\n') : []), [onScreenKey])
+  // Conversations kept mounted off screen (@shared/kept-panes): the few you left most recently stay
+  // in the panes' keyed list, hidden, so switching back keeps their transcript, scroll, draft and
+  // live stream instead of rebuilding them, and text streamed while away is still there. Updated
+  // DURING render (React's derived-state pattern), not in an effect: an effect would commit one
+  // frame without the session you just left, unmounting exactly what this exists to keep.
+  const [keep, setKeep] = useState<{ panes: readonly ChatTarget[]; kept: string[] }>(() => ({ panes: layout.panes, kept: [] }))
+  if (keep.panes !== layout.panes) setKeep({ panes: layout.panes, kept: nextKept(keep.kept, keep.panes, layout.panes) })
+  const knownIds = useMemo(() => new Set(sessions.map((s) => s.id)), [sessions])
+  const keptPanes = keptToRender(keep.kept, knownIds, popped, layout.panes)
 
   // A sidebar session row being dragged: the panes show their drop zones. Read off the drag's own
   // payload type, so no other drag (a file, a link) lights them up.
@@ -2074,9 +2084,15 @@ export function MainView() {
                   costs that pane, never the window (the Sidebar, outside, is the way out). The single
                   `.panes` element is also what the dock measures its room from (SidePanel). */}
               <div ref={panesRef} className={`panes${sessionDrag ? ' is-dragging-session' : ''}`} data-pane-count={layout.panes.length}>
-              {layout.panes.map((target, i) => {
-                const focused = i === layout.focus
-                const multi = layout.panes.length > 1
+              {[
+                ...layout.panes.map((target, i) => ({ target, i, kept: false })),
+                ...keptPanes.map((target) => ({ target: target as ChatTarget, i: -1, kept: true }))
+              ].flatMap(({ target, i, kept }) => {
+                // ONE flat keyed list, visible panes then kept ones, so a session moving between the
+                // two keeps its component (a nested array per pane would key by position instead).
+                // A kept pane is hidden and inert, never focused, never a drop target.
+                const focused = !kept && i === layout.focus
+                const multi = !kept && layout.panes.length > 1
                 return [
                   i > 0 ? (
                     <PaneDivider key={`divider:${layout.panes[i - 1] ?? 'home'}|${target ?? 'home'}`} index={i - 1} container={panesRef} onCommit={commitPaneWidths} onReset={evenPaneWidths} />
@@ -2084,11 +2100,13 @@ export function MainView() {
                   <section
                     key={target ?? 'home'}
                     style={multi ? { flexGrow: weights[i] } : undefined}
-                    className={`pane${focused ? ' is-focused' : ''}${multi ? ' is-split' : ''}`}
-                    data-pane-index={i}
+                    className={kept ? 'pane is-kept' : `pane${focused ? ' is-focused' : ''}${multi ? ' is-split' : ''}`}
+                    data-pane-index={kept ? undefined : i}
                     data-session={target ?? ''}
-                    onMouseDownCapture={() => focusPaneAt(i)}
-                    onFocusCapture={() => focusPaneAt(i)}
+                    inert={kept}
+                    aria-hidden={kept || undefined}
+                    onMouseDownCapture={kept ? undefined : () => focusPaneAt(i)}
+                    onFocusCapture={kept ? undefined : () => focusPaneAt(i)}
                   >
               <ErrorBoundary
                 key={target ?? 'home'}
@@ -2137,6 +2155,7 @@ export function MainView() {
                 <ChatShell
                   key={target}
                   sessionId={target}
+                  shown={!kept}
                   onPopOut={() => popOut(target)}
                   onClosePane={multi ? () => closePaneAt(i) : undefined}
                   initialMessage={pendingInitial?.id === target ? pendingInitial.text : undefined}
@@ -2170,7 +2189,7 @@ export function MainView() {
                 />
               )}
               </ErrorBoundary>
-                    {sessionDrag ? (
+                    {sessionDrag && !kept ? (
                       <PaneDropZones
                         index={i}
                         canSplit={layout.panes.length < maxPanes && target !== null}

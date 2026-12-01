@@ -118,7 +118,17 @@ const json = (res, code, body) => {
   res.writeHead(code, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(s) })
   res.end(s)
 }
+// PERF_STUB_LATENCY_MS delays every REST answer, standing in for a daemon on another machine:
+// the cost of the reads a switch triggers is round trips, which a loopback stub hides.
+const LATENCY_MS = Number(process.env.PERF_STUB_LATENCY_MS ?? 0)
+const RESP = [] // { path, at } per answered request, for the switch-settle measure
 const site = createServer((req, res) => {
+  const p = (req.url ?? '').split('?')[0]
+  res.on('finish', () => RESP.push({ path: p, at: Date.now() }))
+  if (LATENCY_MS > 0) setTimeout(() => answer(req, res), LATENCY_MS)
+  else answer(req, res)
+})
+function answer(req, res) {
   const url = req.url ?? ''
   const path = url.split('?')[0]
   const M = req.method
@@ -181,7 +191,7 @@ const site = createServer((req, res) => {
   if (hit(path === '/api/files', 200, [])) return
   MISSING.set(path, (MISSING.get(path) ?? 0) + 1)
   json(res, 404, { detail: 'not stubbed: ' + url })
-})
+}
 const API_PORT = await freePort()
 await new Promise((r) => site.listen(API_PORT, '127.0.0.1', r))
 
@@ -557,15 +567,34 @@ async function runSwitchMode() {
   stopFlood = flood()
   floodStartedAt = Date.now()
   await sleep(2000)
+  // With a slow stub the first transcript can still be loading: mark only the settled one, and
+  // only once every streamed row is in the sidebar.
+  ok(Boolean(await until(`(() => { const el = ${visible}; return el && (el.textContent ?? '').includes('histmark0') ? true : null })()`, 20000)), '[switch] stream 0\'s history is painted')
+  ok(Boolean(await until(`(() => {
+    for (const h of document.querySelectorAll('button.session-group-head[aria-expanded="false"]')) h.click()
+    const rows = [...document.querySelectorAll('button.session-row')].filter((b) => b.offsetParent !== null).map((b) => b.textContent ?? '')
+    return ${JSON.stringify(STREAM_IDS.map((_, i) => `stream ${i}`))}.every((t) => rows.some((r) => r.includes(t))) ? true : null
+  })()`, 20000)), '[switch] every streamed session has a sidebar row')
   ok(Boolean(await evaluate(`(() => { const el = ${visible}; if (!el) return null; el.dataset.probeMark = 's0'; return true })()`)), '[switch] marked stream 0\'s transcript node')
+  // Control: the same dwell WITHOUT a switch, so per-switch REST counts can be read against what the
+  // app fetches anyway while sessions stream (the sidebar refresh, artifact chips, polls).
   await cdp('Performance.enable')
   const metricsNow = async () => Object.fromEntries(((await cdp('Performance.getMetrics')).result?.metrics ?? []).map((m) => [m.name, m.value]))
+  const idleBefore = new Map(REQS)
+  const idleM0 = await metricsNow()
+  await sleep(SWITCH_DWELL_MS)
+  const idleTaskMs = Math.round(((await metricsNow()).TaskDuration - idleM0.TaskDuration) * 1000)
+  let restIdle = 0
+  for (const [k, v] of REQS) restIdle += v - (idleBefore.get(k) ?? 0)
   const m0 = await metricsNow()
   const order = [1, 0, 2, 0, 1, 0].filter((n) => n < STREAM_SESSIONS)
   const switches = []
   for (const n of order) {
     const before = new Map(REQS)
     const sid = STREAM_IDS[n]
+    const seqAtClick = deltaSeq.get(sid) ?? 0
+    const sm0 = await metricsNow()
+    const clickAt = Date.now()
     const ms = await evaluate(`new Promise((resolve) => {
       for (const h of document.querySelectorAll('button.session-group-head[aria-expanded="false"]')) h.click()
       const row = [...document.querySelectorAll('button.session-row')].find((b) => b.offsetParent !== null && (b.textContent ?? '').includes(${JSON.stringify(`stream ${n}`)}))
@@ -577,22 +606,44 @@ async function runSwitchMode() {
       tick()
     })`)
     await sleep(SWITCH_DWELL_MS)
+    const taskMs = Math.round(((await metricsNow()).TaskDuration - sm0.TaskDuration) * 1000)
     const diff = (key) => (REQS.get(key) ?? 0) - (before.get(key) ?? 0)
     let rest = 0
-    for (const [k, v] of REQS) rest += v - (before.get(k) ?? 0)
-    const rec = { to: n, ms, messagesGets: diff(`GET /api/sessions/${encodeURIComponent(sid)}/messages`), restCalls: rest }
+    const reqs = {}
+    for (const [k, v] of REQS) {
+      const d = v - (before.get(k) ?? 0)
+      rest += d
+      if (d > 0) reqs[k] = d
+    }
+    // Settled: the last answer to a read about THIS session that the switch caused (its model,
+    // profile, workspace, toolsets, history...): until then the pane is still filling in.
+    const enc = encodeURIComponent(sid)
+    const own = RESP.filter((r) => r.at >= clickAt && r.path.includes(enc))
+    const settleMs = own.length ? Math.max(...own.map((r) => r.at)) - clickAt : 0
+    const rec = { to: n, ms, settleMs, messagesGets: diff(`GET /api/sessions/${encodeURIComponent(sid)}/messages`), restCalls: rest, taskMs, reqs }
+    // Text that arrived AFTER the click must be on screen whatever happened before it (allowing 5
+    // frames at the start and the last 20 for in-flight lag). A miss here is a transcript that
+    // dropped live text while it was on screen.
+    {
+      const sentNow = deltaSeq.get(sid) ?? 0
+      const nums = await evaluate(`(() => { const el = ${visible}; return el ? [...new Set([...(el.textContent ?? '').matchAll(/q${n}n(\\d+)/g)].map((m) => Number(m[1])))] : [] })()`)
+      const have = new Set(Array.isArray(nums) ? nums : [])
+      let miss = 0
+      for (let i = seqAtClick + 5; i < sentNow - 20; i++) if (!have.has(i)) miss++
+      rec.missingSinceClick = miss
+    }
     if (n === 0) {
       const sentNow = deltaSeq.get(sid) ?? 0
       const seen = await evaluate(`(() => {
         const el = ${visible}
         if (!el) return null
         const nums = new Set([...(el.textContent ?? '').matchAll(/q0n(\\d+)/g)].map((m) => Number(m[1])))
-        return { survived: el.dataset.probeMark === 's0', nums: [...nums] }
+        return { survived: el.dataset.probeMark === 's0', nums: [...nums], atBottom: el.scrollHeight - el.scrollTop - el.clientHeight < 40 }
       })()`)
       const have = new Set(seen?.nums ?? [])
       let missing = 0
       for (let i = 0; i < Math.max(0, sentNow - 20); i++) if (!have.has(i)) missing++
-      Object.assign(rec, { survived: seen?.survived ?? null, deltasSent: sentNow, deltasMissing: missing })
+      Object.assign(rec, { survived: seen?.survived ?? null, atBottom: seen?.atBottom ?? null, deltasSent: sentNow, deltasMissing: missing })
     }
     switches.push(rec)
     console.log(`  [switch] -> stream ${n}: ${JSON.stringify(rec)}`)
@@ -605,13 +656,24 @@ async function runSwitchMode() {
   const summary = {
     label: process.env.PERF_LABEL ?? 'switch',
     mode: 'switch',
-    config: { deltaHz: DELTA_HZ, streamSessions: STREAM_SESSIONS, dwellMs: SWITCH_DWELL_MS },
+    config: { deltaHz: DELTA_HZ, streamSessions: STREAM_SESSIONS, dwellMs: SWITCH_DWELL_MS, historyRows: HISTORY_ROWS, stubLatencyMs: LATENCY_MS },
     switchMs: { median: times[Math.floor(times.length / 2)] ?? null, max: times[times.length - 1] ?? null, all: switches.map((s) => s.ms) },
     messagesGetsPerSwitch: +(switches.reduce((a, s) => a + s.messagesGets, 0) / switches.length).toFixed(2),
     restCallsPerSwitch: +(switches.reduce((a, s) => a + s.restCalls, 0) / switches.length).toFixed(2),
+    restCallsIdleDwell: restIdle,
+    // Main-thread time over the switch + dwell, and over the same dwell with no switch: the
+    // difference is what the switch itself cost.
+    settleMsFirstVisits: switches.filter((s) => s.to !== 0).slice(0, 2).map((s) => s.settleMs),
+    settleMsReturns: switches.filter((s) => s.to === 0).map((s) => s.settleMs),
+    taskMsPerSwitch: Math.round(switches.reduce((a, s) => a + s.taskMs, 0) / switches.length),
+    taskMsFirstVisits: switches.filter((s) => s.to !== 0).slice(0, 2).map((s) => s.taskMs),
+    taskMsReturns: switches.filter((s) => s.to === 0).map((s) => s.taskMs),
+    taskMsIdleDwell: idleTaskMs,
+    returnsAtBottom: backs.filter((s) => s.atBottom === true).length,
     remounts: backs.filter((s) => s.survived === false).length,
     returns: backs.length,
     deltasMissingOnReturn: backs.map((s) => s.deltasMissing),
+    missingSinceClick: switches.map((s) => s.missingSinceClick),
     metrics: { TaskDuration_s: +((m1.TaskDuration ?? 0) - (m0.TaskDuration ?? 0)).toFixed(3), ScriptDuration_s: +((m1.ScriptDuration ?? 0) - (m0.ScriptDuration ?? 0)).toFixed(3), LayoutCount: Math.round((m1.LayoutCount ?? 0) - (m0.LayoutCount ?? 0)) },
     switches,
     pageErrors: PAGE_ERRORS.length
@@ -621,6 +683,9 @@ async function runSwitchMode() {
   console.log(`\nwrote ${OUT}`)
   ok(times.length === switches.length, 'every switch painted its transcript within 10 s', JSON.stringify(summary.switchMs.all))
   ok(PAGE_ERRORS.length === 0, 'no uncaught renderer exceptions during the run', PAGE_ERRORS.slice(0, 3).join(' | '))
+  ok(summary.remounts === 0, 'returning to a conversation finds the same transcript, not a rebuilt one', `${summary.remounts}/${summary.returns} rebuilt`)
+  ok(summary.deltasMissingOnReturn.every((m) => m === 0), 'text streamed while a conversation was off screen is all there when you come back', JSON.stringify(summary.deltasMissingOnReturn))
+  ok(summary.missingSinceClick.every((m) => m === 0), 'no live text is dropped from the conversation on screen', JSON.stringify(summary.missingSinceClick))
   console.log(failures === 0 ? `\n[probe] perf-flood (switch): all checks passed` : `\n[probe] perf-flood (switch): ${failures} check(s) FAILED`)
   await reapAndExit(failures === 0 ? 0 : 1)
 }

@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ArtifactEntry, ChatStreamFrame, ConnectionStatus, HistoryMessage } from '@shared/ipc'
 import { partsFromContentJson, type ContentPart } from '@shared/parts'
 import {
@@ -286,9 +286,14 @@ export function ChatShell({
   onDeleteSession,
   onPopOut,
   onPopIn,
-  onClosePane
+  onClosePane,
+  shown = true
 }: {
   sessionId: string
+  /** False while MainView keeps this conversation mounted off screen (@shared/kept-panes): it still
+   *  follows its own frames, so nothing streamed while away is lost, but it skips app-wide refreshes
+   *  only a visible pane needs and catches up when it is shown again. */
+  shown?: boolean
   /** Split panes: close this pane (the conversation is not affected). Absent when it is the only one. */
   onClosePane?: () => void
   /** Main window: move this conversation into its own window (@shared/session-windows). */
@@ -720,6 +725,27 @@ export function ChatShell({
   // (a tool may have just published a deliverable). Older daemon → empty list → chips never render.
   const [artifacts, setArtifacts] = useState<ArtifactEntry[]>([])
   const artifactsTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const shownRef = useRef(shown)
+  const artifactsStale = useRef(false)
+  /** Transcript frames that arrived while this pane was kept off screen, oldest first. */
+  const hiddenFrames = useRef<ChatStreamFrame[]>([])
+  // Shown again after being kept off screen: apply the transcript frames queued while hidden (in
+  // arrival order, before paint, so the first frame shown is already current), refresh what was
+  // skipped, and if the reader was parked at the bottom, put them back there.
+  useLayoutEffect(() => {
+    shownRef.current = shown
+    if (!shown) return
+    if (hiddenFrames.current.length > 0) {
+      const queued = hiddenFrames.current
+      hiddenFrames.current = []
+      setMessages((prev) => queued.reduce(applyFrame, prev))
+    }
+    if (artifactsStale.current) {
+      artifactsStale.current = false
+      refreshArtifacts(0)
+    }
+    if (stickRef.current) stickToBottom()
+  }, [shown])
   const refreshArtifacts = (delayMs: number): void => {
     if (artifactsTimer.current !== null) clearTimeout(artifactsTimer.current)
     artifactsTimer.current = setTimeout(() => {
@@ -973,7 +999,12 @@ export function ChatShell({
       // Unlike liveness this stays in ChatShell rather than moving to MainView: the
       // chips ARE a chat-view surface, only one ChatShell is mounted at a time, and
       // with no chat view there is nothing to refresh.
-      if (f.kind === 'tool_end') refreshArtifacts(1_500)
+      // A kept (hidden) pane doesn't refetch the app-wide list for every tool anywhere; it notes
+      // that the chips are stale and refreshes once when it is shown again.
+      if (f.kind === 'tool_end') {
+        if (shownRef.current) refreshArtifacts(1_500)
+        else artifactsStale.current = true
+      }
 
       // Everything below is about THIS conversation. Render only this session's
       // frames; others bump unread in MainView, which sees them unfiltered.
@@ -1028,7 +1059,11 @@ export function ChatShell({
       } else if (action === 'rearm') {
         armReplyWatchdog()
       }
-      setMessages((prev) => applyFrame(prev, f))
+      // A kept (hidden) pane queues its transcript frames instead of re-rendering a list nobody can
+      // see once per token; they are applied, in order, the moment it is shown (the effect on
+      // `shown`). Everything above still runs per frame: turn state, watchdog, activity.
+      if (shownRef.current) setMessages((prev) => applyFrame(prev, f))
+      else hiddenFrames.current.push(f)
     })
     refreshArtifacts(0)
     return () => {
@@ -1125,7 +1160,9 @@ export function ChatShell({
   // the live check. Chromium's scroll anchoring rescues that only when it happens to anchor below.
   const slotShown = `${compaction.show}:${activity !== null}`
   useEffect(() => {
-    if (stickRef.current) stickToBottom()
+    // A kept (hidden) pane skips this: reading scrollHeight forces a layout of a transcript nobody
+    // can see, once per frame it streams. The effect on `shown` sticks it when it comes back.
+    if (stickRef.current && shownRef.current) stickToBottom()
   }, [messages, slotShown])
 
   function onScroll(): void {

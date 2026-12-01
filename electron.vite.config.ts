@@ -93,6 +93,7 @@ export default defineConfig({
           'armilla-pace-smoke': resolve('src/main/armilla-pace-smoke.ts'),
           'theme-applier-smoke': resolve('src/main/theme-applier-smoke.ts'),
           'session-activity-smoke': resolve('src/main/session-activity-smoke.ts'),
+          'kept-panes-smoke': resolve('src/main/kept-panes-smoke.ts'),
           'live-announce-smoke': resolve('src/main/live-announce-smoke.ts'),
           'step2-smoke': resolve('src/main/step2-smoke.ts'),
           'step4-smoke': resolve('src/main/step4-smoke.ts'),
