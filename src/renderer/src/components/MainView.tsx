@@ -1688,6 +1688,18 @@ export function MainView() {
         void refreshSessions()
       }, 1500)
     }
+    // Titles are made daemon-side after a turn ends (a model call, seconds later), so the refresh a
+    // `done` schedules can land before the title exists. One more pass ~12 s after `done` picks it
+    // up. Its own timer, so scheduleRefresh's `if (pending) return` can't swallow it, and re-armed
+    // only when idle, so a burst of finished turns doesn't stack timers.
+    let titlePending: ReturnType<typeof setTimeout> | null = null
+    const scheduleTitleRefresh = (): void => {
+      if (titlePending) return
+      titlePending = setTimeout(() => {
+        titlePending = null
+        void refreshSessions()
+      }, 12_000)
+    }
 
     const offStream = b.chat.onStream((f) => {
       // DAEMON LIVENESS, and it belongs HERE rather than in ChatShell. A frame
@@ -1703,9 +1715,17 @@ export function MainView() {
       daemonLastSeen.current = Date.now()
       const sid = 'sessionId' in f ? f.sessionId : undefined
       if (sid && sid !== activeRef.current && !poppedRef.current.has(sid) && !onScreenRef.current.has(sid) && (f.kind === 'done' || f.kind === 'message' || f.kind === 'delta')) {
-        setUnread((prev) => ({ ...prev, [sid]: true }))
+        // Idempotent: a delta arrives ~30 times a second per streaming session, and a fresh object
+        // when the flag is already set re-renders MainView and the whole sidebar for nothing.
+        // Returning `prev` lets React skip the commit; the dot is already on.
+        setUnread((prev) => (prev[sid] ? prev : { ...prev, [sid]: true }))
       }
-      scheduleRefresh()
+      // Re-read the session list only on frames that can change what a row shows (a new message, a
+      // finished turn or command, a turn that died), never per delta: refreshSessions costs one
+      // list fetch plus settings reads per row. Deltas still paint live in ChatShell, which has its
+      // own subscription.
+      if (f.kind === 'done' || f.kind === 'message' || f.kind === 'command_done' || f.kind === 'error') scheduleRefresh()
+      if (f.kind === 'done') scheduleTitleRefresh()
     })
     // SESSION_SWITCH means "take me to this conversation" — from a notification click or a
     // beacon://open deep link — and both can land while another view is up. select() alone
@@ -1733,6 +1753,7 @@ export function MainView() {
       offPlacement()
       window.removeEventListener('beacon:open-session', onOpenSession)
       if (pending) clearTimeout(pending)
+      if (titlePending) clearTimeout(titlePending)
     }
   }, [refreshSessions, select, syncActive, showPane])
 
