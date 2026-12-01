@@ -57,7 +57,8 @@ Makes `.claude/worktrees/<name>` from a freshly fetched `origin/main` and runs `
 - CI runs `npm run verify` on macos-latest.
 - Two smokes fail on Linux, whatever you changed:
   - `smoke:terminal` spawns `/bin/zsh`, which the Linux box doesn't have.
-  - `smoke:install-guard` runs `scripts/install-local.sh`, the macOS installer.
+  - `smoke:install-guard` runs `scripts/install-local.sh`, the macOS installer. Installing a build
+    for real (signing by fingerprint, the dry run, what each step prints): `docs/REINSTALL.md`.
 
 ## Paths to Beacon's own files
 
