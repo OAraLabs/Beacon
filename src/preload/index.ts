@@ -112,6 +112,7 @@ const api: BeaconBridge = {
   },
   settings: {
     get: (key: string) => ipcRenderer.invoke(IPC.SETTINGS_GET, key),
+    getMany: (keys: string[]) => ipcRenderer.invoke(IPC.SETTINGS_GET_MANY, keys),
     set: (key: string, value: string) => ipcRenderer.invoke(IPC.SETTINGS_SET, { key, value })
   },
   notifications: {

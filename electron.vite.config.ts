@@ -95,6 +95,7 @@ export default defineConfig({
           'session-activity-smoke': resolve('src/main/session-activity-smoke.ts'),
           'kept-panes-smoke': resolve('src/main/kept-panes-smoke.ts'),
           'frame-batch-smoke': resolve('src/main/frame-batch-smoke.ts'),
+          'settings-batch-smoke': resolve('src/main/settings-batch-smoke.ts'),
           'live-announce-smoke': resolve('src/main/live-announce-smoke.ts'),
           'step2-smoke': resolve('src/main/step2-smoke.ts'),
           'step4-smoke': resolve('src/main/step4-smoke.ts'),

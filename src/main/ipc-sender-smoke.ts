@@ -167,7 +167,7 @@ const files: SourceFile[] = walk(MAIN).map((p) => ({ path: relative(ROOT, p).spl
  *  smoke knows it read the tree the way you think it did, and a new FILE here is a new IPC surface
  *  someone should look at. */
 const REGISTRATIONS: Record<string, { helper: number; raw: number }> = {
-  'src/main/ipc.ts': { helper: 40, raw: 0 },
+  'src/main/ipc.ts': { helper: 41, raw: 0 },
   'src/main/index.ts': { helper: 36, raw: 0 },
   'src/main/integrations-ipc.ts': { helper: 6, raw: 0 },
   'src/main/loop-ipc.ts': { helper: 5, raw: 0 },

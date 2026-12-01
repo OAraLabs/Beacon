@@ -78,6 +78,7 @@
     "smoke:forget": "ELECTRON_RUN_AS_NODE=1 electron out/main/forget-smoke.js",
     "smoke:kept-panes": "ELECTRON_RUN_AS_NODE=1 electron out/main/kept-panes-smoke.js",
     "smoke:frame-batch": "ELECTRON_RUN_AS_NODE=1 electron out/main/frame-batch-smoke.js",
+    "smoke:settings-batch": "ELECTRON_RUN_AS_NODE=1 electron out/main/settings-batch-smoke.js",
     "smoke:daemon-isolation": "ELECTRON_RUN_AS_NODE=1 electron out/main/daemon-isolation-smoke.js",
     "smoke:daemon-folders": "ELECTRON_RUN_AS_NODE=1 electron out/main/daemon-folders-smoke.js",
     "smoke:credential-origin": "ELECTRON_RUN_AS_NODE=1 electron out/main/credential-origin-smoke.js",

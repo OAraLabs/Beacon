@@ -129,6 +129,7 @@ import { TodayHome } from './TodayHome'
 import { ErrorBoundary } from './ErrorBoundary'
 import { HOME, LAST_SESSION_KEY, beginFromHome, resolveLaunchTarget, type ChatTarget } from '@shared/chat-home'
 import { keptToRender, nextKept } from '@shared/kept-panes'
+import { readSessionSettings, sessionSettingsBatch } from '@shared/settings-batch'
 import {
   closePane,
   evenWidths,
@@ -1250,10 +1251,12 @@ export function MainView() {
     if (!b) return []
     const list = await b.sessions.list().catch(() => [] as SessionSummary[])
     setSessions(list)
+    // ONE settings read for every row (@shared/settings-batch), not three IPC round trips per session.
+    // A failed batch reads as "no local rows", as each per-key `.catch(() => null)` did.
+    const settings = await b.settings.getMany(sessionSettingsBatch(list.map((s) => s.id))).catch(() => ({}) as Record<string, string>)
     const entries = await Promise.all(
       list.map(async (s) => {
-        const lv = Number((await b.settings.get(`viewed:${s.id}`).catch(() => null)) ?? 0)
-        const title = await b.settings.get(`title:${s.id}`).catch(() => null)
+        const { viewed: lv, title, pinnedLocal: local } = readSessionSettings(settings, s.id)
         // MIGRATION (B5, Prometheus 341): the daemon owns titles now (durable session_titles
         // table, a set title outranks auto-titling). A leftover LOCAL override is pushed up once
         // and cleared on success; until then it still paints, so nothing flickers. Idempotent —
@@ -1268,7 +1271,6 @@ export function MainView() {
         // Pins are the daemon's now. A local `pinned:<id>` row is a leftover from when they were
         // not: push it up once, then clear it. Without this, switching the read to the daemon
         // silently unpins everything the user pinned before today.
-        const local = await b.settings.get(`pinned:${s.id}`).catch(() => null)
         if (needsPinMigration(s.pinned, local)) {
           const ok = await b.daemon
             .write(`/api/sessions/${encodeURIComponent(s.id)}/pin`, pinBody(true), 'PUT')
