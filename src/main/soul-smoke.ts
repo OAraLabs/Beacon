@@ -12,10 +12,10 @@
 import { readFileSync } from 'node:fs'
 import { CONFIG_TABS } from '@shared/daemon-api'
 import { isOwnerOnlyConfigTab, ownerOnlyText } from '@shared/device-role'
-import { SOUL_DISPLAY_LIMIT, SOUL_MAX_BYTES, SOUL_PATH, parseSoul, parseSoulSaved, soulBaseRev, soulConflictSentence, soulDraftProblem, soulOutgoing, soulUsesCrlf, soulEdited, soulEmptyLine, soulFromError, soulPutBody, soulSaveRefusal, soulSaveSentence, soulSavedSentence, soulSentence, soulShown, soulSize, type SoulAnswer } from '@shared/soul'
+import { SOUL_DISPLAY_LIMIT, SOUL_MAX_BYTES, SOUL_PATH, parseSoul, parseSoulSaved, soulBaseRev, soulConflictSentence, soulDraftProblem, soulOutgoing, soulUsesCrlf, soulEdited, soulEmptyLine, soulFaithful, soulLineEndingsKept, soulFromError, soulPutBody, soulSaveRefusal, soulSaveSentence, soulSavedSentence, soulSentence, soulShown, soulSize, type SoulAnswer } from '@shared/soul'
 import { configTabVisible } from '@shared/ui-mode'
 
-const MIN_CHECKS = 102
+const MIN_CHECKS = 109
 let checks = 0
 let failures = 0
 function check(cond: boolean, name: string, detail = ''): void {
@@ -155,6 +155,19 @@ check(soulUsesCrlf('a\r\nb\r\n') && !soulUsesCrlf('a\nb\n'), 'a CRLF file is not
 check(soulOutgoing('a\nb\n', true) === 'a\r\nb\r\n' && soulOutgoing('a\r\nb', true) === 'a\r\nb' && soulOutgoing('a\nb', false) === 'a\nb', 'its line endings go back as CRLF, never doubled; an LF file is sent as typed')
 check(/below/.test(soulConflictSentence('shown')) && !/below/.test(soulConflictSentence('unread')) && /couldn't read/.test(soulConflictSentence('unread')) && /removed/.test(soulConflictSentence('gone')), 'a conflict says "below" only when there is something below')
 
+void (async () => {
+  const doc = pc('GET after create').response as { content: string; rev: string }
+  check(await soulFaithful({ content: doc.content, rev: doc.rev }), 'the recorded file: its text hashes to its rev, so it can be edited')
+  // "Café\n" saved as Latin-1 (0xE9): the daemon sends it as "Caf\uFFFD\n", and rev is the hash of the real bytes.
+  const { createHash } = await import('node:crypto')
+  const rawRev = createHash('sha256').update(Buffer.from([0x43, 0x61, 0x66, 0xe9, 0x0a])).digest('hex')
+  check(!(await soulFaithful({ content: 'Caf\uFFFD\n', rev: rawRev })), 'bytes that are not UTF-8: the text does not hash to rev, so editing stays off')
+  check(!(await soulFaithful({ content: doc.content, rev: null })), 'no rev: not editable')
+  check(soulLineEndingsKept('a\nb\n') && soulLineEndingsKept('a\r\nb\r\n') && soulLineEndingsKept('no newline'), 'all-LF and all-CRLF files keep their line endings through an edit')
+  check(!soulLineEndingsKept('a\r\nb\n') && !soulLineEndingsKept('a\rb') && !(await soulFaithful({ content: 'a\r\nb\n', rev: createHash('sha256').update('a\r\nb\n').digest('hex') })), 'mixed endings or a bare CR: read-only, since an edit would change them')
+  check(await soulFaithful({ content: 'a\r\nb\r\n', rev: createHash('sha256').update('a\r\nb\r\n').digest('hex') }), 'CRLF arrives intact (it is UTF-8), so a CRLF file stays editable')
+})()
+
 console.log('5. wiring')
 const src = (rel: string): string => readFileSync(new URL(`../../${rel}`, import.meta.url), 'utf8')
 const tab = src('src/renderer/src/components/SoulTab.tsx')
@@ -173,7 +186,8 @@ check(/answer\.kind === 'noPersona' && editable/.test(tab) && /Create persona/.t
 check(/let nextRev = edit\.baseRev/.test(tab) && /now\.kind === 'document' && now\.document\.rev !== null\) \{\s*latest = now\.document\s*nextRev = now\.document\.rev/.test(tab), 'after a conflict the next save names a new rev only once that version is shown')
 check(/soulPutBody\(soulOutgoing\(edit\.draft, edit\.crlf\)/.test(tab) && /soulDraftProblem\(outgoing\)/.test(tab), 'what is sent, and what is size-checked, is the CRLF-restored text')
 check(/edit\.confirming \?/.test(tab) && /onClick=\{\(\) => void save\(\)\}/.test(tab) && (tab.match(/void save\(\)/g) ?? []).length === 1, 'the only way to save is the confirmation\'s button')
-check(/Read-only\./.test(tab) && /editable \? null : \(/.test(tab), 'a Prometheus without the write route: read-only, and it says so')
+check(/Read-only\./.test(tab) && /editable \|\| \(baseRev !== null && faithful === null\) \? null : \(/.test(tab), 'a Prometheus without the write route: read-only, and it says so')
+check(/const editable = baseRev !== null && \(answer\?\.kind !== 'document' \|\| faithful === true\)/.test(tab) && /aren't UTF-8 text/.test(tab), 'a document is editable only once its text hashes to its rev; otherwise it says why')
 check(!/dangerouslySetInnerHTML|innerHTML|marked|markdown/i.test(tab), 'the text is shown as text, never as markup')
 check(/<pre\b/.test(tab) && /soulShown\(d\)/.test(tab), 'in a plain block, clipped by the rule')
 check(!/refused[\s\S]{0,40}Try again/.test(tab), 'a refusal does not offer to try again')

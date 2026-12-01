@@ -10,6 +10,7 @@ import {
   soulUsesCrlf,
   soulDraftProblem,
   soulEdited,
+  soulFaithful,
   soulEmptyLine,
   soulFromError,
   soulPutBody,
@@ -79,8 +80,24 @@ export function SoulTab() {
   }, [])
   useEffect(() => load(), [load])
 
+  // A document is edited only once its text is known to be the file byte for byte (see soulFaithful): a file with bytes
+  // that are not UTF-8 arrives with replacement characters, and saving it would write them over the original.
+  const [faithful, setFaithful] = useState<boolean | null>(null)
+  useEffect(() => {
+    setFaithful(null)
+    if (answer?.kind !== 'document' || answer.document.rev === null) return
+    let alive = true
+    void soulFaithful(answer.document).then(
+      (ok) => alive && setFaithful(ok),
+      () => alive && setFaithful(false)
+    )
+    return () => {
+      alive = false
+    }
+  }, [answer])
   const baseRev = answer && !writeGone ? soulBaseRev(answer) : null
-  const editable = baseRev !== null
+  const notText = answer?.kind === 'document' && baseRev !== null && faithful === false
+  const editable = baseRev !== null && (answer?.kind !== 'document' || faithful === true)
 
   const start = (): void => {
     if (!answer || baseRev === null) return
@@ -271,9 +288,11 @@ export function SoulTab() {
           {shown.note ? <div style={{ fontSize: 12, color: 'var(--c-text-dim)', marginTop: 6 }}>{shown.note}</div> : null}
         </>
       )}
-      {editable ? null : (
-        <div style={{ fontSize: 12, fontStyle: 'italic', color: 'var(--c-text-faint)', marginTop: 10 }}>
-          Read-only. This Prometheus can&apos;t change its persona from Beacon.
+      {editable || (baseRev !== null && faithful === null) ? null : (
+        <div data-testid="soul-readonly" style={{ fontSize: 12, fontStyle: 'italic', color: 'var(--c-text-faint)', marginTop: 10 }}>
+          {notText
+            ? "Read-only here. The persona file holds bytes that aren't UTF-8 text, or mixed line endings, so saving it from Beacon would change them. Edit it by hand."
+            : "Read-only. This Prometheus can't change its persona from Beacon."}
         </div>
       )}
     </div>
