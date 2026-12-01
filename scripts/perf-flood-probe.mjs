@@ -293,7 +293,11 @@ async function runFloodWindow() {
 // (no persisted last-session, no onboarding-complete flag) can change what boots.
 const CDP_PORT = await freePort()
 const USER_DATA = mkdtempSync(join(tmpdir(), 'beacon-perf-flood-'))
-const extra = (process.env.PROBE_ELECTRON_ARGS ?? '').split(/\s+/).filter(Boolean)
+// The probe's window is often covered by other windows. An occluded Chromium window is backgrounded:
+// its timers are throttled and work is deferred, which reads as a 10x slower app (switches painting in
+// ~500 ms steps) and makes the numbers depend on what else is on screen. Measure it as if in front.
+const NO_BACKGROUNDING = ['--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling']
+const extra = [...NO_BACKGROUNDING, ...(process.env.PROBE_ELECTRON_ARGS ?? '').split(/\s+/).filter(Boolean)]
 const child = spawn('npx', ['electron', '.', ...extra, `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${USER_DATA}`], {
   cwd: REPO,
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -587,10 +591,16 @@ async function runSwitchMode() {
     const hit = document.elementFromPoint(r.left + r.width / 2, r.top + 40)?.closest('[data-row-id]')
     return hit ? { row: hit.getAttribute('data-row-id'), offset: Math.round(hit.getBoundingClientRect().top - r.top), scrollTop: Math.round(el.scrollTop) } : null
   })()`
-  await evaluate(`(() => { const el = ${visible}; el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) * 0.4); return true })()`)
-  await sleep(400)
-  const anchor = await evaluate(anchorExpr)
-  ok(Boolean(anchor && anchor.row && anchor.scrollTop > 0), '[switch] scrolled stream 0 up and noted the message at the top', JSON.stringify(anchor))
+  // A streamed frame can stick the view back to the bottom between the scroll and its scroll event
+  // (the app has not yet heard that the reader left the bottom), so scroll until it holds.
+  let anchor = null
+  for (let tries = 0; tries < 8; tries++) {
+    await evaluate(`(() => { const el = ${visible}; el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) * 0.4); return true })()`)
+    await sleep(400)
+    const fromBottom = await evaluate(`(() => { const el = ${visible}; return el ? el.scrollHeight - el.scrollTop - el.clientHeight : 0 })()`)
+    if (fromBottom > 2000) { anchor = await evaluate(anchorExpr); break }
+  }
+  ok(Boolean(anchor && anchor.row && anchor.scrollTop > 0), '[switch] scrolled stream 0 up (well away from the bottom) and noted the message at the top', JSON.stringify(anchor))
   const visited = new Set([0])
   const leftFromBottom = new Map() // stream index -> distance from the bottom when the probe left it
   let current = 0
