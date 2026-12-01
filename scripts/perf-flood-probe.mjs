@@ -46,6 +46,15 @@ const DELTA_HZ = Number(process.env.PERF_DELTA_HZ ?? 30)      // chat_delta per 
 const STREAM_SESSIONS = Number(process.env.PERF_STREAM_SESSIONS ?? 3)
 const SIDEBAR_SESSIONS = Number(process.env.PERF_SIDEBAR_SESSIONS ?? 220)
 const OUT = process.env.PERF_OUT ?? '/tmp/perf-flood.json'
+// PERF_MODE=switch measures SESSION SWITCHING instead of a fixed flood window: while every streamed
+// session keeps streaming, it clicks between them and records click-to-painted time, how many
+// /messages reads and REST calls each switch causes, whether the conversation it left survives the
+// round trip (a marked DOM node), and whether text streamed while it was off screen is still there.
+const MODE = process.env.PERF_MODE === 'switch' ? 'switch' : 'flood'
+const SWITCH_DWELL_MS = Number(process.env.PERF_SWITCH_DWELL_MS ?? 1500)
+// History rows per streamed session in switch mode: a real conversation is long, and the cost of
+// rebuilding a transcript on every switch scales with it. Two rows (flood mode) hides that cost.
+const HISTORY_ROWS = Number(process.env.PERF_HISTORY_ROWS ?? (MODE === 'switch' ? 200 : 2))
 
 // ── fail closed on a stale build ───────────────────────────────────────────────────────────
 // The probe measures whatever out/ was last built. A build older than the source means the numbers
@@ -102,6 +111,8 @@ for (let i = 0; i < SIDEBAR_SESSIONS - STREAM_IDS.length; i++) {
   SESSIONS.push({ session_id: id, id, gateway: gw, title: `conversation ${i}`, created_at: nowS() - 7200 - i * 37, last_active: nowS() - 3600 - i * 11, message_count: i % 40, watermark: 0 })
 }
 const MISSING = new Map() // pathname -> count, reported at the end
+const REQS = new Map() // `${method} ${pathname}` -> count, every request the stub answered
+const streamIndex = (sid) => STREAM_IDS.indexOf(sid)
 const json = (res, code, body) => {
   const s = JSON.stringify(body)
   res.writeHead(code, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(s) })
@@ -111,17 +122,39 @@ const site = createServer((req, res) => {
   const url = req.url ?? ''
   const path = url.split('?')[0]
   const M = req.method
+  REQS.set(`${M} ${path}`, (REQS.get(`${M} ${path}`) ?? 0) + 1)
   const hit = (cond, code, body) => { if (cond) return (json(res, code, body), true) }
   if (hit(path === '/api/status', 200, { status: 'ok', model: 'stub-model', state: 'idle', uptime: 1 })) return
   if (hit(path === '/api/hello', 404, {})) return
   if (hit(path === '/api/setup/status', 200, { setup_mode: false, configured: true, pairing: 'available', version: '0.9.6' })) return
   if (hit(path === '/api/sessions' && M === 'GET', 200, SESSIONS)) return
   if (hit(path === '/api/sessions' && M === 'POST', 200, { session_id: STREAM_IDS[0] })) return
-  if (/^\/api\/sessions\/[^/]+\/messages$/.test(path) && M === 'GET')
-    return json(res, 200, { watermark: 0, messages: [
-      { row_id: 1, role: 'user', content: 'hello from the perf probe', content_json: '[{"type":"text","text":"hello from the perf probe"}]', created_at: nowS() - 60, client_msg_id: 'perf-1' },
-      { row_id: 2, role: 'assistant', content: 'ready to be flooded', content_json: '[{"type":"text","text":"ready to be flooded"}]', created_at: nowS() - 59 }
-    ] })
+  if (/^\/api\/sessions\/[^/]+\/messages$/.test(path) && M === 'GET') {
+    // Switch mode tags each streamed session's history so the probe can tell WHICH transcript is
+    // painted; flood mode keeps the original text so its numbers stay comparable.
+    const n = streamIndex(decodeURIComponent(path.split('/')[3]))
+    const tail = MODE === 'switch' && n >= 0 ? ` histmark${n}` : ''
+    if (HISTORY_ROWS <= 2)
+      return json(res, 200, { watermark: 0, messages: [
+        { row_id: 1, role: 'user', content: 'hello from the perf probe', content_json: '[{"type":"text","text":"hello from the perf probe"}]', created_at: nowS() - 60, client_msg_id: 'perf-1' },
+        { row_id: 2, role: 'assistant', content: `ready to be flooded${tail}`, content_json: JSON.stringify([{ type: 'text', text: `ready to be flooded${tail}` }]), created_at: nowS() - 59 }
+      ] })
+    // A long conversation: alternating turns, the assistant's in markdown with a list and a code
+    // block, the marker on the last row.
+    const messages = []
+    for (let r = 1; r <= HISTORY_ROWS; r++) {
+      const user = r % 2 === 1
+      const last = r === HISTORY_ROWS
+      const text = user
+        ? `question ${r}: how does part ${r} of the system behave under load?`
+        : `Answer ${r}. Here is **what happens**, step by step:\n\n- first, the request is parsed\n- then it is _validated_ against the schema\n- finally the result is stored\n\n\`\`\`ts\nfunction step${r}(input: string): number {\n  return input.length * ${r}\n}\n\`\`\`\n\nThat covers part ${r}.${last ? ` ready to be flooded${tail}` : ''}`
+      messages.push({ row_id: r, role: user ? 'user' : 'assistant', content: text, content_json: JSON.stringify([{ type: 'text', text }]), created_at: nowS() - 3600 + r, ...(user ? { client_msg_id: `perf-${r}` } : {}) })
+    }
+    if (messages[messages.length - 1].role === 'user') messages[messages.length - 1].content += ` ready to be flooded${tail}`
+    // Honour the incremental cursor the way the daemon does: rows after `since` only.
+    const since = Number(new URL(url, 'http://stub').searchParams.get('since') ?? 0)
+    return json(res, 200, { watermark: HISTORY_ROWS, messages: messages.filter((m) => m.row_id > since) })
+  }
   if (/^\/api\/sessions\/[^/]+\/workspace$/.test(path)) return json(res, 200, { source: 'session', workspace: '/tmp/perf-ws', daemon_workspace_roots: ['/tmp/perf-ws'] })
   if (/^\/api\/sessions\/[^/]+\/(model|profile|fork)$/.test(path)) return json(res, 200, {})
   if (hit(path === '/api/documents', 200, [])) return
@@ -168,6 +201,7 @@ await new Promise((r) => wsSite.listen(WS_PORT, '127.0.0.1', r))
 
 let floodSocket = null
 let floodStartedAt = 0
+const deltaSeq = new Map() // sid -> deltas sent so far (switch mode tags each with its number)
 const sent = { total: 0, chat_delta: 0, agent_progress: 0, tool_call_start: 0, tool_call_end: 0, chat_done: 0, agent_state: 0 }
 const FILLER = 'streaming tokens from a concurrent session — the shape that saturates the renderer '
 
@@ -192,7 +226,10 @@ function flood() {
     // channel), so it is the purest per-token render pressure in the app.
     timers.push(setInterval(() => {
       chars += 60
-      send({ type: 'chat_delta', timestamp: stamp(), payload: { session_id: sid, message_id: msgId(sid), content: FILLER.slice(0, 60) } })
+      const seq = deltaSeq.get(sid) ?? 0
+      deltaSeq.set(sid, seq + 1)
+      const content = MODE === 'switch' ? `q${streamIndex(sid)}n${seq} ` : FILLER.slice(0, 60)
+      send({ type: 'chat_delta', timestamp: stamp(), payload: { session_id: sid, message_id: msgId(sid), content } })
     }, deltaEvery))
     // agent_progress every 3s — PROGRESS_INTERVAL_SECONDS on the daemon, and the ONLY thing that
     // advances the sidebar spinner's tick (movement means liveness).
@@ -371,6 +408,7 @@ ok(rowCount >= Math.min(SIDEBAR_SESSIONS, 50), '[drive] the sidebar is carrying 
 // render into, and measuring without it would understate the fix's effect on the busy path.
 const shellUp = await until(`document.querySelector('main.messages') ? true : null`, 20000)
 ok(Boolean(shellUp), '[drive] the conversation view is mounted')
+if (MODE === 'switch') await runSwitchMode()
 
 // ── arm in-page instrumentation ────────────────────────────────────────────────────────────
 // longtask: any task >50ms on the main thread — the direct measure of "the UI froze".
@@ -503,3 +541,86 @@ ok(inPage.spinnerDistinctTransformStates >= 2, 'the spinner ADVANCED during the 
 
 console.log(failures === 0 ? `\n[probe] perf-flood: all checks passed` : `\n[probe] perf-flood: ${failures} check(s) FAILED`)
 await reapAndExit(failures === 0 ? 0 : 1)
+
+
+// ── switch mode ────────────────────────────────────────────────────────────────────────────
+// Every streamed session streams for the whole run. Starting on stream 0, the probe clicks
+// stream 1, 0, 2, 0, 1, 0 (dwelling SWITCH_DWELL_MS on each) and records, per switch:
+//   - ms from the click to the target's transcript being in the DOM (its history marker visible in
+//     the one transcript that is on screen);
+//   - GET /api/sessions/<target>/messages and total REST calls the stub saw during the switch+dwell;
+//   - on every return to stream 0: whether the transcript node marked before the first switch is
+//     still the one on screen (false = it was unmounted and rebuilt), and how many of the deltas
+//     stream 0 was sent are missing from what is shown (allowing the last 20 for in-flight lag).
+async function runSwitchMode() {
+  const visible = `[...document.querySelectorAll('main.messages')].find((el) => el.offsetParent !== null && el.getClientRects().length > 0)`
+  stopFlood = flood()
+  floodStartedAt = Date.now()
+  await sleep(2000)
+  ok(Boolean(await evaluate(`(() => { const el = ${visible}; if (!el) return null; el.dataset.probeMark = 's0'; return true })()`)), '[switch] marked stream 0\'s transcript node')
+  await cdp('Performance.enable')
+  const metricsNow = async () => Object.fromEntries(((await cdp('Performance.getMetrics')).result?.metrics ?? []).map((m) => [m.name, m.value]))
+  const m0 = await metricsNow()
+  const order = [1, 0, 2, 0, 1, 0].filter((n) => n < STREAM_SESSIONS)
+  const switches = []
+  for (const n of order) {
+    const before = new Map(REQS)
+    const sid = STREAM_IDS[n]
+    const ms = await evaluate(`new Promise((resolve) => {
+      for (const h of document.querySelectorAll('button.session-group-head[aria-expanded="false"]')) h.click()
+      const row = [...document.querySelectorAll('button.session-row')].find((b) => b.offsetParent !== null && (b.textContent ?? '').includes(${JSON.stringify(`stream ${n}`)}))
+      if (!row) return resolve(-1)
+      const t0 = performance.now()
+      row.click()
+      const done = () => { const el = ${visible}; return !!el && (el.textContent ?? '').includes(${JSON.stringify(`histmark${n}`)}) && document.body.offsetHeight >= 0 }
+      const tick = () => { if (done()) return resolve(+(performance.now() - t0).toFixed(1)); if (performance.now() - t0 > 10000) return resolve(-2); setTimeout(tick, 2) }
+      tick()
+    })`)
+    await sleep(SWITCH_DWELL_MS)
+    const diff = (key) => (REQS.get(key) ?? 0) - (before.get(key) ?? 0)
+    let rest = 0
+    for (const [k, v] of REQS) rest += v - (before.get(k) ?? 0)
+    const rec = { to: n, ms, messagesGets: diff(`GET /api/sessions/${encodeURIComponent(sid)}/messages`), restCalls: rest }
+    if (n === 0) {
+      const sentNow = deltaSeq.get(sid) ?? 0
+      const seen = await evaluate(`(() => {
+        const el = ${visible}
+        if (!el) return null
+        const nums = new Set([...(el.textContent ?? '').matchAll(/q0n(\\d+)/g)].map((m) => Number(m[1])))
+        return { survived: el.dataset.probeMark === 's0', nums: [...nums] }
+      })()`)
+      const have = new Set(seen?.nums ?? [])
+      let missing = 0
+      for (let i = 0; i < Math.max(0, sentNow - 20); i++) if (!have.has(i)) missing++
+      Object.assign(rec, { survived: seen?.survived ?? null, deltasSent: sentNow, deltasMissing: missing })
+    }
+    switches.push(rec)
+    console.log(`  [switch] -> stream ${n}: ${JSON.stringify(rec)}`)
+  }
+  const m1 = await metricsNow()
+  if (stopFlood) stopFlood()
+  stopFlood = null
+  const times = switches.map((s) => s.ms).filter((v) => v >= 0).sort((a, z) => a - z)
+  const backs = switches.filter((s) => s.to === 0)
+  const summary = {
+    label: process.env.PERF_LABEL ?? 'switch',
+    mode: 'switch',
+    config: { deltaHz: DELTA_HZ, streamSessions: STREAM_SESSIONS, dwellMs: SWITCH_DWELL_MS },
+    switchMs: { median: times[Math.floor(times.length / 2)] ?? null, max: times[times.length - 1] ?? null, all: switches.map((s) => s.ms) },
+    messagesGetsPerSwitch: +(switches.reduce((a, s) => a + s.messagesGets, 0) / switches.length).toFixed(2),
+    restCallsPerSwitch: +(switches.reduce((a, s) => a + s.restCalls, 0) / switches.length).toFixed(2),
+    remounts: backs.filter((s) => s.survived === false).length,
+    returns: backs.length,
+    deltasMissingOnReturn: backs.map((s) => s.deltasMissing),
+    metrics: { TaskDuration_s: +((m1.TaskDuration ?? 0) - (m0.TaskDuration ?? 0)).toFixed(3), ScriptDuration_s: +((m1.ScriptDuration ?? 0) - (m0.ScriptDuration ?? 0)).toFixed(3), LayoutCount: Math.round((m1.LayoutCount ?? 0) - (m0.LayoutCount ?? 0)) },
+    switches,
+    pageErrors: PAGE_ERRORS.length
+  }
+  console.log('\n' + JSON.stringify(summary, null, 2))
+  writeFileSync(OUT, JSON.stringify(summary, null, 2))
+  console.log(`\nwrote ${OUT}`)
+  ok(times.length === switches.length, 'every switch painted its transcript within 10 s', JSON.stringify(summary.switchMs.all))
+  ok(PAGE_ERRORS.length === 0, 'no uncaught renderer exceptions during the run', PAGE_ERRORS.slice(0, 3).join(' | '))
+  console.log(failures === 0 ? `\n[probe] perf-flood (switch): all checks passed` : `\n[probe] perf-flood (switch): ${failures} check(s) FAILED`)
+  await reapAndExit(failures === 0 ? 0 : 1)
+}
