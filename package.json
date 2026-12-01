@@ -177,6 +177,7 @@
     "smoke:context-meter": "node scripts/context-meter-smoke.mjs",
     "smoke:drafts": "node scripts/drafts-smoke.mjs",
     "probe:drafts": "node scripts/drafts-app-probe.mjs",
+    "probe:perf-flood": "node scripts/perf-flood-probe.mjs",
     "probe:os-entry": "node scripts/os-entry-app-probe.mjs",
     "probe:git": "node scripts/git-app-probe.mjs",
     "probe:git-remote": "node scripts/git-remote-app-probe.mjs",
