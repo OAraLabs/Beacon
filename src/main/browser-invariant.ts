@@ -138,7 +138,7 @@ export function checkBrowserInvariant(files: SourceFile[]): string[] {
       v.push(`R2 browser-pane.ts imports ${m} — the pane module must not see connection/cache/daemon data`)
     }
   }
-  for (const tok of ['CHAT_STREAM', 'GATEWAY_EVENT', 'CHAT_SEND', "'chat:", "'gateway:", 'ConnectionManager', 'onStreamFrame', "'stream'", 'gatewayEvent', 'getConnection']) {
+  for (const tok of ['CHAT_STREAM', 'GATEWAY_EVENT', 'STREAM_BATCH', 'streamBatcher', 'CHAT_SEND', "'chat:", "'gateway:", 'ConnectionManager', 'onStreamFrame', "'stream'", 'gatewayEvent', 'getConnection']) {
     if (paneSrc.includes(tok)) v.push(`R2 browser-pane.ts mentions ${tok}`)
   }
 

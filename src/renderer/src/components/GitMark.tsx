@@ -58,6 +58,9 @@ export function GitChip({ sessionId, refreshKey, onAsk }: { sessionId: string; r
     if (!open) return
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape') return
+      // In a conversation kept off screen (an inert pane, @shared/kept-panes) this Esc is not for
+      // us: close quietly and let it reach what is on screen.
+      if (button.current?.closest('[inert]')) return void setOpen(false)
       e.stopPropagation()
       setOpen(false)
       button.current?.focus()

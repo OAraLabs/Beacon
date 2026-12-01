@@ -32,6 +32,7 @@ export const IPC = {
   HISTORY_BACKFILL: 'history:backfill', // renderer -> main: re-pull a session from rowid 0 (jump-to-search-hit)
   OUTBOX_STATUS: 'outbox:status',
   SETTINGS_GET: 'settings:get',
+  SETTINGS_GET_MANY: 'settings:get-many', // keys[] -> { key: value }, absent keys omitted (@shared/settings-batch)
   SETTINGS_SET: 'settings:set',
   GATEWAY_PROFILES: 'gateway:profiles',
   SETUP_STATUS: 'setup:status', // renderer -> main: is this first-run? + current address
@@ -163,8 +164,11 @@ export const IPC = {
   IDENTITY_TRUST_NEW_KEY: 'identity:trust-new-key', // renderer -> main: the person confirms the connected Prometheus moved to new hardware (docs/MULTI-PROMETHEUS.md §8)
   CONNECTION_TEST: 'connection:test', // renderer -> main: GET /api/status with form values, WITHOUT saving
   // main -> renderer (webContents.send / on)
-  CHAT_STREAM: 'chat:stream',
-  GATEWAY_EVENT: 'gateway:event', // main -> renderer: every non-chat daemon frame → the panels' store
+  // main -> renderer: the daemon's frames, COALESCED (@shared/frame-batch). Each message is an array
+  // of StreamItem, chat frames and gateway frames in one queue in arrival order, one message per
+  // ~50 ms window (an approval flushes at once). The preload fans it out per item to chat.onStream
+  // (chat frames) and events.onGateway (every non-chat daemon frame → the panels' store).
+  STREAM_BATCH: 'stream:batch',
   CONNECTION_STATUS_CHANGED: 'connection:status:changed',
   SESSION_SWITCH: 'session:switch', // main -> renderer: focus + switch (notification click)
   // Session windows (@shared/session-windows): a conversation popped out into its own OS window.
@@ -936,6 +940,9 @@ export interface BeaconBridge {
   }
   settings: {
     get(key: string): Promise<string | null>
+    /** Many keys in one round trip. Keys with no stored row are OMITTED (read `?? null`, get's answer).
+     *  main throws on anything but a string[] of at most 5000. */
+    getMany(keys: string[]): Promise<Record<string, string>>
     set(key: string, value: string): Promise<void>
   }
   /** Notification preferences + the ✕-button behavior (@shared/notification-prefs, @shared/tray-hint).

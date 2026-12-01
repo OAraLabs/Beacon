@@ -292,58 +292,78 @@ export interface GroupableRow {
  * Order within a row is preserved: a row is walked part by part, so prose that FOLLOWS a call
  * still lands after it rather than being hoisted.
  */
+/** One row's own pieces, in order: its prose runs and its runs of calls. */
+type RowSegment<M> = { kind: 'prose'; key: string; m: M } | { kind: 'calls'; key: string; calls: TimelineCall[] }
+
+/** Each row's segments, cached on the row object. groupForRender runs on every transcript change
+ *  (every streamed frame), and it used to build a fresh `{ ...m, content: prose }` for EVERY row with
+ *  structured content each time. That new object defeated MessageBody's memo, so every message on
+ *  screen re-ran the markdown pipeline (parse, highlight) on every frame: with a long conversation open,
+ *  one streaming reply kept the renderer busy full time. Rows keep their identity until they change
+ *  (the reducer copies only the row a frame touches), so a row's segments are reused until then, and
+ *  a row that is all prose is rendered as ITSELF. */
+const segmentCache = new WeakMap<object, RowSegment<GroupableRow>[]>()
+
+function rowSegments<M extends GroupableRow>(m: M & { content: ContentPart[] }): RowSegment<M>[] {
+  const hit = segmentCache.get(m)
+  if (hit) return hit as RowSegment<M>[]
+  const segs: RowSegment<M>[] = []
+  let prose: ContentPart[] = []
+  let tools: ContentPart[] = []
+  let proseRuns = 0
+  const flushProse = (): void => {
+    if (prose.length === 0) return
+    // A row can yield more than one prose run (prose, call, prose). React keys must stay
+    // unique or the second block silently reuses the first one's DOM node.
+    const key = proseRuns === 0 ? m.key : `${m.key}#${proseRuns}`
+    proseRuns += 1
+    // All prose: the row itself (same content, same identity), so memoized bodies stay memoized.
+    segs.push({ kind: 'prose', key, m: prose.length === m.content.length ? m : { ...m, content: prose } })
+    prose = []
+  }
+  const flushTools = (): void => {
+    if (tools.length === 0) return
+    segs.push({ kind: 'calls', key: m.key, calls: callsFromParts(tools, { startTs: m.startTs, endTs: m.endTs }) })
+    tools = []
+  }
+  for (const part of m.content) {
+    if (part.type === 'toolCall' || part.type === 'toolResult') {
+      flushProse()
+      tools.push(part)
+    } else {
+      flushTools()
+      prose.push(part)
+    }
+  }
+  flushProse()
+  flushTools()
+  segmentCache.set(m, segs as RowSegment<GroupableRow>[])
+  return segs
+}
+
 export function groupForRender<M extends GroupableRow>(rows: M[]): RenderRow<M>[] {
   const items: RenderRow<M>[] = []
 
   const pushCalls = (calls: TimelineCall[], key: string): void => {
     if (calls.length === 0) return
     const last = items[items.length - 1]
-    // Merge into the open strip rather than starting a new one — this is the whole point.
+    // Merge into the open strip rather than starting a new one — this is the whole point. The strip
+    // gets its OWN array: the calls come from a row's cached segments and must not be appended to.
     if (last && last.kind === 'timeline') last.calls.push(...calls)
-    else items.push({ kind: 'timeline', key: `tl-${key}`, calls })
+    else items.push({ kind: 'timeline', key: `tl-${key}`, calls: [...calls] })
   }
 
   for (const m of rows) {
-    if (!Array.isArray(m.content)) {
-      items.push({ kind: 'msg', key: m.key, m })
-      continue
-    }
     // An empty row is not activity and not prose. Kept as a message so it renders exactly as
     // before rather than silently vanishing into a strip.
-    if (m.content.length === 0) {
+    if (!Array.isArray(m.content) || m.content.length === 0) {
       items.push({ kind: 'msg', key: m.key, m })
       continue
     }
-
-    let prose: ContentPart[] = []
-    let tools: ContentPart[] = []
-    let proseRuns = 0
-    const flushProse = (): void => {
-      if (prose.length === 0) return
-      // A row can yield more than one prose run (prose, call, prose). React keys must stay
-      // unique or the second block silently reuses the first one's DOM node.
-      const key = proseRuns === 0 ? m.key : `${m.key}#${proseRuns}`
-      proseRuns += 1
-      items.push({ kind: 'msg', key, m: { ...m, content: prose } })
-      prose = []
+    for (const seg of rowSegments(m as M & { content: ContentPart[] })) {
+      if (seg.kind === 'prose') items.push({ kind: 'msg', key: seg.key, m: seg.m })
+      else pushCalls(seg.calls, seg.key)
     }
-    const flushTools = (): void => {
-      if (tools.length === 0) return
-      pushCalls(callsFromParts(tools, { startTs: m.startTs, endTs: m.endTs }), m.key)
-      tools = []
-    }
-
-    for (const part of m.content) {
-      if (part.type === 'toolCall' || part.type === 'toolResult') {
-        flushProse()
-        tools.push(part)
-      } else {
-        flushTools()
-        prose.push(part)
-      }
-    }
-    flushProse()
-    flushTools()
   }
   return items
 }

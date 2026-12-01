@@ -169,9 +169,9 @@ if (existsSync(join(SRC, 'window-state.json'))) writeFileSync(join(profile, 'win
 
 const app = launch(profile)
 let main = null
-const paneSessions = () => main.ev(`[...document.querySelectorAll('.panes > .pane')].map((p) => p.getAttribute('data-session'))`)
-const focusedSession = () => main.ev(`document.querySelector('.panes > .pane.is-focused')?.getAttribute('data-session') ?? null`)
-const pane = (id) => `document.querySelector('.panes > .pane[data-session=${JSON.stringify(id)}]')`
+const paneSessions = () => main.ev(`[...document.querySelectorAll('.panes > .pane:not(.is-kept)')].map((p) => p.getAttribute('data-session'))`)
+const focusedSession = () => main.ev(`document.querySelector('.panes > .pane:not(.is-kept).is-focused')?.getAttribute('data-session') ?? null`)
+const pane = (id) => `document.querySelector('.panes > .pane:not(.is-kept)[data-session=${JSON.stringify(id)}]')`
 const rowsIn = (id) => main.ev(`${pane(id)}?.querySelectorAll('[data-row-id]').length ?? 0`)
 
 /** A real, browser-initiated drag of a sidebar row onto a zone of a pane (CDP drag interception). */
@@ -248,7 +248,7 @@ try {
   check((await main.ev(`${pane(A)}.querySelector('textarea').value + '|' + ${pane(B)}.querySelector('textarea').value`)) === 'draft in A|draft in B', 'each pane keeps its own draft')
 
   // ── 4b. the divider between panes: a real drag, its limits, reset, keys, and it is saved ──
-  const paneWidthsNow = () => main.ev(`[...document.querySelectorAll('.panes > .pane')].map((p) => Math.round(p.getBoundingClientRect().width))`)
+  const paneWidthsNow = () => main.ev(`[...document.querySelectorAll('.panes > .pane:not(.is-kept)')].map((p) => Math.round(p.getBoundingClientRect().width))`)
   const divider = (i) => `document.querySelector('.panes > .pane-divider[data-boundary="${i}"]')`
   async function dragDivider(i, dx) {
     await main.ev(`(${divider(i)})?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' }); true`)
@@ -354,13 +354,13 @@ try {
   check(JSON.stringify(restored) === JSON.stringify(keep) && (await focusedSession()) === keepFocus, `the split came back after a reload (${keep.length} panes, same focus)`, { restored, keep })
   const backWidths = await until(async () => { const w = await paneWidthsNow(); return w.length === keepWidths.length ? w : null }, 5000)
   check(!!backWidths && backWidths.every((w, i) => Math.abs(w - keepWidths[i]) <= 3), `and so did the pane widths (${keepWidths.join('/')} → ${backWidths?.join('/')})`, { keepWidths, backWidths })
-  const composers = await main.ev(`[...document.querySelectorAll('.panes > .pane')].filter((p) => p.querySelector('textarea')).length`)
+  const composers = await main.ev(`[...document.querySelectorAll('.panes > .pane:not(.is-kept)')].filter((p) => p.querySelector('textarea')).length`)
   check(composers === keep.length, `every restored pane has its conversation and composer (${composers} of ${keep.length})`)
 
   // ── 9. a narrower window never crushes a pane below its minimum ──
   await main.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 1000, deviceScaleFactor: 0, mobile: false })
   await sleep(500)
-  const widths = await main.ev(`[...document.querySelectorAll('.panes > .pane')].map((p) => Math.round(p.getBoundingClientRect().width))`)
+  const widths = await main.ev(`[...document.querySelectorAll('.panes > .pane:not(.is-kept)')].map((p) => Math.round(p.getBoundingClientRect().width))`)
   check(widths.length >= 2 && widths.every((w) => w >= 379), `narrowed window: every pane keeps >= 380px (${widths.join(', ')}); the row scrolls instead`, widths)
   await main.send('Emulation.setDeviceMetricsOverride', { width: 2000, height: 1100, deviceScaleFactor: 0, mobile: false })
   await sleep(400)

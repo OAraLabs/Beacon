@@ -13,6 +13,7 @@ import { dirname, isAbsolute, join, resolve } from 'path'
 import { refusedSwitches } from '@shared/release-gate'
 import { buildFlavor, debuggingAllowedHere } from './build-flavor'
 import { IPC } from '@shared/ipc'
+import { FrameBatcher, isUrgent, type StreamItem } from '@shared/frame-batch'
 import { answeredInApp, approvalActionTarget, notificationPlan, rawToApproval, type RawApprovalPush } from '@shared/approval-push'
 import { coerceArguments, type ApprovalArguments } from '@shared/approval-arguments'
 import { describeLoginItem, type LoginItemPlatform } from '@shared/login-item'
@@ -506,7 +507,8 @@ let isQuitting = false
 // Session windows (@shared/session-windows): conversations popped out into their own OS windows.
 const sessionWindows = createSessionWindows({
   isQuitting: () => isQuitting,
-  onChange: (ids) => broadcast(IPC.SESSION_WINDOWS_CHANGED, ids)
+  onChange: (ids) => broadcast(IPC.SESSION_WINDOWS_CHANGED, ids),
+  beforeSend: () => streamBatcher.flushNow()
 })
 /** Show a session: in its own window when it has one (one place at a time), else in the main window. */
 function showSession(sessionId: string): void {
@@ -547,7 +549,22 @@ function loadCloseMode(): void {
 }
 
 
+// ── frame coalescing (@shared/frame-batch) ─────────────────────────────────────────────────────────
+// One webContents.send per 50 ms window carrying every daemon frame of that window (chat and gateway
+// in one queue, so their order is kept), instead of one send per frame: several sessions streaming
+// was hundreds of IPC messages a second, each a renderer task and a React render. An approval frame
+// flushes at once. main's own per-frame work (presence, tray, notifications, approval handling) runs
+// at push time and never waits for a flush.
+const streamBatcher = new FrameBatcher<StreamItem>({
+  flush: (items) => broadcast(IPC.STREAM_BATCH, items),
+  urgent: isUrgent,
+  clock: { setTimeout: (cb, ms) => setTimeout(cb, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) }
+})
+
 function broadcast(channel: string, payload: unknown): void {
+  // Anything else main tells the windows goes out AFTER the daemon frames that arrived before it, as
+  // it did when each frame was its own message: flush the frame batch first (a no-op when empty).
+  if (channel !== IPC.STREAM_BATCH) streamBatcher.flushNow()
   for (const win of BrowserWindow.getAllWindows()) {
     // Skip windows whose render frame is gone (closing / mid-HMR-reload) — otherwise webContents.send
     // throws "Render frame was disposed before WebFrameMain could be accessed". The gateway-event
@@ -708,7 +725,7 @@ function bringUpConnection(gw: GatewayConfig, knownFp: string | null = null, kno
     projects.onGatewayEvent(ev as { type?: string; payload?: unknown })
     // A pairing frame names a device and an address. The watcher takes it, and it goes nowhere else: not the activity feed, not a notification.
     if (pairingWatcher.takesFrame(ev.type, ev.payload, typeof ev.ts === 'number' ? ev.ts / 1000 : undefined)) return
-    broadcast(IPC.GATEWAY_EVENT, ev)
+    streamBatcher.push({ c: 'gw', ev })
     maybeNotifyTask(ev as { type?: string; payload?: Record<string, unknown> })
     handleApprovalFrame(conn, ev as { type?: string; payload?: Record<string, unknown> })
   })
@@ -1692,6 +1709,8 @@ function createWindow(): void {
   win.webContents.on('did-finish-load', () => {
     // Restore the persisted zoom (Electron resets to 100% each load otherwise). ⌘+/-/0 then stick.
     if (typeof st.zoom === 'number') win.webContents.setZoomLevel(st.zoom)
+    // A direct send skips broadcast(), so flush the queued frames first: nothing overtakes them.
+    streamBatcher.flushNow()
     if (connection) win.webContents.send(IPC.CONNECTION_STATUS_CHANGED, connection.getStatus())
   })
   // A link in the shell is an EXTERNAL link: it goes to the OS browser, never
@@ -2183,7 +2202,9 @@ function onStatus(s: ConnectionStatus): void {
 }
 
 function onStreamFrame(f: ChatStreamFrame): void {
-  broadcast(IPC.CHAT_STREAM, f)
+  // Coalesced on its way to the windows (streamBatcher); everything below stays per frame, at push
+  // time: presence, the tray and the reply notification never wait for a flush.
+  streamBatcher.push({ c: 'chat', f })
   switch (f.kind) {
     case 'delta':
       presence = applyPresenceEvent(presence, { type: 'delta' })
@@ -2429,6 +2450,7 @@ app.whenReady().then(() => {
     // and the switch lands in the main window instead of being bounced back to the closed one.
     showInMain: (sessionId) => {
       showWindow()
+      streamBatcher.flushNow() // a direct send: the frames queued before it go first
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.SESSION_SWITCH, sessionId)
     }
   })
@@ -2874,6 +2896,7 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   isQuitting = true
+  streamBatcher.dispose() // frames still buffered go to the windows before they close
   // Terminal pane: the ptys live in main and outlive windows, so quit is the one place they die.
   const shells = killAllTerminals()
   if (shells > 0) console.log(`[terminal] killed ${shells} shell(s) on quit`)

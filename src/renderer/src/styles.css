@@ -5779,6 +5779,7 @@ body.is-resizing-panel {
    sessions list fit around), a hairline separates them, and the focused pane carries a sang rule
    along its top, since that is the pane Send-to-chat, voice and the dock act on. */
 .panes {
+  position: relative; /* the containing block for kept panes (below) */
   flex: 1;
   min-width: 0;
   display: flex;
@@ -5801,6 +5802,15 @@ body.is-resizing-panel {
 }
 .pane.is-split {
   min-width: 380px;
+}
+/* A conversation kept mounted off screen (@shared/kept-panes). Out of the row's flow, unseen and
+   unclickable (the element is also inert and aria-hidden), but still laid out at the panes' size,
+   so its scroll position and stick-to-bottom keep working while it streams. */
+.pane.is-kept {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 /* The line between two panes: a 1px flex item (PANE_DIVIDER_WIDTH, which the width maths counts),
    with a wider invisible grab strip over it. Lit while hovered, focused or dragged. */

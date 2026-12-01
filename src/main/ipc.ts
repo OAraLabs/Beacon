@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { UiTraceEvent } from '@shared/ui-trace'
+import { SETTINGS_BATCH_MAX } from '@shared/settings-batch'
 import { IPC } from '@shared/ipc'
 import { doorRefusal } from '@shared/computer-door'
 import type {
@@ -332,6 +333,14 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   )
 
   handleFromShell(IPC.SETTINGS_GET, async (_e, key: string) => deps.repo.getSetting(key))
+  // Batched read (@shared/settings-batch). A malformed batch THROWS rather than answering {}: an empty
+  // answer looks exactly like "no settings", and the refresh would quietly drop every watermark,
+  // title and pin. The cap bounds the query; 5000 covers three keys for 1600 sessions.
+  handleFromShell(IPC.SETTINGS_GET_MANY, async (_e, keys: unknown) => {
+    if (!Array.isArray(keys) || keys.some((k) => typeof k !== 'string')) throw new Error('settings:get-many expects an array of string keys')
+    if (keys.length > SETTINGS_BATCH_MAX) throw new Error(`settings:get-many batch too large (${keys.length} > ${SETTINGS_BATCH_MAX})`)
+    return deps.repo.getSettings(keys as string[])
+  })
   handleFromShell(IPC.SETTINGS_SET, async (_e, payload: { key: string; value: string }) =>
     deps.repo.setSetting(payload.key, payload.value)
   )

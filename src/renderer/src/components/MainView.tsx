@@ -128,6 +128,9 @@ import { setUiMode, useUiMode } from '../ui-mode-store'
 import { TodayHome } from './TodayHome'
 import { ErrorBoundary } from './ErrorBoundary'
 import { HOME, LAST_SESSION_KEY, beginFromHome, resolveLaunchTarget, type ChatTarget } from '@shared/chat-home'
+import { keptToRender, nextKept } from '@shared/kept-panes'
+import { TitleRefreshTimers } from '@shared/title-refresh'
+import { readSessionSettings, readSettingsChunked, sessionSettingsBatch } from '@shared/settings-batch'
 import {
   closePane,
   evenWidths,
@@ -842,6 +845,9 @@ export function MainView() {
    * the swap. The nonce makes a repeat jump to the same row fire again instead of no-op'ing.
    */
   const [jump, setJump] = useState<{ sessionId: string; messageId: string; nonce: number } | null>(null)
+  // A jump is consumed once: the pane that lands it clears it. Passed through as the SAME object (not a
+  // fresh literal per render), so a kept pane's jump effect cannot re-run on every MainView render.
+  const onJumpHandled = useCallback(() => setJump(null), [])
   const [sheetOpen, setSheetOpen] = useState(false)
   sheetOpenRef.current = sheetOpen
   // The side panel (@shared/side-panel): the chat view's right-hand companion, hosting the
@@ -1097,7 +1103,9 @@ export function MainView() {
       setActive((cur) => removeSession(cur, id))
       setPopping(id)
     } else if (id === activeRef.current) setPopping(id) // the lone pane: placeholder, then open
-    else void window.beacon?.sessionWindows.open(id)
+    // Not on screen: it may still be a kept pane holding a draft. Popping first unmounts it (that
+    // writes the draft); the effect below opens the window after that commit, as for a pane.
+    else setPopping(id)
   }, [])
   useEffect(() => {
     if (!popping) return
@@ -1189,6 +1197,15 @@ export function MainView() {
     [setActive]
   )
   const onScreenSet = useMemo(() => new Set(onScreenKey ? onScreenKey.split('\n') : []), [onScreenKey])
+  // Conversations kept mounted off screen (@shared/kept-panes): the few you left most recently stay
+  // in the panes' keyed list, hidden, so switching back keeps their transcript, scroll, draft and
+  // live stream instead of rebuilding them, and text streamed while away is still there. Updated
+  // DURING render (React's derived-state pattern), not in an effect: an effect would commit one
+  // frame without the session you just left, unmounting exactly what this exists to keep.
+  const [keep, setKeep] = useState<{ panes: readonly ChatTarget[]; kept: string[] }>(() => ({ panes: layout.panes, kept: [] }))
+  if (keep.panes !== layout.panes) setKeep({ panes: layout.panes, kept: nextKept(keep.kept, keep.panes, layout.panes) })
+  const knownIds = useMemo(() => new Set(sessions.map((s) => s.id)), [sessions])
+  const keptPanes = keptToRender(keep.kept, knownIds, popped, layout.panes, popping)
 
   // A sidebar session row being dragged: the panes show their drop zones. Read off the drag's own
   // payload type, so no other drag (a file, a link) lights them up.
@@ -1240,10 +1257,14 @@ export function MainView() {
     if (!b) return []
     const list = await b.sessions.list().catch(() => [] as SessionSummary[])
     setSessions(list)
+    // ONE settings read for every row (@shared/settings-batch), not three IPC round trips per session.
+    // A failed batch reads as "no local rows", as each per-key `.catch(() => null)` did.
+    const settings = await readSettingsChunked(sessionSettingsBatch(list.map((s) => s.id)), (keys) => b.settings.getMany(keys)).catch(
+      () => ({}) as Record<string, string>
+    )
     const entries = await Promise.all(
       list.map(async (s) => {
-        const lv = Number((await b.settings.get(`viewed:${s.id}`).catch(() => null)) ?? 0)
-        const title = await b.settings.get(`title:${s.id}`).catch(() => null)
+        const { viewed: lv, title, pinnedLocal: local } = readSessionSettings(settings, s.id)
         // MIGRATION (B5, Prometheus 341): the daemon owns titles now (durable session_titles
         // table, a set title outranks auto-titling). A leftover LOCAL override is pushed up once
         // and cleared on success; until then it still paints, so nothing flickers. Idempotent —
@@ -1258,7 +1279,6 @@ export function MainView() {
         // Pins are the daemon's now. A local `pinned:<id>` row is a leftover from when they were
         // not: push it up once, then clear it. Without this, switching the read to the daemon
         // silently unpins everything the user pinned before today.
-        const local = await b.settings.get(`pinned:${s.id}`).catch(() => null)
         if (needsPinMigration(s.pinned, local)) {
           const ok = await b.daemon
             .write(`/api/sessions/${encodeURIComponent(s.id)}/pin`, pinBody(true), 'PUT')
@@ -1678,6 +1698,12 @@ export function MainView() {
         void refreshSessions()
       }, 1500)
     }
+    // One more refresh ~12 s after each finished turn, per session (@shared/title-refresh): the title is
+    // written daemon-side after `done`, and a single shared timer missed the second session's.
+    const titleRefresh = new TitleRefreshTimers(
+      { setTimeout: (cb, ms) => setTimeout(cb, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
+      () => void refreshSessions()
+    )
 
     const offStream = b.chat.onStream((f) => {
       // DAEMON LIVENESS, and it belongs HERE rather than in ChatShell. A frame
@@ -1693,9 +1719,17 @@ export function MainView() {
       daemonLastSeen.current = Date.now()
       const sid = 'sessionId' in f ? f.sessionId : undefined
       if (sid && sid !== activeRef.current && !poppedRef.current.has(sid) && !onScreenRef.current.has(sid) && (f.kind === 'done' || f.kind === 'message' || f.kind === 'delta')) {
-        setUnread((prev) => ({ ...prev, [sid]: true }))
+        // Idempotent: a delta arrives ~30 times a second per streaming session, and a fresh object
+        // when the flag is already set re-renders MainView and the whole sidebar for nothing.
+        // Returning `prev` lets React skip the commit; the dot is already on.
+        setUnread((prev) => (prev[sid] ? prev : { ...prev, [sid]: true }))
       }
-      scheduleRefresh()
+      // Re-read the session list only on frames that can change what a row shows (a new message, a
+      // finished turn or command, a turn that died), never per delta: refreshSessions costs one
+      // list fetch plus settings reads per row. Deltas still paint live in ChatShell, which has its
+      // own subscription.
+      if (f.kind === 'done' || f.kind === 'message' || f.kind === 'command_done' || f.kind === 'error') scheduleRefresh()
+      if (f.kind === 'done') titleRefresh.arm(f.sessionId)
     })
     // SESSION_SWITCH means "take me to this conversation" — from a notification click or a
     // beacon://open deep link — and both can land while another view is up. select() alone
@@ -1723,6 +1757,7 @@ export function MainView() {
       offPlacement()
       window.removeEventListener('beacon:open-session', onOpenSession)
       if (pending) clearTimeout(pending)
+      titleRefresh.dispose()
     }
   }, [refreshSessions, select, syncActive, showPane])
 
@@ -2074,9 +2109,15 @@ export function MainView() {
                   costs that pane, never the window (the Sidebar, outside, is the way out). The single
                   `.panes` element is also what the dock measures its room from (SidePanel). */}
               <div ref={panesRef} className={`panes${sessionDrag ? ' is-dragging-session' : ''}`} data-pane-count={layout.panes.length}>
-              {layout.panes.map((target, i) => {
-                const focused = i === layout.focus
-                const multi = layout.panes.length > 1
+              {[
+                ...layout.panes.map((target, i) => ({ target, i, kept: false })),
+                ...keptPanes.map((target) => ({ target: target as ChatTarget, i: -1, kept: true }))
+              ].flatMap(({ target, i, kept }) => {
+                // ONE flat keyed list, visible panes then kept ones, so a session moving between the
+                // two keeps its component (a nested array per pane would key by position instead).
+                // A kept pane is hidden and inert, never focused, never a drop target.
+                const focused = !kept && i === layout.focus
+                const multi = !kept && layout.panes.length > 1
                 return [
                   i > 0 ? (
                     <PaneDivider key={`divider:${layout.panes[i - 1] ?? 'home'}|${target ?? 'home'}`} index={i - 1} container={panesRef} onCommit={commitPaneWidths} onReset={evenPaneWidths} />
@@ -2084,11 +2125,13 @@ export function MainView() {
                   <section
                     key={target ?? 'home'}
                     style={multi ? { flexGrow: weights[i] } : undefined}
-                    className={`pane${focused ? ' is-focused' : ''}${multi ? ' is-split' : ''}`}
-                    data-pane-index={i}
+                    className={kept ? 'pane is-kept' : `pane${focused ? ' is-focused' : ''}${multi ? ' is-split' : ''}`}
+                    data-pane-index={kept ? undefined : i}
                     data-session={target ?? ''}
-                    onMouseDownCapture={() => focusPaneAt(i)}
-                    onFocusCapture={() => focusPaneAt(i)}
+                    inert={kept}
+                    aria-hidden={kept || undefined}
+                    onMouseDownCapture={kept ? undefined : () => focusPaneAt(i)}
+                    onFocusCapture={kept ? undefined : () => focusPaneAt(i)}
                   >
               <ErrorBoundary
                 key={target ?? 'home'}
@@ -2137,6 +2180,7 @@ export function MainView() {
                 <ChatShell
                   key={target}
                   sessionId={target}
+                  shown={!kept}
                   onPopOut={() => popOut(target)}
                   onClosePane={multi ? () => closePaneAt(i) : undefined}
                   initialMessage={pendingInitial?.id === target ? pendingInitial.text : undefined}
@@ -2158,7 +2202,8 @@ export function MainView() {
                   onFileInsertConsumed={onFileInsertConsumed}
                   handsFreePhase={focused ? handsFreePhase : undefined}
                   onHandsFreeToggle={focused && voiceOffered ? () => void onHandsFreeToggle() : undefined}
-                  jumpTo={jump && jump.sessionId === target ? { messageId: jump.messageId, nonce: jump.nonce } : null}
+                  jumpTo={jump && jump.sessionId === target ? jump : null}
+                  onJumpHandled={onJumpHandled}
                   sessionTitle={titles[target] ?? sessions.find((s) => s.id === target)?.title}
                   onForked={openForked}
                   dockPane={focused && panelShowing ? panel.pane : null}
@@ -2170,7 +2215,7 @@ export function MainView() {
                 />
               )}
               </ErrorBoundary>
-                    {sessionDrag ? (
+                    {sessionDrag && !kept ? (
                       <PaneDropZones
                         index={i}
                         canSplit={layout.panes.length < maxPanes && target !== null}

@@ -566,6 +566,23 @@ export class CacheRepo {
     return row?.value ?? null
   }
 
+  /** Many settings in one query: the read behind `settings:get-many` (@shared/settings-batch). Keys with
+   *  no row are ABSENT from the result (the caller reads `?? null`, getSetting's answer). An empty list
+   *  returns {} rather than emitting `IN ()`, a syntax error; a long one is queried in chunks under
+   *  SQLite's bound-parameter limit. */
+  getSettings(keys: readonly string[]): Record<string, string> {
+    const out: Record<string, string> = {}
+    const CHUNK = 500
+    for (let i = 0; i < keys.length; i += CHUNK) {
+      const slice = keys.slice(i, i + CHUNK)
+      const rows = this.db
+        .prepare(`SELECT key, value FROM settings WHERE key IN (${slice.map(() => '?').join(', ')})`)
+        .all(...slice) as { key: string; value: string }[]
+      for (const r of rows) out[r.key] = r.value
+    }
+    return out
+  }
+
   setSetting(key: string, value: string): void {
     this.db
       .prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`)

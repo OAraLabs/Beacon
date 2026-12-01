@@ -2,6 +2,7 @@ import { parseFolderChange, type FolderChange } from '@shared/theme-instance'
 import type { ApprovalSurface } from '@shared/approval-critical'
 import { contextBridge, ipcRenderer } from 'electron'
 import { IPC } from '@shared/ipc'
+import { deliverBatch, type StreamItem } from '@shared/frame-batch'
 import type { DiscoveryUpdate } from '@shared/discovery'
 import type { VoiceStreamEvent } from '@shared/voice-stream'
 import type { VadClientEvent } from '@shared/hands-free'
@@ -31,6 +32,18 @@ import { BROWSER_IPC, type BrowserState, type ChromeKey, type FindRequest, type 
 
 // The ONLY bridge between the sandboxed renderer and Node. Every method maps to one
 // allowlisted channel (spec §3.5); there is no general-purpose Node exposure.
+// The daemon's frames arrive coalesced (@shared/frame-batch): one message per window holding chat
+// and gateway frames in arrival order. ONE listener walks it item by item and hands each frame to
+// its subscribers, so every subscriber sees the same frames in the same order as when each frame was
+// its own message, and the renderer folds a whole window in one task (one React render, not one per
+// frame). A Set per kind, not a listener per subscriber: two listeners would each walk the whole
+// batch and put every chat frame ahead of every gateway frame of the same window.
+const chatSubs = new Set<(f: ChatStreamFrame) => void>()
+const gwSubs = new Set<(ev: GatewayEvent) => void>()
+ipcRenderer.on(IPC.STREAM_BATCH, (_e: Electron.IpcRendererEvent, items: StreamItem[]) =>
+  deliverBatch(items, chatSubs, gwSubs, (err) => queueMicrotask(() => { throw err }))
+)
+
 const api: BeaconBridge = {
   platform: process.platform,
   connection: {
@@ -72,9 +85,8 @@ const api: BeaconBridge = {
     upload: (req: ChatUploadRequest) => ipcRenderer.invoke(IPC.CHAT_UPLOAD, req),
     interrupt: (sessionId: string) => ipcRenderer.invoke(IPC.CHAT_INTERRUPT, sessionId),
     onStream: (cb: (f: ChatStreamFrame) => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, f: ChatStreamFrame): void => cb(f)
-      ipcRenderer.on(IPC.CHAT_STREAM, listener)
-      return () => ipcRenderer.removeListener(IPC.CHAT_STREAM, listener)
+      chatSubs.add(cb)
+      return () => void chatSubs.delete(cb)
     }
   },
   computer: {
@@ -100,6 +112,7 @@ const api: BeaconBridge = {
   },
   settings: {
     get: (key: string) => ipcRenderer.invoke(IPC.SETTINGS_GET, key),
+    getMany: (keys: string[]) => ipcRenderer.invoke(IPC.SETTINGS_GET_MANY, keys),
     set: (key: string, value: string) => ipcRenderer.invoke(IPC.SETTINGS_SET, { key, value })
   },
   notifications: {
@@ -154,9 +167,8 @@ const api: BeaconBridge = {
   },
   events: {
     onGateway: (cb: (ev: GatewayEvent) => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, ev: GatewayEvent): void => cb(ev)
-      ipcRenderer.on(IPC.GATEWAY_EVENT, listener)
-      return () => ipcRenderer.removeListener(IPC.GATEWAY_EVENT, listener)
+      gwSubs.add(cb)
+      return () => void gwSubs.delete(cb)
     },
     recent: (limit?: number) => ipcRenderer.invoke(IPC.EVENTS_RECENT, limit)
   },
