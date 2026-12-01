@@ -106,6 +106,9 @@ export function WorkFolderChip({ sessionId, where, refreshKey }: { sessionId: st
     if (!closable) return
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape') return
+      // In a conversation kept off screen (an inert pane, @shared/kept-panes) this Esc is not for
+      // us: close quietly and let it reach what is on screen.
+      if (button.current?.closest('[inert]')) return void setStep({ kind: 'closed' })
       e.stopPropagation()
       setStep({ kind: 'closed' })
       button.current?.focus()

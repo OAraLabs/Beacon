@@ -146,8 +146,8 @@ function answer(req, res) {
     const tail = MODE === 'switch' && n >= 0 ? ` histmark${n}` : ''
     if (HISTORY_ROWS <= 2)
       return json(res, 200, { watermark: 0, messages: [
-        { row_id: 1, role: 'user', content: 'hello from the perf probe', content_json: '[{"type":"text","text":"hello from the perf probe"}]', created_at: nowS() - 60, client_msg_id: 'perf-1' },
-        { row_id: 2, role: 'assistant', content: `ready to be flooded${tail}`, content_json: JSON.stringify([{ type: 'text', text: `ready to be flooded${tail}` }]), created_at: nowS() - 59 }
+        { row_id: 1, message_id: 1, ordinal: 1, role: 'user', content: 'hello from the perf probe', content_json: '[{"type":"text","text":"hello from the perf probe"}]', created_at: nowS() - 60, client_msg_id: 'perf-1' },
+        { row_id: 2, message_id: 2, ordinal: 2, role: 'assistant', content: `ready to be flooded${tail}`, content_json: JSON.stringify([{ type: 'text', text: `ready to be flooded${tail}` }]), created_at: nowS() - 59 }
       ] })
     // A long conversation: alternating turns, the assistant's in markdown with a list and a code
     // block, the marker on the last row.
@@ -158,9 +158,10 @@ function answer(req, res) {
       const text = user
         ? `question ${r}: how does part ${r} of the system behave under load?`
         : `Answer ${r}. Here is **what happens**, step by step:\n\n- first, the request is parsed\n- then it is _validated_ against the schema\n- finally the result is stored\n\n\`\`\`ts\nfunction step${r}(input: string): number {\n  return input.length * ${r}\n}\n\`\`\`\n\nThat covers part ${r}.${last ? ` ready to be flooded${tail}` : ''}`
-      messages.push({ row_id: r, role: user ? 'user' : 'assistant', content: text, content_json: JSON.stringify([{ type: 'text', text }]), created_at: nowS() - 3600 + r, ...(user ? { client_msg_id: `perf-${r}` } : {}) })
+      messages.push({ row_id: r, message_id: r, ordinal: r, role: user ? 'user' : 'assistant', content: text, content_json: JSON.stringify([{ type: 'text', text }]), created_at: nowS() - 3600 + r, ...(user ? { client_msg_id: `perf-${r}` } : {}) })
     }
     if (messages[messages.length - 1].role === 'user') messages[messages.length - 1].content += ` ready to be flooded${tail}`
+    // (message_id is the daemon's field for the durable rowid; without it every row shares one key.)
     // Honour the incremental cursor the way the daemon does: rows after `since` only.
     const since = Number(new URL(url, 'http://stub').searchParams.get('since') ?? 0)
     return json(res, 200, { watermark: HISTORY_ROWS, messages: messages.filter((m) => m.row_id > since) })
@@ -576,6 +577,23 @@ async function runSwitchMode() {
     return ${JSON.stringify(STREAM_IDS.map((_, i) => `stream ${i}`))}.every((t) => rows.some((r) => r.includes(t))) ? true : null
   })()`, 20000)), '[switch] every streamed session has a sidebar row')
   ok(Boolean(await evaluate(`(() => { const el = ${visible}; if (!el) return null; el.dataset.probeMark = 's0'; return true })()`)), '[switch] marked stream 0\'s transcript node')
+  // Scroll stream 0 UP, as a reader would, and remember which message sits at the top of the view and
+  // where. Coming back must show the same message at the same place (scrollTop alone is not the test:
+  // rows added below or a sliding render window legitimately move it while the view stays put).
+  const anchorExpr = `(() => {
+    const el = ${visible}
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + 40)?.closest('[data-row-id]')
+    return hit ? { row: hit.getAttribute('data-row-id'), offset: Math.round(hit.getBoundingClientRect().top - r.top), scrollTop: Math.round(el.scrollTop) } : null
+  })()`
+  await evaluate(`(() => { const el = ${visible}; el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) * 0.4); return true })()`)
+  await sleep(400)
+  const anchor = await evaluate(anchorExpr)
+  ok(Boolean(anchor && anchor.row && anchor.scrollTop > 0), '[switch] scrolled stream 0 up and noted the message at the top', JSON.stringify(anchor))
+  const visited = new Set([0])
+  const leftFromBottom = new Map() // stream index -> distance from the bottom when the probe left it
+  let current = 0
   // Control: the same dwell WITHOUT a switch, so per-switch REST counts can be read against what the
   // app fetches anyway while sessions stream (the sidebar refresh, artifact chips, polls).
   await cdp('Performance.enable')
@@ -593,6 +611,7 @@ async function runSwitchMode() {
     const before = new Map(REQS)
     const sid = STREAM_IDS[n]
     const seqAtClick = deltaSeq.get(sid) ?? 0
+    leftFromBottom.set(current, await evaluate(`(() => { const el = ${visible}; return el ? Math.round(el.scrollHeight - el.scrollTop - el.clientHeight) : null })()`))
     const sm0 = await metricsNow()
     const clickAt = Date.now()
     const ms = await evaluate(`new Promise((resolve) => {
@@ -605,6 +624,9 @@ async function runSwitchMode() {
       const tick = () => { if (done()) return resolve(+(performance.now() - t0).toFixed(1)); if (performance.now() - t0 > 10000) return resolve(-2); setTimeout(tick, 2) }
       tick()
     })`)
+    // On a first visit, park at the bottom the way a reader following the reply would (the mount's own
+    // stick can lose the bottom while a long history settles; that is not what this measures).
+    if (!visited.has(n)) await evaluate(`(() => { const el = ${visible}; if (el) el.scrollTop = el.scrollHeight; return true })()`)
     await sleep(SWITCH_DWELL_MS)
     const taskMs = Math.round(((await metricsNow()).TaskDuration - sm0.TaskDuration) * 1000)
     const diff = (key) => (REQS.get(key) ?? 0) - (before.get(key) ?? 0)
@@ -632,18 +654,33 @@ async function runSwitchMode() {
       for (let i = seqAtClick + 5; i < sentNow - 20; i++) if (!have.has(i)) miss++
       rec.missingSinceClick = miss
     }
+    rec.fromBottom = await evaluate(`(() => { const el = ${visible}; return el ? Math.round(el.scrollHeight - el.scrollTop - el.clientHeight) : null })()`)
+    if (n !== 0 && visited.has(n) && (leftFromBottom.get(n) ?? 1e9) < 40) {
+      // A return to a kept session that was following its reply when left: still following it.
+      rec.atBottom = rec.fromBottom !== null && rec.fromBottom < 40
+    }
+    visited.add(n)
+    current = n
     if (n === 0) {
+      const now = await evaluate(`(() => {
+        const el = ${visible}
+        if (!el) return null
+        const row = el.querySelector('[data-row-id="${anchor?.row ?? ''}"]')
+        return { offset: row ? Math.round(row.getBoundingClientRect().top - el.getBoundingClientRect().top) : null, scrollTop: Math.round(el.scrollTop) }
+      })()`)
+      rec.scrollKept = !!anchor && now?.offset !== null && now?.offset !== undefined && Math.abs(now.offset - anchor.offset) <= 40
+      rec.scrollTop = now?.scrollTop ?? null
       const sentNow = deltaSeq.get(sid) ?? 0
       const seen = await evaluate(`(() => {
         const el = ${visible}
         if (!el) return null
         const nums = new Set([...(el.textContent ?? '').matchAll(/q0n(\\d+)/g)].map((m) => Number(m[1])))
-        return { survived: el.dataset.probeMark === 's0', nums: [...nums], atBottom: el.scrollHeight - el.scrollTop - el.clientHeight < 40 }
+        return { survived: el.dataset.probeMark === 's0', nums: [...nums] }
       })()`)
       const have = new Set(seen?.nums ?? [])
       let missing = 0
       for (let i = 0; i < Math.max(0, sentNow - 20); i++) if (!have.has(i)) missing++
-      Object.assign(rec, { survived: seen?.survived ?? null, atBottom: seen?.atBottom ?? null, deltasSent: sentNow, deltasMissing: missing })
+      Object.assign(rec, { survived: seen?.survived ?? null, deltasSent: sentNow, deltasMissing: missing })
     }
     switches.push(rec)
     console.log(`  [switch] -> stream ${n}: ${JSON.stringify(rec)}`)
@@ -669,7 +706,10 @@ async function runSwitchMode() {
     taskMsFirstVisits: switches.filter((s) => s.to !== 0).slice(0, 2).map((s) => s.taskMs),
     taskMsReturns: switches.filter((s) => s.to === 0).map((s) => s.taskMs),
     taskMsIdleDwell: idleTaskMs,
-    returnsAtBottom: backs.filter((s) => s.atBottom === true).length,
+    // Stream 0 was scrolled up before the first switch: each return must show it where it was left.
+    returnsScrollKept: backs.filter((s) => s.scrollKept === true).length,
+    // Other kept sessions were following their reply: each return must still be at the bottom.
+    keptReturnsAtBottom: `${switches.filter((s) => s.atBottom === true).length}/${switches.filter((s) => s.atBottom !== undefined).length}`,
     remounts: backs.filter((s) => s.survived === false).length,
     returns: backs.length,
     deltasMissingOnReturn: backs.map((s) => s.deltasMissing),
@@ -685,6 +725,8 @@ async function runSwitchMode() {
   ok(PAGE_ERRORS.length === 0, 'no uncaught renderer exceptions during the run', PAGE_ERRORS.slice(0, 3).join(' | '))
   ok(summary.remounts === 0, 'returning to a conversation finds the same transcript, not a rebuilt one', `${summary.remounts}/${summary.returns} rebuilt`)
   ok(summary.deltasMissingOnReturn.every((m) => m === 0), 'text streamed while a conversation was off screen is all there when you come back', JSON.stringify(summary.deltasMissingOnReturn))
+  ok(summary.returnsScrollKept === summary.returns, 'a conversation you scrolled up in is where you left it when you come back', `${summary.returnsScrollKept}/${summary.returns}`)
+  ok(switches.filter((s) => s.atBottom !== undefined).every((s) => s.atBottom === true), 'a kept conversation that was following its reply is still at the bottom', summary.keptReturnsAtBottom)
   ok(summary.missingSinceClick.every((m) => m === 0), 'no live text is dropped from the conversation on screen', JSON.stringify(summary.missingSinceClick))
   console.log(failures === 0 ? `\n[probe] perf-flood (switch): all checks passed` : `\n[probe] perf-flood (switch): ${failures} check(s) FAILED`)
   await reapAndExit(failures === 0 ? 0 : 1)

@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { enqueueHiddenFrame, mergeHistoryKeepingLive, type QueuedFrame } from '@shared/kept-panes'
 import type { ArtifactEntry, ChatStreamFrame, ConnectionStatus, HistoryMessage } from '@shared/ipc'
 import { partsFromContentJson, type ContentPart } from '@shared/parts'
 import {
@@ -147,7 +148,9 @@ function fromHistory(h: HistoryMessage): UiMessage {
   }
 }
 
-function applyFrame(prev: UiMessage[], f: ChatStreamFrame): UiMessage[] {
+/** The transcript reducer. `now` is when the frame ARRIVED (a hidden pane replays queued frames with
+ *  the time each one came in, so tool durations stay true). */
+function applyFrame(prev: UiMessage[], f: ChatStreamFrame, now: number = Date.now()): UiMessage[] {
   switch (f.kind) {
     case 'message': {
       // The user echo carries the durable rowid + client_msg_id — re-key the optimistic row
@@ -200,6 +203,14 @@ function applyFrame(prev: UiMessage[], f: ChatStreamFrame): UiMessage[] {
       // The interrupted flag (P9.1) rides along independently: a stopped turn still re-keys to its
       // durable rowid AND renders its distinct terminal state.
       const fin = finalizeRow({ key: next[idx].key, rowId: next[idx].rowId }, f.rowId)
+      // History already holds this reply (it loaded after the reply was saved, before this frame):
+      // keep history's row and drop the streamed copy, rather than two rows with one key.
+      const dup = fin.key !== next[idx].key ? next.findIndex((m, i) => i !== idx && m.key === fin.key) : -1
+      if (dup >= 0) {
+        if (f.interrupted) next[dup] = { ...next[dup], interrupted: true }
+        next.splice(idx, 1)
+        return next
+      }
       next[idx] = {
         ...next[idx],
         key: fin.key,
@@ -220,7 +231,7 @@ function applyFrame(prev: UiMessage[], f: ChatStreamFrame): UiMessage[] {
           ordinal: null,
           role: 'tool',
           content: [{ type: 'toolCall', id: f.callId, name: f.toolName, args: f.inputs }],
-          startTs: Date.now()
+          startTs: now
         }
       ]
     case 'tool_end': {
@@ -229,7 +240,7 @@ function applyFrame(prev: UiMessage[], f: ChatStreamFrame): UiMessage[] {
       const next = prev.slice()
       const parts: ContentPart[] = Array.isArray(next[idx].content) ? [...(next[idx].content as ContentPart[])] : []
       parts.push({ type: 'toolResult', toolUseId: f.callId, output: f.result, error: f.success === false || !!f.error })
-      next[idx] = { ...next[idx], content: parts, endTs: Date.now() }
+      next[idx] = { ...next[idx], content: parts, endTs: now }
       return next
     }
     case 'error': {
@@ -276,6 +287,7 @@ export function ChatShell({
   insert = null,
   onInsertConsumed,
   jumpTo,
+  onJumpHandled,
   sessionTitle,
   onForked,
   dockPane = null,
@@ -364,6 +376,8 @@ export function ChatShell({
    * outlive the mount it was chosen in.
    */
   jumpTo?: { messageId: string; nonce: number } | null
+  /** The jump above has been taken in; MainView clears it. */
+  onJumpHandled?: () => void
   /** Human title for the export header — MainView owns the rename map, this component does not. */
   sessionTitle?: string
   /**
@@ -727,24 +741,42 @@ export function ChatShell({
   const artifactsTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const shownRef = useRef(shown)
   const artifactsStale = useRef(false)
-  /** Transcript frames that arrived while this pane was kept off screen, oldest first. */
-  const hiddenFrames = useRef<ChatStreamFrame[]>([])
+  /** Transcript frames that arrived while this pane was kept off screen, oldest first, consecutive
+   *  deltas merged (@shared/kept-panes enqueueHiddenFrame). */
+  const hiddenFrames = useRef<QueuedFrame<ChatStreamFrame>[]>([])
+  /** EVERY write to the transcript other than a live frame goes through here. It applies the hidden
+   *  queue first, in order, so a row written while the pane is hidden (a stall notice, a send or upload
+   *  error) lands AFTER the frames that arrived before it, not ahead of them. */
+  const writeMessages = (update: (prev: UiMessage[]) => UiMessage[]): void => {
+    const queued = hiddenFrames.current
+    hiddenFrames.current = []
+    setMessages((prev) => update(queued.length > 0 ? queued.reduce((m, q) => applyFrame(m, q.f, q.at), prev) : prev))
+  }
+  /** A wholesale load from history (the mount's read, a jump's backfill). The hidden queue is applied
+   *  first, then history replaces everything except a reply still streaming (@shared/kept-panes
+   *  mergeHistoryKeepingLive), so a hidden pane and a visible one end up with the same rows: no text
+   *  lost, no second copy of a reply history already holds. */
+  const replaceMessages = (rows: UiMessage[]): void => {
+    const queued = hiddenFrames.current
+    hiddenFrames.current = []
+    setMessages((prev) => mergeHistoryKeepingLive(rows, queued.reduce((m, q) => applyFrame(m, q.f, q.at), prev)))
+  }
+  /** The reader's scroll position, recorded only while shown: a kept pane's DOM node can be moved
+   *  when the panes reorder, and a moved node comes back at scrollTop 0. */
+  const lastScrollTop = useRef(0)
   // Shown again after being kept off screen: apply the transcript frames queued while hidden (in
   // arrival order, before paint, so the first frame shown is already current), refresh what was
   // skipped, and if the reader was parked at the bottom, put them back there.
   useLayoutEffect(() => {
     shownRef.current = shown
     if (!shown) return
-    if (hiddenFrames.current.length > 0) {
-      const queued = hiddenFrames.current
-      hiddenFrames.current = []
-      setMessages((prev) => queued.reduce(applyFrame, prev))
-    }
+    if (hiddenFrames.current.length > 0) writeMessages((prev) => prev)
     if (artifactsStale.current) {
       artifactsStale.current = false
       refreshArtifacts(0)
     }
     if (stickRef.current) stickToBottom()
+    else if (scrollerRef.current) scrollerRef.current.scrollTop = lastScrollTop.current
   }, [shown])
   const refreshArtifacts = (delayMs: number): void => {
     if (artifactsTimer.current !== null) clearTimeout(artifactsTimer.current)
@@ -952,7 +984,7 @@ export function ChatShell({
     b.history
       .fetch(sessionId)
       .then((rows) => {
-        setMessages(coalesceToolResults(rows.map(fromHistory)))
+        replaceMessages(coalesceToolResults(rows.map(fromHistory)))
         setHistoryLoaded(true)
         // Submit-from-Home: send the landing's first message INTO this freshly-minted session — once,
         // and only AFTER history paints + the stream subscription below is live, so assistant deltas
@@ -967,7 +999,7 @@ export function ChatShell({
             if (initialModelKey) await onSelectModel(initialModelKey).catch(() => undefined)
             if (initialFiles && initialFiles.length > 0) {
               await uploadFiles(initialFiles, initialMessage, crypto.randomUUID()).catch((err) =>
-                setMessages((prev) => [
+                writeMessages((prev) => [
                   ...prev,
                   { key: `err-${crypto.randomUUID()}`, rowId: null, ordinal: null, role: 'system', content: `upload failed: ${String(err)}` }
                 ])
@@ -1063,7 +1095,7 @@ export function ChatShell({
       // see once per token; they are applied, in order, the moment it is shown (the effect on
       // `shown`). Everything above still runs per frame: turn state, watchdog, activity.
       if (shownRef.current) setMessages((prev) => applyFrame(prev, f))
-      else hiddenFrames.current.push(f)
+      else enqueueHiddenFrame(hiddenFrames.current, f, Date.now())
     })
     refreshArtifacts(0)
     return () => {
@@ -1100,6 +1132,7 @@ export function ChatShell({
     setShowAll(true) // a hit is usually old; the windowed tail would otherwise not contain it
     setPendingJump(target)
     backfilledRef.current = false
+    onJumpHandled?.() // consumed: MainView clears it, so it never lands twice
   }, [jumpTo])
 
   useEffect(() => {
@@ -1135,7 +1168,7 @@ export function ChatShell({
       .backfill(sessionId)
       .then((rows) => {
         if (cancelled) return
-        setMessages(coalesceToolResults(rows.map(fromHistory))) // re-runs this effect via `messages`
+        replaceMessages(coalesceToolResults(rows.map(fromHistory))) // re-runs this effect via `messages`
       })
       .catch(() => {
         if (cancelled) return
@@ -1167,7 +1200,9 @@ export function ChatShell({
 
   function onScroll(): void {
     const el = scrollerRef.current
-    if (!el) return
+    // A hidden pane's scroll events are not the reader's: a moved node resets to 0 and fires one.
+    if (!el || !shownRef.current) return
+    lastScrollTop.current = el.scrollTop
     const g = { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }
     // TWO thresholds. Sticking is tight (keep following a streaming reply); the PILL is a
     // screenful (a way back), so it does not flicker on every nudge of the wheel.
@@ -1267,7 +1302,7 @@ export function ChatShell({
           turnInFlight: turnInFlight.current
         })
       )
-      setMessages((prev) => [
+      writeMessages((prev) => [
         ...prev,
         { key: `stall-${crypto.randomUUID()}`, rowId: null, ordinal: null, role: 'system', content }
       ])
@@ -1285,7 +1320,7 @@ export function ChatShell({
     const references = referencesFromChips(chips)
     const note = chipsNote(chips)
     try {
-      setMessages((prev) => [...prev, { key: clientMsgId, rowId: null, ordinal: null, role: 'user', content: note ? `${text}\n\n${note}` : text, pending: true }])
+      writeMessages((prev) => [...prev, { key: clientMsgId, rowId: null, ordinal: null, role: 'user', content: note ? `${text}\n\n${note}` : text, pending: true }])
       const res = await b.chat.send({
         sessionId,
         message: text,
@@ -1298,10 +1333,10 @@ export function ChatShell({
         // The daemon refused a reference (400/403/404/502/503 — its own words follow) or we are
         // offline: NO turn was queued. Drop the optimistic row, put the chips and text back so the
         // user can fix the reference and resend — a silently dropped chip is the failure PR 382 prevents.
-        setMessages((prev) => prev.filter((m) => m.key !== clientMsgId))
+        writeMessages((prev) => prev.filter((m) => m.key !== clientMsgId))
         setAtChips(chips)
         setDraft(text)
-        setMessages((prev) => [
+        writeMessages((prev) => [
           ...prev,
           { key: `err-${clientMsgId}`, rowId: null, ordinal: null, role: 'system', content: `not sent: ${res.error ?? res.status}` }
         ])
@@ -1310,7 +1345,7 @@ export function ChatShell({
       if (res.error) {
         // The send failed WHILE CONNECTED (main outboxed it for the next reconnect) — say so.
         // Silence here reads as "the daemon is ignoring me" (live-walk finding 2026-07-12).
-        setMessages((prev) => [
+        writeMessages((prev) => [
           ...prev,
           { key: `err-${clientMsgId}`, rowId: null, ordinal: null, role: 'system', content: `send failed: ${res.error} — queued; retries on reconnect` }
         ])
@@ -1318,7 +1353,7 @@ export function ChatShell({
         armReplyWatchdog()
       }
     } catch (err) {
-      setMessages((prev) => [
+      writeMessages((prev) => [
         ...prev,
         { key: `err-${clientMsgId}`, rowId: null, ordinal: null, role: 'system', content: `send failed: ${String(err)}` }
       ])
@@ -1345,7 +1380,7 @@ export function ChatShell({
         : { type: 'file', fileName: f.name, fileSize: f.size, mimeType: f.mimeType }
     )
     if (text) parts.push({ type: 'text', text })
-    setMessages((prev) => [...prev, { key: clientMsgId, rowId: null, ordinal: null, role: 'user', content: parts }])
+    writeMessages((prev) => [...prev, { key: clientMsgId, rowId: null, ordinal: null, role: 'user', content: parts }])
     // One chat_upload per file; the text rides as caption on the LAST (matches the web client).
     await sendUploads((req) => b.chat.upload(req), sessionId, files, text)
   }
@@ -1363,7 +1398,7 @@ export function ChatShell({
     try {
       const res = await b.chat.interrupt(sessionId)
       if (res.error) {
-        setMessages((prev) => [
+        writeMessages((prev) => [
           ...prev,
           { key: `err-${crypto.randomUUID()}`, rowId: null, ordinal: null, role: 'system', content: `stop failed: ${res.error}` }
         ])
@@ -1382,7 +1417,7 @@ export function ChatShell({
     const boundary = slashBoundary(draft)
     if (boundary) {
       setDraft('')
-      setMessages((prev) => [
+      writeMessages((prev) => [
         ...prev,
         { key: `err-${crypto.randomUUID()}`, rowId: null, ordinal: null, role: 'system', content: slashBoundaryReply(boundary) }
       ])
@@ -1452,7 +1487,7 @@ export function ChatShell({
     // A Chat turn calls no tools at all, so a forced search there would be silently dropped and
     // the user would get an ordinary answer they believed was searched. Say so instead.
     if (local?.command === 'search' && forceSearchDisabled(mode)) {
-      setMessages((prev) => [
+      writeMessages((prev) => [
         ...prev,
         { key: `err-${crypto.randomUUID()}`, rowId: null, ordinal: null, role: 'system', content: 'Chat turns use no tools — switch to Agent to force a search' }
       ])
@@ -1460,14 +1495,14 @@ export function ChatShell({
     }
     if (!local && slashWithReferences(text, chips)) {
       // The daemon answers 400 for this; say it here, before the round trip, and keep everything.
-      setMessages((prev) => [
+      writeMessages((prev) => [
         ...prev,
         { key: `err-${crypto.randomUUID()}`, rowId: null, ordinal: null, role: 'system', content: 'a slash command cannot carry @-references — remove the chips or the command' }
       ])
       return
     }
     if (files.length > 0 && chips.length > 0) {
-      setMessages((prev) => [
+      writeMessages((prev) => [
         ...prev,
         { key: `err-${crypto.randomUUID()}`, rowId: null, ordinal: null, role: 'system', content: 'attachments and @-references cannot ride one message yet — send them separately' }
       ])
@@ -1487,7 +1522,7 @@ export function ChatShell({
         await dispatchText(text, local?.command === 'search', chips)
       }
     } catch (err) {
-      setMessages((prev) => [
+      writeMessages((prev) => [
         ...prev,
         { key: `err-${clientMsgId}`, rowId: null, ordinal: null, role: 'system', content: `send failed: ${String(err)}` }
       ])
@@ -1880,6 +1915,10 @@ export function ChatShell({
     if (!speechOk) return
     return () => window.speechSynthesis.cancel()
   }, [sessionId, speechOk])
+  // ...and when it is kept off screen: a hidden conversation does not go on reading aloud.
+  useEffect(() => {
+    if (!shown && readAloud && speechOk) window.speechSynthesis.cancel()
+  }, [shown, readAloud, speechOk])
 
   // Retry/edit live on the LAST message the operator typed (Slice 6) — never on a machine turn that
   // arrived with the user role (@shared/provenance isOperatorTurn).

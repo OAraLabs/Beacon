@@ -14,7 +14,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { KEPT_PANES_MAX, keptToRender, nextKept } from '@shared/kept-panes'
+import { KEPT_PANES_MAX, QUEUED_KINDS, enqueueHiddenFrame, keptToRender, mergeHistoryKeepingLive, nextKept, type QueuedFrame } from '@shared/kept-panes'
 
 const ROOT = process.cwd()
 const read = (rel: string): string => readFileSync(join(ROOT, rel), 'utf8')
@@ -27,7 +27,7 @@ function check(cond: boolean, label: string, detail?: string): void {
   if (!cond) failures++
 }
 // A crash partway through must read as INCOMPLETE, never as a pass.
-const MIN_CHECKS = 24
+const MIN_CHECKS = 55
 process.on('uncaughtException', (e) => {
   console.error(`kept-panes: CRASHED at check ${checks + 1}: ${e instanceof Error ? e.message : String(e)}`)
   process.exitCode = 1
@@ -71,6 +71,49 @@ check(eq(keptToRender(['a', 'b'], known, new Set(), ['c']), ['a', 'b']), 'known,
 check(eq(keptToRender(['a', 'gone'], known, new Set(), ['c']), ['a']), 'a forgotten session (not in the list) is not rendered')
 check(eq(keptToRender(['a', 'b'], known, new Set(['b']), ['c']), ['a']), 'a popped-out session is not kept here (one place at a time)')
 check(eq(keptToRender(['a', 'c'], known, new Set(), ['c']), ['a']), 'a session on screen is never rendered twice')
+check(eq(keptToRender(['a', 'b'], known, new Set(), ['c'], 'b'), ['a']), 'a session being popped out is not kept (its pane unmounts and writes its draft before the window opens)')
+
+console.log('\n[smoke] === 1b. the hidden frame queue ===')
+type F = { kind: string; sessionId?: string; messageId?: string; content?: string; callId?: string }
+{
+  const q: QueuedFrame<F>[] = []
+  for (let i = 0; i < 1000; i++) enqueueHiddenFrame(q, { kind: 'delta', sessionId: 's', messageId: 'm1', content: `${i},` }, i)
+  check(q.length === 1, 'a thousand deltas of one message queue as ONE frame (bounded)', `${q.length}`)
+  check(q[0].f.content === Array.from({ length: 1000 }, (_, i) => `${i},`).join(''), 'with their text concatenated in arrival order, exactly')
+  check(q[0].at === 0, 'the merged frame keeps the time the first one arrived')
+  enqueueHiddenFrame(q, { kind: 'progress', sessionId: 's' }, 1001)
+  enqueueHiddenFrame(q, { kind: 'compaction', sessionId: 's' }, 1002)
+  enqueueHiddenFrame(q, { kind: 'command_done', sessionId: 's' }, 1003)
+  check(q.length === 1, 'frames the transcript ignores (progress, compaction, command_done) are not queued')
+  enqueueHiddenFrame(q, { kind: 'tool_start', sessionId: 's', callId: 'c' }, 2000)
+  enqueueHiddenFrame(q, { kind: 'delta', sessionId: 's', messageId: 'm1', content: 'after-tool' }, 2001)
+  enqueueHiddenFrame(q, { kind: 'delta', sessionId: 's', messageId: 'm2', content: 'other' }, 2002)
+  enqueueHiddenFrame(q, { kind: 'done', sessionId: 's', messageId: 'm2' }, 2003)
+  check(eq(q.map((x) => x.f.kind), ['delta', 'tool_start', 'delta', 'delta', 'done']), 'a delta after another frame, or for another message, is NOT merged across it (order kept)', JSON.stringify(q.map((x) => x.f.kind)))
+  check(q[1].at === 2000, 'each queued frame carries when it arrived (tool durations stay true on replay)')
+}
+{
+  type M = { key: string; rowId: number | null; role: string; pending?: boolean; content?: string }
+  const hist: M[] = [{ key: '1', rowId: 1, role: 'user' }, { key: '2', rowId: 2, role: 'assistant' }]
+  const live: M[] = [
+    { key: 'old', rowId: null, role: 'assistant', pending: false },
+    { key: 'tool-x', rowId: null, role: 'tool' },
+    { key: 'asst-9', rowId: null, role: 'assistant', pending: true, content: 'streaming so far' }
+  ]
+  const merged = mergeHistoryKeepingLive(hist, live)
+  check(eq(merged.map((m) => m.key), ['1', '2', 'asst-9']), 'history load: history, then the reply still streaming (nothing else from before)', JSON.stringify(merged.map((m) => m.key)))
+  check(merged[2].content === 'streaming so far', 'the streaming reply keeps the text that arrived before history did')
+  check(eq(mergeHistoryKeepingLive(hist, [{ key: '2', rowId: null, role: 'assistant', pending: true }]).map((m) => m.key), ['1', '2']), 'a live row whose key history already has is not added twice')
+  check(eq(mergeHistoryKeepingLive(hist, []).map((m) => m.key), ['1', '2']), 'nothing live: exactly history')
+}
+{
+  // QUEUED_KINDS must be exactly the kinds ChatShell's reducer acts on: one more and nothing breaks,
+  // one fewer and a hidden pane silently loses that kind of frame.
+  const cs0 = read('src/renderer/src/components/ChatShell.tsx')
+  const body = cs0.slice(cs0.indexOf('function applyFrame('), cs0.indexOf('export function ChatShell('))
+  const cases = [...body.matchAll(/^    case '([a-z_]+)'/gm)].map((m) => m[1]).sort()
+  check(eq(cases, [...QUEUED_KINDS].sort()), "QUEUED_KINDS matches the transcript reducer's own cases", `${JSON.stringify(cases)} vs ${JSON.stringify([...QUEUED_KINDS].sort())}`)
+}
 
 console.log('\n[smoke] === 2. wiring ===')
 const mv = read('src/renderer/src/components/MainView.tsx')
@@ -82,8 +125,22 @@ check(/const focused = !kept && i === layout\.focus/.test(mv), 'a kept pane is n
 check(/shown=\{!kept\}/.test(mv), 'ChatShell is told whether it is shown')
 check(/sessionDrag && !kept \?/.test(mv), 'a kept pane is never a drop target')
 const cs = read('src/renderer/src/components/ChatShell.tsx')
-check(/if \(shownRef\.current\) setMessages\(\(prev\) => applyFrame\(prev, f\)\)\s*\n\s*else hiddenFrames\.current\.push\(f\)/.test(cs), 'a hidden pane QUEUES its transcript frames instead of dropping them')
-check(/const queued = hiddenFrames\.current\s*\n\s*hiddenFrames\.current = \[\]\s*\n\s*setMessages\(\(prev\) => queued\.reduce\(applyFrame, prev\)\)/.test(cs), 'shown again, the queue is applied in arrival order, once')
+check(/if \(shownRef\.current\) setMessages\(\(prev\) => applyFrame\(prev, f\)\)\s*\n\s*else enqueueHiddenFrame\(hiddenFrames\.current, f, Date\.now\(\)\)/.test(cs), 'a hidden pane QUEUES its transcript frames (merged) instead of dropping them')
+check(/const queued = hiddenFrames\.current\s*\n\s*hiddenFrames\.current = \[\]\s*\n\s*setMessages\(\(prev\) => update\(queued\.length > 0 \? queued\.reduce\(\(m, q\) => applyFrame\(m, q\.f, q\.at\), prev\) : prev\)\)/.test(cs), 'writeMessages applies the queue first, in arrival order, with each frame\'s arrival time')
+check(/if \(hiddenFrames\.current\.length > 0\) writeMessages\(\(prev\) => prev\)/.test(cs), 'shown again, the queue is drained')
+check((cs.match(/setMessages\(/g) ?? []).length === 3, 'setMessages is called in exactly three places: writeMessages, replaceMessages and the live frame (every other write drains the queue first)', `${(cs.match(/setMessages\(/g) ?? []).length}`)
+check(/setMessages\(\(prev\) => mergeHistoryKeepingLive\(rows, queued\.reduce\(\(m, q\) => applyFrame\(m, q\.f, q\.at\), prev\)\)\)/.test(cs) && /replaceMessages\(coalesceToolResults\(rows\.map\(fromHistory\)\)\)\s*\n\s*setHistoryLoaded\(true\)/.test(cs), 'a history load treats a hidden pane exactly like a visible one: queue applied, then history plus the reply still streaming (no lost text, no second copy)')
+check(/const dup = fin\.key !== next\[idx\]\.key \? next\.findIndex\(\(m, i\) => i !== idx && m\.key === fin\.key\) : -1/.test(cs) && /next\.splice\(idx, 1\)/.test(cs), "a done whose reply history already holds drops the streamed copy (never two rows with one key)")
+check(/if \(!el \|\| !shownRef\.current\) return\s*\n\s*lastScrollTop\.current = el\.scrollTop/.test(cs), 'the scroll position is recorded only while shown (a moved hidden node resets to 0)')
+check(/else if \(scrollerRef\.current\) scrollerRef\.current\.scrollTop = lastScrollTop\.current/.test(cs), 'shown again and not following the bottom, the scroll position is restored')
+check(/if \(!shown && readAloud && speechOk\) window\.speechSynthesis\.cancel\(\)/.test(cs), 'read-aloud stops when the pane is kept off screen')
+check(/startTs: now/.test(cs) && /endTs: now/.test(cs) && !/startTs: Date\.now\(\)/.test(cs.slice(0, cs.indexOf('export function ChatShell('))), 'the reducer stamps tool rows with the frame\'s arrival time')
+check(/onJumpHandled\?\.\(\) \/\/ consumed/.test(cs) && /jumpTo=\{jump && jump\.sessionId === target \? jump : null\}/.test(mv) && /const onJumpHandled = useCallback\(\(\) => setJump\(null\), \[\]\)/.test(mv), 'a search jump is passed as the same object and cleared once taken (a kept pane cannot re-land it every render)')
+check(/keptToRender\(keep\.kept, knownIds, popped, layout\.panes, popping\)/.test(mv) && /else setPopping\(id\)/.test(mv), 'popping out never races a kept pane: it is excluded while popping, and the window opens after its unmount')
+for (const f of ['ToolsetsChip', 'WorkFolderChip', 'GitMark']) {
+  const src = read(`src/renderer/src/components/${f}.tsx`)
+  check(/if \(e\.key !== 'Escape'\) return[\s\S]{0,260}?if \(button\.current\?\.closest\('\[inert\]'\)\) return void [^\n]+\n\s*e\.stopPropagation\(\)/.test(src), `${f}: a menu left open in a kept (inert) pane does not swallow Esc`)
+}
 check(/useLayoutEffect\(\(\) => \{\s*\n\s*shownRef\.current = shown/.test(cs), 'the queue drains in a layout effect (before paint, so the first frame shown is current)')
 check(/if \(stickRef\.current && shownRef\.current\) stickToBottom\(\)/.test(cs), 'a hidden pane does not force a layout per frame to stick to the bottom')
 check(/if \(shownRef\.current\) refreshArtifacts\(1_500\)\s*\n\s*else artifactsStale\.current = true/.test(cs), 'a hidden pane marks the artifact chips stale rather than refetching per tool')

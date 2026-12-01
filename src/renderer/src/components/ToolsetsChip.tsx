@@ -56,6 +56,9 @@ export function ToolsetsChip({ sessionId, refreshKey }: { sessionId: string; ref
     // Esc closes this menu, not whatever is behind it (the dock), and gives focus back to the chip.
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape') return
+      // In a conversation kept off screen (an inert pane, @shared/kept-panes) this Esc is not for
+      // us: close quietly and let it reach what is on screen.
+      if (button.current?.closest('[inert]')) return void setOpen(false)
       e.stopPropagation()
       setOpen(false)
       button.current?.focus()

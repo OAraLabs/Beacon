@@ -40,13 +40,69 @@ export function nextKept(
   return out
 }
 
-/** The kept sessions to actually render: still known, not popped out, not on screen. */
+/** The kept sessions to actually render: still known, not popped out or being popped out, not on
+ *  screen. `popping` is the session on its way to its own window: its pane must unmount (that is
+ *  what writes its draft) BEFORE the window opens and reads the draft. */
 export function keptToRender(
   kept: readonly string[],
   known: ReadonlySet<string>,
   popped: ReadonlySet<string>,
-  shown: readonly (string | null)[]
+  shown: readonly (string | null)[],
+  popping: string | null = null
 ): string[] {
   const on = new Set(shown)
-  return kept.filter((id) => known.has(id) && !popped.has(id) && !on.has(id))
+  return kept.filter((id) => known.has(id) && !popped.has(id) && id !== popping && !on.has(id))
+}
+
+// ── the hidden pane's frame queue ────────────────────────────────────────────────────────────────
+// A kept pane does not re-render its transcript per frame; ChatShell queues the frames and applies
+// them, in order, when it is shown. Two rules keep that queue small and the replay exact:
+//   - only frames the transcript reducer acts on are queued (QUEUED_KINDS: ChatShell's applyFrame
+//     returns the list unchanged for every other kind, so dropping them changes nothing);
+//   - a delta right after a delta for the same message is merged into it. Applying the merged delta
+//     gives the same row as applying both (the reducer appends a delta's text to its message), so a
+//     long hidden reply is one queued frame, not thousands.
+// Each entry keeps the time it ARRIVED: the reducer stamps tool rows with it (durations), and a
+// replay must not stamp them all with the moment the pane came back.
+
+/** A frame waiting in a hidden pane's queue, with when it arrived. */
+export interface QueuedFrame<F> {
+  f: F
+  at: number
+}
+
+/** The frame kinds the transcript reducer (ChatShell applyFrame) acts on. kept-panes-smoke checks
+ *  this against the reducer's own cases. */
+export const QUEUED_KINDS: ReadonlySet<string> = new Set(['message', 'delta', 'done', 'tool_start', 'tool_end', 'error'])
+
+type DeltaLike = { kind: 'delta'; sessionId: string; messageId: string; content: string }
+
+/** Add one frame to a hidden pane's queue (in place), merging consecutive deltas of one message. */
+export function enqueueHiddenFrame<F extends { kind: string }>(queue: QueuedFrame<F>[], f: F, at: number): void {
+  if (!QUEUED_KINDS.has(f.kind)) return
+  const last = queue[queue.length - 1]
+  if (f.kind === 'delta' && last && last.f.kind === 'delta') {
+    const a = last.f as unknown as DeltaLike
+    const b = f as unknown as DeltaLike
+    if (a.sessionId === b.sessionId && a.messageId === b.messageId) {
+      last.f = { ...a, content: a.content + b.content } as unknown as F
+      return
+    }
+  }
+  queue.push({ f, at })
+}
+
+/** What a transcript holds after a wholesale load from history (the mount's read, a jump's backfill).
+ *  History is the truth for everything it holds, but it cannot hold a reply that is STILL STREAMING:
+ *  that text exists only in the live rows. Replacing wholesale dropped it, so text that streamed
+ *  between opening a running conversation and its history arriving was lost (and a hidden pane that
+ *  replayed its queue instead got a second copy). Rule: history, then every live streaming reply
+ *  (assistant, pending, no durable rowid) whose key history does not already have. */
+export function mergeHistoryKeepingLive<M extends { key: string; rowId: number | null; role: string; pending?: boolean }>(
+  history: readonly M[],
+  current: readonly M[]
+): M[] {
+  const have = new Set(history.map((m) => m.key))
+  const live = current.filter((m) => m.role === 'assistant' && m.pending === true && m.rowId === null && !have.has(m.key))
+  return live.length > 0 ? [...history, ...live] : [...history]
 }

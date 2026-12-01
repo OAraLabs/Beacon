@@ -129,6 +129,7 @@ import { TodayHome } from './TodayHome'
 import { ErrorBoundary } from './ErrorBoundary'
 import { HOME, LAST_SESSION_KEY, beginFromHome, resolveLaunchTarget, type ChatTarget } from '@shared/chat-home'
 import { keptToRender, nextKept } from '@shared/kept-panes'
+import { TitleRefreshTimers } from '@shared/title-refresh'
 import { readSessionSettings, readSettingsChunked, sessionSettingsBatch } from '@shared/settings-batch'
 import {
   closePane,
@@ -844,6 +845,9 @@ export function MainView() {
    * the swap. The nonce makes a repeat jump to the same row fire again instead of no-op'ing.
    */
   const [jump, setJump] = useState<{ sessionId: string; messageId: string; nonce: number } | null>(null)
+  // A jump is consumed once: the pane that lands it clears it. Passed through as the SAME object (not a
+  // fresh literal per render), so a kept pane's jump effect cannot re-run on every MainView render.
+  const onJumpHandled = useCallback(() => setJump(null), [])
   const [sheetOpen, setSheetOpen] = useState(false)
   sheetOpenRef.current = sheetOpen
   // The side panel (@shared/side-panel): the chat view's right-hand companion, hosting the
@@ -1099,7 +1103,9 @@ export function MainView() {
       setActive((cur) => removeSession(cur, id))
       setPopping(id)
     } else if (id === activeRef.current) setPopping(id) // the lone pane: placeholder, then open
-    else void window.beacon?.sessionWindows.open(id)
+    // Not on screen: it may still be a kept pane holding a draft. Popping first unmounts it (that
+    // writes the draft); the effect below opens the window after that commit, as for a pane.
+    else setPopping(id)
   }, [])
   useEffect(() => {
     if (!popping) return
@@ -1199,7 +1205,7 @@ export function MainView() {
   const [keep, setKeep] = useState<{ panes: readonly ChatTarget[]; kept: string[] }>(() => ({ panes: layout.panes, kept: [] }))
   if (keep.panes !== layout.panes) setKeep({ panes: layout.panes, kept: nextKept(keep.kept, keep.panes, layout.panes) })
   const knownIds = useMemo(() => new Set(sessions.map((s) => s.id)), [sessions])
-  const keptPanes = keptToRender(keep.kept, knownIds, popped, layout.panes)
+  const keptPanes = keptToRender(keep.kept, knownIds, popped, layout.panes, popping)
 
   // A sidebar session row being dragged: the panes show their drop zones. Read off the drag's own
   // payload type, so no other drag (a file, a link) lights them up.
@@ -1692,18 +1698,12 @@ export function MainView() {
         void refreshSessions()
       }, 1500)
     }
-    // Titles are made daemon-side after a turn ends (a model call, seconds later), so the refresh a
-    // `done` schedules can land before the title exists. One more pass ~12 s after `done` picks it
-    // up. Its own timer, so scheduleRefresh's `if (pending) return` can't swallow it, and re-armed
-    // only when idle, so a burst of finished turns doesn't stack timers.
-    let titlePending: ReturnType<typeof setTimeout> | null = null
-    const scheduleTitleRefresh = (): void => {
-      if (titlePending) return
-      titlePending = setTimeout(() => {
-        titlePending = null
-        void refreshSessions()
-      }, 12_000)
-    }
+    // One more refresh ~12 s after each finished turn, per session (@shared/title-refresh): the title is
+    // written daemon-side after `done`, and a single shared timer missed the second session's.
+    const titleRefresh = new TitleRefreshTimers(
+      { setTimeout: (cb, ms) => setTimeout(cb, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
+      () => void refreshSessions()
+    )
 
     const offStream = b.chat.onStream((f) => {
       // DAEMON LIVENESS, and it belongs HERE rather than in ChatShell. A frame
@@ -1729,7 +1729,7 @@ export function MainView() {
       // list fetch plus settings reads per row. Deltas still paint live in ChatShell, which has its
       // own subscription.
       if (f.kind === 'done' || f.kind === 'message' || f.kind === 'command_done' || f.kind === 'error') scheduleRefresh()
-      if (f.kind === 'done') scheduleTitleRefresh()
+      if (f.kind === 'done') titleRefresh.arm(f.sessionId)
     })
     // SESSION_SWITCH means "take me to this conversation" — from a notification click or a
     // beacon://open deep link — and both can land while another view is up. select() alone
@@ -1757,7 +1757,7 @@ export function MainView() {
       offPlacement()
       window.removeEventListener('beacon:open-session', onOpenSession)
       if (pending) clearTimeout(pending)
-      if (titlePending) clearTimeout(titlePending)
+      titleRefresh.dispose()
     }
   }, [refreshSessions, select, syncActive, showPane])
 
@@ -2202,7 +2202,8 @@ export function MainView() {
                   onFileInsertConsumed={onFileInsertConsumed}
                   handsFreePhase={focused ? handsFreePhase : undefined}
                   onHandsFreeToggle={focused && voiceOffered ? () => void onHandsFreeToggle() : undefined}
-                  jumpTo={jump && jump.sessionId === target ? { messageId: jump.messageId, nonce: jump.nonce } : null}
+                  jumpTo={jump && jump.sessionId === target ? jump : null}
+                  onJumpHandled={onJumpHandled}
                   sessionTitle={titles[target] ?? sessions.find((s) => s.id === target)?.title}
                   onForked={openForked}
                   dockPane={focused && panelShowing ? panel.pane : null}
