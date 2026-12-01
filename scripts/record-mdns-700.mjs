@@ -90,6 +90,30 @@ async function stop(p) {
 }
 const dnssd = (args, seconds) => spawnSync('/usr/bin/dns-sd', ['-t', String(seconds), ...args], { encoding: 'utf8', timeout: (seconds + 5) * 1000 }).stdout ?? ''
 const procs = []
+// The daemons run in their own process group (detached), so a Ctrl-C to this script does not reach them and `finally` would
+// not run: stop them on a signal too, or a daemon would keep announcing on the LAN.
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(sig, () => {
+    for (const p of procs) {
+      try {
+        process.kill(-p.pid, 'SIGTERM')
+      } catch {
+        /* gone */
+      }
+    }
+    setTimeout(() => {
+      for (const p of procs) {
+        try {
+          process.kill(-p.pid, 'SIGKILL')
+        } catch {
+          /* gone */
+        }
+      }
+      rmSync(home, { recursive: true, force: true })
+      process.exit(130)
+    }, 3000)
+  })
+}
 const rec = { daemon: 'Prometheus PR 700 at 0913521 (pairing PR 4 of 5), run on a Developer-ID-signed python3.12, scratch home', placeholder_ip: PLACEHOLDER_IP }
 try {
   // 1. A configured daemon, made the way Beacon makes one, on loopback first.
@@ -105,7 +129,8 @@ try {
   // 2. Home-network mode on this Mac's one LAN address, with the owner's plain-HTTP opt-in (until TLS), and a test name.
   const cfg = join(home, '.prometheus/prometheus.yaml')
   execFileSync(PY, ['-I', '-B', '-c', `import sys, yaml; p = sys.argv[1]; d = yaml.safe_load(open(p)) or {}; d.setdefault('web', {})['bind'] = sys.argv[2]; d['network'] = {'home_network': True, 'allow_plaintext_lan': True}; d.setdefault('discovery', {})['mdns'] = True; d.setdefault('pairing', {})['display_name'] = sys.argv[3]; yaml.safe_dump(d, open(p, 'w'))`, cfg, lan, NAME])
-  p = run({})
+  // The same ephemeral ports again, never left to what the config happened to keep (8005/8010 on the LAN address).
+  p = run({ PROMETHEUS_WEB_API_PORT: String(api), PROMETHEUS_WEB_WS_PORT: String(ws) })
   if (!(await until(async () => (await call(lan, 'GET', '/api/status', null, master)).status === 200, 60000))) throw new Error('did not come up on the LAN address: ' + p.lastErr())
   const hello = await call(lan, 'GET', '/api/hello')
   rec.hello = hello
