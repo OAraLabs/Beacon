@@ -13,7 +13,7 @@
  *
  *   npm run build && npm run smoke:frame-batch
  */
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { FrameBatcher, deliverBatch, isUrgent, type FrameBatchClock, type StreamItem } from '@shared/frame-batch'
 import type { ChatStreamFrame } from '@shared/ipc'
@@ -29,7 +29,7 @@ function check(cond: boolean, label: string, detail?: string): void {
   console.log(`  ${cond ? 'ok  ' : 'FAIL'} ${label}${detail !== undefined && !cond ? ` — ${detail}` : ''}`)
   if (!cond) failures++
 }
-const MIN_CHECKS = 36
+const MIN_CHECKS = 40
 process.on('uncaughtException', (e) => {
   console.error(`frame-batch: CRASHED at check ${checks + 1}: ${e instanceof Error ? e.message : String(e)}`)
   process.exitCode = 1
@@ -221,6 +221,15 @@ check(/if \(channel !== IPC\.STREAM_BATCH\) streamBatcher\.flushNow\(\)/.test(ma
 check(/streamBatcher\.dispose\(\)/.test(main), 'quitting flushes what is buffered')
 const notifyIdx = main.indexOf('notify(`Prometheus')
 check(notifyIdx > main.indexOf("streamBatcher.push({ c: 'chat', f })") && notifyIdx < main.indexOf("streamBatcher.push({ c: 'chat', f })") + 1500, 'the reply notification is raised in onStreamFrame itself, per frame')
+// Direct sends skip broadcast(), so each flushes the queued frames itself (nothing overtakes them).
+check(/streamBatcher\.flushNow\(\)\s*\n[^\n]*webContents\.send\(IPC\.CONNECTION_STATUS_CHANGED/.test(main), 'the status sent on page load flushes queued frames first')
+check(/streamBatcher\.flushNow\(\)[^\n]*\n[^\n]*webContents\.send\(IPC\.SESSION_SWITCH/.test(main), 'the switch sent when a session window closes flushes queued frames first')
+check(/beforeSend: \(\) => streamBatcher\.flushNow\(\)/.test(main) && /deps\.beforeSend\?\.\(\)\s*\n[^\n]*webContents\.send\(IPC\.SESSION_WINDOW_CLOSING\)/.test(read('src/main/session-windows.ts')), "a session window's close request flushes queued frames first")
+// Probes that inject frames must use the shipped channel, or their checks pass on frames nobody hears.
+{
+  const stale = readdirSync(join(ROOT, 'scripts')).filter((f) => /\.(mjs|js|cjs)$/.test(f)).filter((f) => /webContents\.send\(\s*['"`](chat:stream|gateway:event)['"`]/.test(read(`scripts/${f}`)))
+  check(stale.length === 0, 'no probe sends frames on the removed chat:stream / gateway:event channels', stale.join(', '))
+}
 const preload = read('src/preload/index.ts')
 check((preload.match(/ipcRenderer\.on\(IPC\.STREAM_BATCH/g) ?? []).length === 1, 'the preload walks each batch with ONE listener (two would put every chat frame ahead of every gateway frame)')
 check(/deliverBatch\(items, chatSubs, gwSubs,/.test(preload), 'and delivers it with the smoke-pinned deliverBatch')

@@ -507,7 +507,8 @@ let isQuitting = false
 // Session windows (@shared/session-windows): conversations popped out into their own OS windows.
 const sessionWindows = createSessionWindows({
   isQuitting: () => isQuitting,
-  onChange: (ids) => broadcast(IPC.SESSION_WINDOWS_CHANGED, ids)
+  onChange: (ids) => broadcast(IPC.SESSION_WINDOWS_CHANGED, ids),
+  beforeSend: () => streamBatcher.flushNow()
 })
 /** Show a session: in its own window when it has one (one place at a time), else in the main window. */
 function showSession(sessionId: string): void {
@@ -1708,6 +1709,8 @@ function createWindow(): void {
   win.webContents.on('did-finish-load', () => {
     // Restore the persisted zoom (Electron resets to 100% each load otherwise). ⌘+/-/0 then stick.
     if (typeof st.zoom === 'number') win.webContents.setZoomLevel(st.zoom)
+    // A direct send skips broadcast(), so flush the queued frames first: nothing overtakes them.
+    streamBatcher.flushNow()
     if (connection) win.webContents.send(IPC.CONNECTION_STATUS_CHANGED, connection.getStatus())
   })
   // A link in the shell is an EXTERNAL link: it goes to the OS browser, never
@@ -2447,6 +2450,7 @@ app.whenReady().then(() => {
     // and the switch lands in the main window instead of being bounced back to the closed one.
     showInMain: (sessionId) => {
       showWindow()
+      streamBatcher.flushNow() // a direct send: the frames queued before it go first
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.SESSION_SWITCH, sessionId)
     }
   })

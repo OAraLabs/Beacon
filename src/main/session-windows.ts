@@ -33,6 +33,9 @@ export interface SessionWindowsDeps {
   isQuitting: () => boolean
   /** The set of popped-out sessions changed (opened, closed). Broadcast it. */
   onChange: (ids: string[]) => void
+  /** Runs before main sends a window anything directly, so it cannot overtake queued daemon frames
+   *  (main passes the frame batcher's flushNow, @shared/frame-batch). */
+  beforeSend?: () => void
 }
 
 export interface SessionWindows {
@@ -127,6 +130,7 @@ export function createSessionWindows(deps: SessionWindowsDeps): SessionWindows {
       if (deps.isQuitting() || ready.has(sessionId)) return
       e.preventDefault()
       if (timers.has(sessionId)) return
+      deps.beforeSend?.()
       if (!win.webContents.isDestroyed()) win.webContents.send(IPC.SESSION_WINDOW_CLOSING)
       timers.set(
         sessionId,
