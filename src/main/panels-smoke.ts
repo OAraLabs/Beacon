@@ -23,7 +23,7 @@ import {
 } from '@shared/gateway-events'
 import { RestClient } from './connection/rest'
 import { resolveView, NAV_VIEWS, DEFAULT_VIEW } from '@shared/views'
-import { isAllowedDaemonPath, fmtUptime, tokenPct, CONFIG_TABS, asList, joinFilePath, parentFilePath, breadcrumbs, fmtBytes, mergeSkillPins, cronFormReady, cronJobStatus, groupStoriesByStatus, nextStoryPosition, STORY_COLUMNS, httpStatusFromError, isAuthError, nextToken, connectionTestLabel, type StoryDTO, successPct, ratePct, rateColor } from '@shared/daemon-api'
+import { isAllowedDaemonPath, fmtUptime, tokenPct, CONFIG_TABS, asList, joinFilePath, parentFilePath, breadcrumbs, fmtBytes, mergeSkillPins, cronFormReady, cronJobStatus, groupStoriesByStatus, nextStoryPosition, storyBlockedLine, STORY_COLUMNS, httpStatusFromError, isAuthError, nextToken, connectionTestLabel, type StoryDTO, successPct, ratePct, rateColor } from '@shared/daemon-api'
 import { previewTitle } from '@shared/preview'
 import { buildSessionTree, isSubagent, parentKeyOf, sessionDisplayTitle, snippetTitle } from '@shared/session-tree'
 
@@ -477,6 +477,9 @@ console.log('\n[smoke] === 12. write bridge ===')
   ]
   const grouped = groupStoriesByStatus(kStories)
   assert(grouped.todo.length === 2 && grouped.done.length === 1 && grouped.blocked.length === 0, 'groupStoriesByStatus buckets by status')
+  assert(storyBlockedLine({ status: 'blocked', blocked_reason: '  waiting on the API key  ' }) === 'waiting on the API key', 'a blocked story shows its reason, trimmed')
+  assert(storyBlockedLine({ status: 'blocked', blocked_reason: '   ' }) === null && storyBlockedLine({ status: 'blocked', blocked_reason: null }) === null && storyBlockedLine({ status: 'blocked' }) === null, 'no reason (blank, null, absent): no line')
+  assert(storyBlockedLine({ status: 'in_progress', blocked_reason: 'old reason' }) === null, 'a reason left on a story that moved on is not shown')
   assert(STORY_COLUMNS.length === 4 && STORY_COLUMNS[0].id === 'todo' && STORY_COLUMNS[3].id === 'done', 'STORY_COLUMNS = the 4 board columns in order')
   assert(
     nextStoryPosition(kStories, 'todo') === 2 && nextStoryPosition(kStories, 'done') === 1 && nextStoryPosition(kStories, 'blocked') === 0,
