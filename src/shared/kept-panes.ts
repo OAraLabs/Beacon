@@ -1,3 +1,4 @@
+import type { ContentPart } from './parts'
 // Conversations kept alive off screen.
 //
 // WHY. Each conversation pane is a ChatShell keyed by its session. Switching sessions used to
@@ -92,17 +93,50 @@ export function enqueueHiddenFrame<F extends { kind: string }>(queue: QueuedFram
   queue.push({ f, at })
 }
 
+/** The rows a merge reads. Structural, so the smoke can build them literally. */
+export interface MergeableRow {
+  key: string
+  rowId: number | null
+  role: string
+  pending?: boolean
+  content: string | ContentPart[]
+}
+
+const textOf = (c: string | ContentPart[]): string =>
+  typeof c === 'string' ? c.trim() : c.filter((p) => p.type === 'text').map((p) => p.text ?? '').join('\n\n').trim()
+
 /** What a transcript holds after a wholesale load from history (the mount's read, a jump's backfill).
- *  History is the truth for everything it holds, but it cannot hold a reply that is STILL STREAMING:
- *  that text exists only in the live rows. Replacing wholesale dropped it, so text that streamed
- *  between opening a running conversation and its history arriving was lost (and a hidden pane that
- *  replayed its queue instead got a second copy). Rule: history, then every live streaming reply
- *  (assistant, pending, no durable rowid) whose key history does not already have. */
-export function mergeHistoryKeepingLive<M extends { key: string; rowId: number | null; role: string; pending?: boolean }>(
-  history: readonly M[],
-  current: readonly M[]
-): M[] {
+ *
+ * History is the truth for everything it holds, but it can lag the live rows: HISTORY_FETCH answers
+ * from the cache, and the cache only gets a finished reply from the reconcile that reply's `done`
+ * starts. So a load can land without the turn that is running, or that just ended. Replacing wholesale
+ * dropped those rows: streamed text, a reply that finished while history was in flight, the running
+ * turn's tool cards (whose `tool_end` then found nothing). Kept on top of history, in order, each only
+ * if history does not already have it:
+ *   - an assistant row with no durable rowid (streaming, or finished without one), unless history holds
+ *     an assistant reply with the same text (a `done` without a rowid cannot be matched by key);
+ *   - an assistant row whose rowid is above everything history holds (finished and re-keyed, not yet
+ *     in the cache);
+ *   - a live tool card (`tool-<callId>`) whose call history does not carry in any row.
+ * Everything else live (older rows, user echoes) is history's to say. */
+export function mergeHistoryKeepingLive<M extends MergeableRow>(history: readonly M[], current: readonly M[]): M[] {
   const have = new Set(history.map((m) => m.key))
-  const live = current.filter((m) => m.role === 'assistant' && m.pending === true && m.rowId === null && !have.has(m.key))
+  let maxRow = -Infinity
+  const replies = new Set<string>()
+  const calls = new Set<string>()
+  for (const m of history) {
+    if (m.rowId !== null && m.rowId > maxRow) maxRow = m.rowId
+    if (m.role === 'assistant') replies.add(textOf(m.content))
+    if (Array.isArray(m.content)) for (const p of m.content) if (p.type === 'toolCall' && p.id) calls.add(p.id)
+  }
+  const live = current.filter((m) => {
+    if (have.has(m.key)) return false
+    if (m.role === 'assistant') {
+      if (m.rowId === null) return m.pending === true || !replies.has(textOf(m.content))
+      return m.rowId > maxRow
+    }
+    if (m.role === 'tool' && m.key.startsWith('tool-')) return !calls.has(m.key.slice('tool-'.length))
+    return false
+  })
   return live.length > 0 ? [...history, ...live] : [...history]
 }

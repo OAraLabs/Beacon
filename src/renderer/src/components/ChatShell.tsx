@@ -764,6 +764,9 @@ export function ChatShell({
   /** The reader's scroll position, recorded only while shown: a kept pane's DOM node can be moved
    *  when the panes reorder, and a moved node comes back at scrollTop 0. */
   const lastScrollTop = useRef(0)
+  /** ...and the message at the top of the view then, with its offset: the restore aims at THAT row, so
+   *  rows written while hidden (a drain can slide the render window) do not shift what you were reading. */
+  const lastAnchor = useRef<{ row: string; offset: number } | null>(null)
   // Shown again after being kept off screen: apply the transcript frames queued while hidden (in
   // arrival order, before paint, so the first frame shown is already current), refresh what was
   // skipped, and if the reader was parked at the bottom, put them back there.
@@ -776,7 +779,13 @@ export function ChatShell({
       refreshArtifacts(0)
     }
     if (stickRef.current) stickToBottom()
-    else if (scrollerRef.current) scrollerRef.current.scrollTop = lastScrollTop.current
+    else if (scrollerRef.current) {
+      const el = scrollerRef.current
+      el.scrollTop = lastScrollTop.current
+      const a = lastAnchor.current
+      const row = a ? el.querySelector(`[data-row-id="${a.row}"]`) : null
+      if (a && row) el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - a.offset
+    }
   }, [shown])
   const refreshArtifacts = (delayMs: number): void => {
     if (artifactsTimer.current !== null) clearTimeout(artifactsTimer.current)
@@ -1203,6 +1212,9 @@ export function ChatShell({
     // A hidden pane's scroll events are not the reader's: a moved node resets to 0 and fires one.
     if (!el || !shownRef.current) return
     lastScrollTop.current = el.scrollTop
+    const box = el.getBoundingClientRect()
+    const top = document.elementFromPoint(box.left + box.width / 2, box.top + 8)?.closest('[data-row-id]')
+    lastAnchor.current = top && el.contains(top) ? { row: top.getAttribute('data-row-id') ?? '', offset: top.getBoundingClientRect().top - box.top } : null
     const g = { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }
     // TWO thresholds. Sticking is tight (keep following a streaming reply); the PILL is a
     // screenful (a way back), so it does not flicker on every nudge of the wheel.
@@ -1859,6 +1871,9 @@ export function ChatShell({
       spokenKeyRef.current = null
       return
     }
+    // A pane kept off screen says nothing, and does not mark anything spoken: a reply that lands while
+    // it is hidden (a drain moves `rendered`) is read when it is shown again.
+    if (!shown) return
     const last = [...rendered].reverse().find((m) => m.role === 'assistant' && !m.pending)
     if (!last) return
     if (spokenKeyRef.current === null) {
@@ -1871,7 +1886,7 @@ export function ChatShell({
     if (!speakable(text)) return
     synth.cancel()
     synth.speak(new SpeechSynthesisUtterance(speechText(text)))
-  }, [readAloud, rendered, speechOk])
+  }, [readAloud, rendered, speechOk, shown])
 
   // Publish the newest FINISHED reply into the hidden aria-live region (audit #11).
   //

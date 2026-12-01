@@ -27,7 +27,7 @@ function check(cond: boolean, label: string, detail?: string): void {
   if (!cond) failures++
 }
 // A crash partway through must read as INCOMPLETE, never as a pass.
-const MIN_CHECKS = 55
+const MIN_CHECKS = 62
 process.on('uncaughtException', (e) => {
   console.error(`kept-panes: CRASHED at check ${checks + 1}: ${e instanceof Error ? e.message : String(e)}`)
   process.exitCode = 1
@@ -93,18 +93,30 @@ type F = { kind: string; sessionId?: string; messageId?: string; content?: strin
   check(q[1].at === 2000, 'each queued frame carries when it arrived (tool durations stay true on replay)')
 }
 {
-  type M = { key: string; rowId: number | null; role: string; pending?: boolean; content?: string }
-  const hist: M[] = [{ key: '1', rowId: 1, role: 'user' }, { key: '2', rowId: 2, role: 'assistant' }]
+  type M = { key: string; rowId: number | null; role: string; pending?: boolean; content: string | { type: 'text' | 'toolCall'; text?: string; id?: string }[] }
+  const hist: M[] = [
+    { key: '1', rowId: 1, role: 'user', content: 'hi' },
+    { key: '2', rowId: 2, role: 'assistant', content: [{ type: 'text', text: 'an old reply' }, { type: 'toolCall', id: 'done-call' }] }
+  ]
+  const merge = (h: M[], c: M[]): string[] => (mergeHistoryKeepingLive(h as never, c as never) as M[]).map((m) => m.key)
   const live: M[] = [
-    { key: 'old', rowId: null, role: 'assistant', pending: false },
-    { key: 'tool-x', rowId: null, role: 'tool' },
+    { key: 'u-echo', rowId: null, role: 'user', content: 'typed', pending: true },
     { key: 'asst-9', rowId: null, role: 'assistant', pending: true, content: 'streaming so far' }
   ]
-  const merged = mergeHistoryKeepingLive(hist, live)
-  check(eq(merged.map((m) => m.key), ['1', '2', 'asst-9']), 'history load: history, then the reply still streaming (nothing else from before)', JSON.stringify(merged.map((m) => m.key)))
+  const merged = mergeHistoryKeepingLive(hist as never, live as never) as M[]
+  check(eq(merged.map((m) => m.key), ['1', '2', 'asst-9']), 'history load: history, then the reply still streaming', JSON.stringify(merged.map((m) => m.key)))
   check(merged[2].content === 'streaming so far', 'the streaming reply keeps the text that arrived before history did')
-  check(eq(mergeHistoryKeepingLive(hist, [{ key: '2', rowId: null, role: 'assistant', pending: true }]).map((m) => m.key), ['1', '2']), 'a live row whose key history already has is not added twice')
-  check(eq(mergeHistoryKeepingLive(hist, []).map((m) => m.key), ['1', '2']), 'nothing live: exactly history')
+  check(eq(merge(hist, [{ key: '2', rowId: null, role: 'assistant', pending: true, content: 'x' }]), ['1', '2']), 'a live row whose key history already has is not added twice')
+  check(eq(merge(hist, []), ['1', '2']), 'nothing live: exactly history')
+  // A reply that FINISHED while history was in flight: the cache gets it only from the reconcile its
+  // done starts, so history can lack it. It must survive, re-keyed (rowid above history's) or not.
+  check(eq(merge(hist, [{ key: '3', rowId: 3, role: 'assistant', content: 'finished meanwhile' }]), ['1', '2', '3']), 'a finished reply re-keyed to a rowid history does not hold yet is kept')
+  check(eq(merge(hist, [{ key: 'asst-10', rowId: null, role: 'assistant', pending: false, content: 'finished, no rowid' }]), ['1', '2', 'asst-10']), 'a finished reply with no rowid that history lacks is kept')
+  check(eq(merge(hist, [{ key: 'asst-11', rowId: null, role: 'assistant', pending: false, content: [{ type: 'text', text: 'an old reply' }] }]), ['1', '2']), 'a rowid-less reply whose text history already holds is not added twice')
+  check(eq(merge(hist, [{ key: '1x', rowId: 1, role: 'assistant', content: 'older' }]), ['1', '2']), 'a live row with a rowid history has passed is history\'s to say')
+  // The running turn's tool cards: keyed tool-<callId>, dropped before, so their tool_end found nothing.
+  check(eq(merge(hist, [{ key: 'tool-c7', rowId: null, role: 'tool', content: [{ type: 'toolCall', id: 'c7' }] }]), ['1', '2', 'tool-c7']), "a live tool card from the running turn is kept")
+  check(eq(merge(hist, [{ key: 'tool-done-call', rowId: null, role: 'tool', content: [{ type: 'toolCall', id: 'done-call' }] }]), ['1', '2']), 'a tool card whose call history already carries is not added twice')
 }
 {
   // QUEUED_KINDS must be exactly the kinds ChatShell's reducer acts on: one more and nothing breaks,
@@ -132,8 +144,12 @@ check((cs.match(/setMessages\(/g) ?? []).length === 3, 'setMessages is called in
 check(/setMessages\(\(prev\) => mergeHistoryKeepingLive\(rows, queued\.reduce\(\(m, q\) => applyFrame\(m, q\.f, q\.at\), prev\)\)\)/.test(cs) && /replaceMessages\(coalesceToolResults\(rows\.map\(fromHistory\)\)\)\s*\n\s*setHistoryLoaded\(true\)/.test(cs), 'a history load treats a hidden pane exactly like a visible one: queue applied, then history plus the reply still streaming (no lost text, no second copy)')
 check(/const dup = fin\.key !== next\[idx\]\.key \? next\.findIndex\(\(m, i\) => i !== idx && m\.key === fin\.key\) : -1/.test(cs) && /next\.splice\(idx, 1\)/.test(cs), "a done whose reply history already holds drops the streamed copy (never two rows with one key)")
 check(/if \(!el \|\| !shownRef\.current\) return\s*\n\s*lastScrollTop\.current = el\.scrollTop/.test(cs), 'the scroll position is recorded only while shown (a moved hidden node resets to 0)')
-check(/else if \(scrollerRef\.current\) scrollerRef\.current\.scrollTop = lastScrollTop\.current/.test(cs), 'shown again and not following the bottom, the scroll position is restored')
+check(/el\.scrollTop = lastScrollTop\.current/.test(cs) && /if \(a && row\) el\.scrollTop \+= row\.getBoundingClientRect\(\)\.top - el\.getBoundingClientRect\(\)\.top - a\.offset/.test(cs), 'shown again and not following the bottom, the view returns to the same message at the same offset')
 check(/if \(!shown && readAloud && speechOk\) window\.speechSynthesis\.cancel\(\)/.test(cs), 'read-aloud stops when the pane is kept off screen')
+{
+  const speak = cs.slice(cs.indexOf('// Speak the newest FINISHED assistant reply'), cs.indexOf('// Publish the newest FINISHED reply'))
+  check(/if \(!shown\) return\s*\n\s*const last = /.test(speak) && speak.indexOf('if (!shown) return') < speak.indexOf('spokenKeyRef.current = last.key') && /\}, \[readAloud, rendered, speechOk, shown\]\)/.test(speak), 'a hidden pane never starts reading aloud and marks nothing spoken (the reply is read once shown)')
+}
 check(/startTs: now/.test(cs) && /endTs: now/.test(cs) && !/startTs: Date\.now\(\)/.test(cs.slice(0, cs.indexOf('export function ChatShell('))), 'the reducer stamps tool rows with the frame\'s arrival time')
 check(/onJumpHandled\?\.\(\) \/\/ consumed/.test(cs) && /jumpTo=\{jump && jump\.sessionId === target \? jump : null\}/.test(mv) && /const onJumpHandled = useCallback\(\(\) => setJump\(null\), \[\]\)/.test(mv), 'a search jump is passed as the same object and cleared once taken (a kept pane cannot re-land it every render)')
 check(/keptToRender\(keep\.kept, knownIds, popped, layout\.panes, popping\)/.test(mv) && /else setPopping\(id\)/.test(mv), 'popping out never races a kept pane: it is excluded while popping, and the window opens after its unmount')

@@ -291,8 +291,17 @@ console.log('\ngroupForRender — rows that did not change keep their identity (
   check('an all-prose row is rendered as the row itself', a[0]?.m === prose)
   check('every message object is the same across two calls on unchanged rows', a.length === b.length && a.every((it, i) => it.kind !== 'msg' || it.m === b[i].m))
   check('the strip still merges calls across rows (cache does not change grouping)', JSON.stringify(a.map((i) => i.kind)) === JSON.stringify(b.map((i) => i.kind)) && a.filter((i) => i.kind === 'timeline').every((t, i) => t.calls?.length === b.filter((x) => x.kind === 'timeline')[i]?.calls?.length))
-  const strips = () => (groupForRender(rows as never) as { kind: string; calls?: unknown[] }[]).filter((i) => i.kind === 'timeline').map((t) => t.calls?.length)
-  check('merging a strip never grows the cached calls (same counts on a third call)', JSON.stringify(strips()) === JSON.stringify(a.filter((i) => i.kind === 'timeline').map((t) => t.calls?.length)))
+  // Two consecutive tool-only rows MERGE into one strip: the case where the strip appends the second
+  // row's calls. Without its own array it would append into the first row's cached calls, and the strip
+  // would grow on every call (2, 3, 4...).
+  const t1 = { key: 't1', role: 'assistant', content: [{ type: 'toolCall', id: 'm1', name: 'bash', args: {} }] }
+  const t2 = { key: 't2', role: 'assistant', content: [{ type: 'toolCall', id: 'm2', name: 'bash', args: {} }] }
+  const counts: number[] = []
+  for (let i = 0; i < 4; i++) {
+    const g = groupForRender([t1, t2] as never) as { kind: string; calls?: unknown[] }[]
+    counts.push(g.length === 1 && g[0].kind === 'timeline' ? (g[0].calls?.length ?? -1) : -1)
+  }
+  check('two tool-only rows merge into ONE strip of exactly 2 calls, call after call', JSON.stringify(counts) === '[2,2,2,2]')
   const changed = { ...prose, content: [{ type: 'text', text: 'all prose, edited' }] }
   const c = groupForRender([changed, mixed, tail] as never) as { kind: string; m?: unknown }[]
   check('a row that changed is a new object, the others are not', c[0]?.m === changed && c[1]?.m === a[1]?.m)
