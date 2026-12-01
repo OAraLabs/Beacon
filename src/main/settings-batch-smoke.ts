@@ -20,7 +20,7 @@ import { openCache } from './cache/db'
 import { CacheRepo } from './cache/repo'
 import { DaemonFolders } from './cache/daemon-folders'
 import { PANEL_WIDTH_KEY } from '@shared/side-panel'
-import { readSessionSettings, sessionSettingKeys, sessionSettingsBatch } from '@shared/settings-batch'
+import { SETTINGS_BATCH_MAX, readSessionSettings, readSettingsChunked, sessionSettingKeys, sessionSettingsBatch } from '@shared/settings-batch'
 
 const ROOT = process.cwd()
 const read = (rel: string): string => readFileSync(join(ROOT, rel), 'utf8')
@@ -34,7 +34,7 @@ function check(cond: boolean, label: string, detail?: string): void {
 }
 // A throw partway (getSettings hitting the parameter cap with the chunking removed) must read as
 // INCOMPLETE, not as a pass.
-const MIN_CHECKS = 30
+const MIN_CHECKS = 39
 process.on('uncaughtException', (e) => {
   console.error(`settings-batch: CRASHED at check ${checks + 1}: ${e instanceof Error ? e.message : String(e)}`)
   process.exitCode = 1
@@ -70,6 +70,30 @@ check(empty.title === '', "an empty title row passes through as '' (the per-key 
 check(empty.pinnedLocal === '', "an empty pinned row passes through as ''")
 check(Number.isNaN(readSessionSettings({ 'viewed:n': 'junk' }, 'n').viewed), 'a corrupt viewed row stays NaN, as before')
 check(readSessionSettings({ 'viewed:a': '9' }, 'b').viewed === 0, "another session's row is never read for this one")
+
+console.log('\n[smoke] === 1b. readSettingsChunked: any number of sessions ===')
+async function chunking(): Promise<void> {
+  // A getMany that behaves like main's: refuses more than SETTINGS_BATCH_MAX keys.
+  const store: Record<string, string> = {}
+  const ids = Array.from({ length: 2000 }, (_, i) => `s${i}`) // 6000 keys: more than one call takes
+  for (const id of ids) store[`viewed:${id}`] = '3'
+  store['title:s1999'] = 'Last one'
+  const calls: number[] = []
+  const getMany = async (keys: string[]): Promise<Record<string, string>> => {
+    calls.push(keys.length)
+    if (keys.length > SETTINGS_BATCH_MAX) throw new Error('batch too large')
+    const out: Record<string, string> = {}
+    for (const k of keys) if (k in store) out[k] = store[k]
+    return out
+  }
+  const got = await readSettingsChunked(sessionSettingsBatch(ids), getMany).catch(() => ({}) as Record<string, string>)
+  check(Object.keys(got).length === 2001, '2000 sessions (6000 keys) read in full, not as {} (the cap is never hit)', `${Object.keys(got).length} keys, calls ${JSON.stringify(calls)}`)
+  check(calls.every((n) => n <= SETTINGS_BATCH_MAX) && calls.length === 2, `split into calls of at most ${SETTINGS_BATCH_MAX}`, JSON.stringify(calls))
+  check(readSessionSettings(got, 's1999').title === 'Last one' && readSessionSettings(got, 's0').viewed === 3, 'rows from the first and the last call both arrive')
+  check(Object.keys(await readSettingsChunked([], getMany)).length === 0 && calls.length === 2, 'no keys, no call')
+  const failing = readSettingsChunked(['a'], async () => { throw new Error('ipc down') })
+  check(await failing.then(() => false, () => true), 'a failed call still rejects (the caller decides what a failure means)')
+}
 
 console.log('\n[smoke] === 2. CacheRepo.getSettings (real sqlite) ===')
 const DB_PATH = join(tmpdir(), `beacon-settings-batch-smoke-${process.pid}.db`)
@@ -127,11 +151,13 @@ clean()
 
 console.log('\n[smoke] === 3. wiring ===')
 const mv = read('src/renderer/src/components/MainView.tsx')
-check(/b\.settings\s*\.getMany\(sessionSettingsBatch\(list\.map\(\(s\) => s\.id\)\)\)/.test(mv), 'refreshSessions reads every row through ONE getMany')
+check(/readSettingsChunked\(sessionSettingsBatch\(list\.map\(\(s\) => s\.id\)\), \(keys\) => b\.settings\.getMany\(keys\)\)/.test(mv), 'refreshSessions reads every row through getMany, chunked under the cap')
 check(!/b\.settings\.get\(`(viewed|title|pinned):\$\{s\.id\}`\)/.test(mv), 'no per-session settings.get remains in the refresh')
 check(/readSessionSettings\(settings, s\.id\)/.test(mv), 'each row reads its values with the smoke-pinned helper')
 check(/getMany: \(keys: string\[\]\) => ipcRenderer\.invoke\(IPC\.SETTINGS_GET_MANY, keys\)/.test(read('src/preload/index.ts')), 'the preload exposes settings.getMany')
 const ipc = read('src/main/ipc.ts')
 check(/handleFromShell\(IPC\.SETTINGS_GET_MANY/.test(ipc), 'main registers it through handleFromShell (sender-checked)')
-check(/Array\.isArray\(keys\)/.test(ipc) && /keys\.length > 5000/.test(ipc), 'main validates the batch and fails loud (a bad batch must not read as "no settings")')
+check(/Array\.isArray\(keys\)/.test(ipc) && /keys\.length > SETTINGS_BATCH_MAX/.test(ipc), 'main validates the batch and fails loud (a bad batch must not read as "no settings")')
 check(/SETTINGS_GET_MANY: 'settings:get-many'/.test(read('src/shared/ipc.ts')), 'the IPC key is declared')
+
+void chunking()

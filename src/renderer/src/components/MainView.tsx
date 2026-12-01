@@ -129,7 +129,7 @@ import { TodayHome } from './TodayHome'
 import { ErrorBoundary } from './ErrorBoundary'
 import { HOME, LAST_SESSION_KEY, beginFromHome, resolveLaunchTarget, type ChatTarget } from '@shared/chat-home'
 import { keptToRender, nextKept } from '@shared/kept-panes'
-import { readSessionSettings, sessionSettingsBatch } from '@shared/settings-batch'
+import { readSessionSettings, readSettingsChunked, sessionSettingsBatch } from '@shared/settings-batch'
 import {
   closePane,
   evenWidths,
@@ -1253,7 +1253,9 @@ export function MainView() {
     setSessions(list)
     // ONE settings read for every row (@shared/settings-batch), not three IPC round trips per session.
     // A failed batch reads as "no local rows", as each per-key `.catch(() => null)` did.
-    const settings = await b.settings.getMany(sessionSettingsBatch(list.map((s) => s.id))).catch(() => ({}) as Record<string, string>)
+    const settings = await readSettingsChunked(sessionSettingsBatch(list.map((s) => s.id)), (keys) => b.settings.getMany(keys)).catch(
+      () => ({}) as Record<string, string>
+    )
     const entries = await Promise.all(
       list.map(async (s) => {
         const { viewed: lv, title, pinnedLocal: local } = readSessionSettings(settings, s.id)
