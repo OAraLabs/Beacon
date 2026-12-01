@@ -19,6 +19,7 @@ import { finalizeRow, orderForRender } from '@shared/message-order'
 import { ModelSwitcher } from './ModelSwitcher'
 import { hostDisplayName } from '@shared/daemon-api'
 import { GitChip } from './GitMark'
+import { ToolsetsChip } from './ToolsetsChip'
 import { WorkFolderChip } from './WorkFolderChip'
 import { otherComputerName } from '@shared/work-folder'
 import { speakable, speechText } from '@shared/speech-text'
@@ -1887,6 +1888,10 @@ export function ChatShell({
               disabled={profileState.effective === null}
             />
           )}
+          {/* Which groups of tools this chat's next run is offered (Prometheus PR 988). Asked for this device's own
+              chats too: the route answers a scoped device for its own sessions. Read again when a turn ends or the
+              profile changes, since either can change what the next run gets. */}
+          {!roleHeard ? null : <ToolsetsChip sessionId={sessionId} refreshKey={profileState.effective === null ? `${turnsEnded}` : `${turnsEnded}:${profileState.effective}`} />}
           {/* The folder this conversation is working in, always shown where the conversation is
               (@shared/work-folder). Not for an approved device, and not before main has said
               which this is: the workspace routes are the owner's, and nothing is asked that

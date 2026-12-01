@@ -1,0 +1,1309 @@
+{
+ "_generated": "recorded from Prometheus main e1e22684 (#988) through its test client (tests/support/device_world)",
+ "cases": [
+  {
+   "case": "operator, own session, with MCP servers",
+   "caller": "op",
+   "status": 200,
+   "response": {
+    "session_id": "telegram:123",
+    "applies": "next run start",
+    "groups": [
+     {
+      "id": "files",
+      "label": "Files",
+      "enabled": true,
+      "source": "default",
+      "tools": [
+       {
+        "name": "edit_file",
+        "read_only": false,
+        "enabled": true
+       },
+       {
+        "name": "glob",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "grep",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "notebook_edit",
+        "read_only": false,
+        "enabled": true
+       },
+       {
+        "name": "read_file",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "write_file",
+        "read_only": false,
+        "enabled": true
+       }
+      ],
+      "reason": null
+     },
+     {
+      "id": "shell",
+      "label": "Shell",
+      "enabled": true,
+      "source": "default",
+      "tools": [
+       {
+        "name": "bash",
+        "read_only": false,
+        "enabled": true
+       }
+      ],
+      "reason": null
+     },
+     {
+      "id": "tasks",
+      "label": "Background tasks",
+      "enabled": true,
+      "source": "default",
+      "tools": [
+       {
+        "name": "task_create",
+        "read_only": false,
+        "enabled": true
+       },
+       {
+        "name": "task_get",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "task_list",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "task_output",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "task_stop",
+        "read_only": false,
+        "enabled": true
+       },
+       {
+        "name": "task_update",
+        "read_only": false,
+        "enabled": true
+       }
+      ],
+      "reason": null
+     },
+     {
+      "id": "cron",
+      "label": "Scheduled jobs",
+      "enabled": true,
+      "source": "default",
+      "tools": [
+       {
+        "name": "cron_create",
+        "read_only": false,
+        "enabled": true
+       },
+       {
+        "name": "cron_delete",
+        "read_only": false,
+        "enabled": true
+       },
+       {
+        "name": "cron_list",
+        "read_only": true,
+        "enabled": true
+       }
+      ],
+      "reason": null
+     },
+     {
+      "id": "web",
+      "label": "Web",
+      "enabled": true,
+      "source": "default",
+      "tools": [
+       {
+        "name": "browser",
+        "read_only": false,
+        "enabled": true
+       },
+       {
+        "name": "download_file",
+        "read_only": false,
+        "enabled": true
+       },
+       {
+        "name": "web_fetch",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "web_search",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "youtube_transcript",
+        "read_only": false,
+        "enabled": true
+       }
+      ],
+      "reason": null
+     },
+     {
+      "id": "memory",
+      "label": "Memory and wiki",
+      "enabled": true,
+      "source": "default",
+      "tools": [
+       {
+        "name": "lcm_describe",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "lcm_expand",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "lcm_expand_query",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "lcm_grep",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "memory",
+        "read_only": false,
+        "enabled": true
+       },
+       {
+        "name": "vault_read",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "vault_search",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "wiki_compile",
+        "read_only": false,
+        "enabled": true
+       },
+       {
+        "name": "wiki_lint",
+        "read_only": false,
+        "enabled": true
+       },
+       {
+        "name": "wiki_query",
+        "read_only": false,
+        "enabled": true
+       }
+      ],
+      "reason": null
+     },
+     {
+      "id": "messaging",
+      "label": "Messaging",
+      "enabled": true,
+      "source": "default",
+      "tools": [
+       {
+        "name": "message",
+        "read_only": false,
+        "enabled": true
+       }
+      ],
+      "reason": null
+     },
+     {
+      "id": "media",
+      "label": "Media",
+      "enabled": true,
+      "source": "default",
+      "tools": [
+       {
+        "name": "dashboard",
+        "read_only": false,
+        "enabled": true
+       },
+       {
+        "name": "image_generate",
+        "read_only": false,
+        "enabled": true
+       },
+       {
+        "name": "tts",
+        "read_only": false,
+        "enabled": true
+       },
+       {
+        "name": "video_generate",
+        "read_only": true,
+        "enabled": true
+       }
+      ],
+      "reason": null
+     },
+     {
+      "id": "agents",
+      "label": "Agents and sessions",
+      "enabled": true,
+      "source": "default",
+      "tools": [
+       {
+        "name": "agent",
+        "read_only": false,
+        "enabled": true
+       },
+       {
+        "name": "sessions_list",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "sessions_send",
+        "read_only": false,
+        "enabled": true
+       },
+       {
+        "name": "sessions_spawn",
+        "read_only": false,
+        "enabled": true
+       }
+      ],
+      "reason": null
+     },
+     {
+      "id": "planning",
+      "label": "Planning and questions",
+      "enabled": true,
+      "source": "default",
+      "tools": [
+       {
+        "name": "ask_user",
+        "read_only": false,
+        "enabled": true
+       },
+       {
+        "name": "todo_write",
+        "read_only": false,
+        "enabled": true
+       }
+      ],
+      "reason": null
+     },
+     {
+      "id": "skills",
+      "label": "Skills and tool search",
+      "enabled": true,
+      "source": "default",
+      "tools": [
+       {
+        "name": "skill",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "tool_search",
+        "read_only": true,
+        "enabled": true
+       }
+      ],
+      "reason": null
+     },
+     {
+      "id": "coding",
+      "label": "Code intelligence",
+      "enabled": false,
+      "source": "default",
+      "tools": [],
+      "reason": "code intelligence is off on this daemon (lsp.enabled)"
+     },
+     {
+      "id": "symbiote",
+      "label": "GitHub research",
+      "enabled": true,
+      "source": "default",
+      "tools": [
+       {
+        "name": "github_search",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "symbiote_graft",
+        "read_only": false,
+        "enabled": true
+       },
+       {
+        "name": "symbiote_harvest",
+        "read_only": false,
+        "enabled": true
+       },
+       {
+        "name": "symbiote_scout",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "symbiote_status",
+        "read_only": true,
+        "enabled": true
+       }
+      ],
+      "reason": null
+     },
+     {
+      "id": "system",
+      "label": "System status",
+      "enabled": true,
+      "source": "default",
+      "tools": [
+       {
+        "name": "anatomy",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "sentinel_status",
+        "read_only": true,
+        "enabled": true
+       }
+      ],
+      "reason": null
+     },
+     {
+      "id": "mcp:github",
+      "label": "github (MCP)",
+      "enabled": false,
+      "source": "mcp",
+      "tools": [],
+      "reason": "server failed to connect"
+     },
+     {
+      "id": "mcp:notes",
+      "label": "notes (MCP)",
+      "enabled": true,
+      "source": "mcp",
+      "tools": [
+       {
+        "name": "mcp__notes__search",
+        "read_only": true,
+        "enabled": true
+       }
+      ],
+      "reason": null
+     },
+     {
+      "id": "mcp:paused",
+      "label": "paused (MCP)",
+      "enabled": false,
+      "source": "mcp",
+      "tools": [],
+      "reason": "server is turned off"
+     },
+     {
+      "id": "mcp:quiet",
+      "label": "quiet (MCP)",
+      "enabled": false,
+      "source": "mcp",
+      "tools": [],
+      "reason": "none of its tools are in allowed_tools"
+     }
+    ]
+   }
+  },
+  {
+   "case": "held device's session, read by the operator",
+   "caller": "op",
+   "status": 200,
+   "response": {
+    "session_id": "desktop:284f7eb9-5a97-4b87-86d6-10ddd0885e5a",
+    "applies": "next run start",
+    "groups": [
+     {
+      "id": "files",
+      "label": "Files",
+      "enabled": true,
+      "source": "default",
+      "tools": [
+       {
+        "name": "edit_file",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "glob",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "grep",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "notebook_edit",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "read_file",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "write_file",
+        "read_only": false,
+        "enabled": false
+       }
+      ],
+      "reason": null
+     },
+     {
+      "id": "shell",
+      "label": "Shell",
+      "enabled": false,
+      "source": "default",
+      "tools": [
+       {
+        "name": "bash",
+        "read_only": false,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to profile 'research', which leaves these tools out"
+     },
+     {
+      "id": "tasks",
+      "label": "Background tasks",
+      "enabled": false,
+      "source": "default",
+      "tools": [
+       {
+        "name": "task_create",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "task_get",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "task_list",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "task_output",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "task_stop",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "task_update",
+        "read_only": false,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to profile 'research', which leaves these tools out"
+     },
+     {
+      "id": "cron",
+      "label": "Scheduled jobs",
+      "enabled": false,
+      "source": "default",
+      "tools": [
+       {
+        "name": "cron_create",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "cron_delete",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "cron_list",
+        "read_only": true,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to profile 'research', which leaves these tools out"
+     },
+     {
+      "id": "web",
+      "label": "Web",
+      "enabled": false,
+      "source": "default",
+      "tools": [
+       {
+        "name": "browser",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "download_file",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "web_fetch",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "web_search",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "youtube_transcript",
+        "read_only": false,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to profile 'research', which leaves these tools out"
+     },
+     {
+      "id": "memory",
+      "label": "Memory and wiki",
+      "enabled": true,
+      "source": "default",
+      "tools": [
+       {
+        "name": "lcm_describe",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "lcm_expand",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "lcm_expand_query",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "lcm_grep",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "memory",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "vault_read",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "vault_search",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "wiki_compile",
+        "read_only": false,
+        "enabled": true
+       },
+       {
+        "name": "wiki_lint",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "wiki_query",
+        "read_only": false,
+        "enabled": true
+       }
+      ],
+      "reason": null
+     },
+     {
+      "id": "messaging",
+      "label": "Messaging",
+      "enabled": false,
+      "source": "default",
+      "tools": [
+       {
+        "name": "message",
+        "read_only": false,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to profile 'research', which leaves these tools out"
+     },
+     {
+      "id": "media",
+      "label": "Media",
+      "enabled": false,
+      "source": "default",
+      "tools": [
+       {
+        "name": "dashboard",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "image_generate",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "tts",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "video_generate",
+        "read_only": true,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to profile 'research', which leaves these tools out"
+     },
+     {
+      "id": "agents",
+      "label": "Agents and sessions",
+      "enabled": false,
+      "source": "default",
+      "tools": [
+       {
+        "name": "agent",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "sessions_list",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "sessions_send",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "sessions_spawn",
+        "read_only": false,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to profile 'research', which leaves these tools out"
+     },
+     {
+      "id": "planning",
+      "label": "Planning and questions",
+      "enabled": false,
+      "source": "default",
+      "tools": [
+       {
+        "name": "ask_user",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "todo_write",
+        "read_only": false,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to profile 'research', which leaves these tools out"
+     },
+     {
+      "id": "skills",
+      "label": "Skills and tool search",
+      "enabled": false,
+      "source": "default",
+      "tools": [
+       {
+        "name": "skill",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "tool_search",
+        "read_only": true,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to profile 'research', which leaves these tools out"
+     },
+     {
+      "id": "coding",
+      "label": "Code intelligence",
+      "enabled": false,
+      "source": "default",
+      "tools": [],
+      "reason": "code intelligence is off on this daemon (lsp.enabled)"
+     },
+     {
+      "id": "symbiote",
+      "label": "GitHub research",
+      "enabled": false,
+      "source": "default",
+      "tools": [
+       {
+        "name": "github_search",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "symbiote_graft",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "symbiote_harvest",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "symbiote_scout",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "symbiote_status",
+        "read_only": true,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to profile 'research', which leaves these tools out"
+     },
+     {
+      "id": "system",
+      "label": "System status",
+      "enabled": false,
+      "source": "default",
+      "tools": [
+       {
+        "name": "anatomy",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "sentinel_status",
+        "read_only": true,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to profile 'research', which leaves these tools out"
+     },
+     {
+      "id": "mcp:github",
+      "label": "github (MCP)",
+      "enabled": false,
+      "source": "mcp",
+      "tools": [],
+      "reason": "server failed to connect"
+     },
+     {
+      "id": "mcp:notes",
+      "label": "notes (MCP)",
+      "enabled": false,
+      "source": "mcp",
+      "tools": [
+       {
+        "name": "mcp__notes__search",
+        "read_only": true,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to profile 'research', which leaves these tools out"
+     },
+     {
+      "id": "mcp:paused",
+      "label": "paused (MCP)",
+      "enabled": false,
+      "source": "mcp",
+      "tools": [],
+      "reason": "server is turned off"
+     },
+     {
+      "id": "mcp:quiet",
+      "label": "quiet (MCP)",
+      "enabled": false,
+      "source": "mcp",
+      "tools": [],
+      "reason": "none of its tools are in allowed_tools"
+     }
+    ]
+   }
+  },
+  {
+   "case": "held device's session, read by that device",
+   "caller": "a",
+   "status": 200,
+   "response": {
+    "session_id": "desktop:284f7eb9-5a97-4b87-86d6-10ddd0885e5a",
+    "applies": "next run start",
+    "groups": [
+     {
+      "id": "files",
+      "label": "Files",
+      "enabled": true,
+      "source": "default",
+      "tools": [
+       {
+        "name": "edit_file",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "glob",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "grep",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "notebook_edit",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "read_file",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "write_file",
+        "read_only": false,
+        "enabled": false
+       }
+      ],
+      "reason": null
+     },
+     {
+      "id": "shell",
+      "label": "Shell",
+      "enabled": false,
+      "source": "default",
+      "tools": [
+       {
+        "name": "bash",
+        "read_only": false,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to a profile that leaves these tools out"
+     },
+     {
+      "id": "tasks",
+      "label": "Background tasks",
+      "enabled": false,
+      "source": "default",
+      "tools": [
+       {
+        "name": "task_create",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "task_get",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "task_list",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "task_output",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "task_stop",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "task_update",
+        "read_only": false,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to a profile that leaves these tools out"
+     },
+     {
+      "id": "cron",
+      "label": "Scheduled jobs",
+      "enabled": false,
+      "source": "default",
+      "tools": [
+       {
+        "name": "cron_create",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "cron_delete",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "cron_list",
+        "read_only": true,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to a profile that leaves these tools out"
+     },
+     {
+      "id": "web",
+      "label": "Web",
+      "enabled": false,
+      "source": "default",
+      "tools": [
+       {
+        "name": "browser",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "download_file",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "web_fetch",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "web_search",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "youtube_transcript",
+        "read_only": false,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to a profile that leaves these tools out"
+     },
+     {
+      "id": "memory",
+      "label": "Memory and wiki",
+      "enabled": true,
+      "source": "default",
+      "tools": [
+       {
+        "name": "lcm_describe",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "lcm_expand",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "lcm_expand_query",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "lcm_grep",
+        "read_only": true,
+        "enabled": true
+       },
+       {
+        "name": "memory",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "vault_read",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "vault_search",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "wiki_compile",
+        "read_only": false,
+        "enabled": true
+       },
+       {
+        "name": "wiki_lint",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "wiki_query",
+        "read_only": false,
+        "enabled": true
+       }
+      ],
+      "reason": null
+     },
+     {
+      "id": "messaging",
+      "label": "Messaging",
+      "enabled": false,
+      "source": "default",
+      "tools": [
+       {
+        "name": "message",
+        "read_only": false,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to a profile that leaves these tools out"
+     },
+     {
+      "id": "media",
+      "label": "Media",
+      "enabled": false,
+      "source": "default",
+      "tools": [
+       {
+        "name": "dashboard",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "image_generate",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "tts",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "video_generate",
+        "read_only": true,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to a profile that leaves these tools out"
+     },
+     {
+      "id": "agents",
+      "label": "Agents and sessions",
+      "enabled": false,
+      "source": "default",
+      "tools": [
+       {
+        "name": "agent",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "sessions_list",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "sessions_send",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "sessions_spawn",
+        "read_only": false,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to a profile that leaves these tools out"
+     },
+     {
+      "id": "planning",
+      "label": "Planning and questions",
+      "enabled": false,
+      "source": "default",
+      "tools": [
+       {
+        "name": "ask_user",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "todo_write",
+        "read_only": false,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to a profile that leaves these tools out"
+     },
+     {
+      "id": "skills",
+      "label": "Skills and tool search",
+      "enabled": false,
+      "source": "default",
+      "tools": [
+       {
+        "name": "skill",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "tool_search",
+        "read_only": true,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to a profile that leaves these tools out"
+     },
+     {
+      "id": "coding",
+      "label": "Code intelligence",
+      "enabled": false,
+      "source": "default",
+      "tools": [],
+      "reason": "code intelligence is off on this daemon (lsp.enabled)"
+     },
+     {
+      "id": "symbiote",
+      "label": "GitHub research",
+      "enabled": false,
+      "source": "default",
+      "tools": [
+       {
+        "name": "github_search",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "symbiote_graft",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "symbiote_harvest",
+        "read_only": false,
+        "enabled": false
+       },
+       {
+        "name": "symbiote_scout",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "symbiote_status",
+        "read_only": true,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to a profile that leaves these tools out"
+     },
+     {
+      "id": "system",
+      "label": "System status",
+      "enabled": false,
+      "source": "default",
+      "tools": [
+       {
+        "name": "anatomy",
+        "read_only": true,
+        "enabled": false
+       },
+       {
+        "name": "sentinel_status",
+        "read_only": true,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to a profile that leaves these tools out"
+     },
+     {
+      "id": "mcp:github",
+      "label": "github (MCP)",
+      "enabled": false,
+      "source": "mcp",
+      "tools": [],
+      "reason": "server failed to connect"
+     },
+     {
+      "id": "mcp:notes",
+      "label": "notes (MCP)",
+      "enabled": false,
+      "source": "mcp",
+      "tools": [
+       {
+        "name": "mcp__notes__search",
+        "read_only": true,
+        "enabled": false
+       }
+      ],
+      "reason": "this chat's device is held to a profile that leaves these tools out"
+     },
+     {
+      "id": "mcp:paused",
+      "label": "paused (MCP)",
+      "enabled": false,
+      "source": "mcp",
+      "tools": [],
+      "reason": "server is turned off"
+     },
+     {
+      "id": "mcp:quiet",
+      "label": "quiet (MCP)",
+      "enabled": false,
+      "source": "mcp",
+      "tools": [],
+      "reason": "none of its tools are in allowed_tools"
+     }
+    ]
+   }
+  },
+  {
+   "case": "another device's session",
+   "caller": "b",
+   "status": 404,
+   "response": {
+    "error": "unknown session"
+   }
+  },
+  {
+   "case": "no agent loop",
+   "caller": "op",
+   "status": 503,
+   "response": {
+    "error": "no agent loop is running on this daemon",
+    "kind": "unavailable"
+   }
+  }
+ ]
+}
