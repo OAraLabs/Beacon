@@ -163,8 +163,11 @@ export const IPC = {
   IDENTITY_TRUST_NEW_KEY: 'identity:trust-new-key', // renderer -> main: the person confirms the connected Prometheus moved to new hardware (docs/MULTI-PROMETHEUS.md §8)
   CONNECTION_TEST: 'connection:test', // renderer -> main: GET /api/status with form values, WITHOUT saving
   // main -> renderer (webContents.send / on)
-  CHAT_STREAM: 'chat:stream',
-  GATEWAY_EVENT: 'gateway:event', // main -> renderer: every non-chat daemon frame → the panels' store
+  // main -> renderer: the daemon's frames, COALESCED (@shared/frame-batch). Each message is an array
+  // of StreamItem, chat frames and gateway frames in one queue in arrival order, one message per
+  // ~50 ms window (an approval flushes at once). The preload fans it out per item to chat.onStream
+  // (chat frames) and events.onGateway (every non-chat daemon frame → the panels' store).
+  STREAM_BATCH: 'stream:batch',
   CONNECTION_STATUS_CHANGED: 'connection:status:changed',
   SESSION_SWITCH: 'session:switch', // main -> renderer: focus + switch (notification click)
   // Session windows (@shared/session-windows): a conversation popped out into its own OS window.
