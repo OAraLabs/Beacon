@@ -12,6 +12,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { stripComments } from './browser-invariant'
 import { planClose, trayHintNotification } from '@shared/tray-hint'
 
 let failures = 0
@@ -61,7 +62,8 @@ console.log('\n[smoke] === the coach copy does its whole job ===')
 
 console.log('\n[smoke] === main wires the model ===')
 {
-  const mainSrc = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
+  // Comments stripped: a comment that NAMES a call is not the call (beacon-desktop PR 181 review). Match code only.
+  const mainSrc = stripComments(readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8'))
   assert(/planClose\(\{/.test(mainSrc), 'the close handler consults planClose — the truth table lives in the model, not inline')
   assert(mainSrc.includes("decision.action === 'hide'"), 'main acts on the decision: the hide branch is the one that preventDefaults, everything else falls through to quit')
   assert(mainSrc.includes('decision.showHint'), 'and on showHint')
@@ -112,7 +114,10 @@ console.log('\n[smoke] === main wires the model ===')
   const appQuitIdx = quitBlock.indexOf('app.quit()')
   assert(quitBlockStart > -1, 'the quit path has an `if (!isQuitting)` guard — re-entrant closes from app.quit() must not re-commit')
   assert(commitQuitIdx > -1 && appQuitIdx > commitQuitIdx, "the quit path commits: isQuitting = true THEN app.quit() — otherwise window-all-closed's no-op strands the app headless")
-  assert(/window-all-closed[\s\S]{0,200}do NOT quit/.test(mainSrc), 'and window-all-closed is still the deliberate no-op it always was — the fix belongs in the close handler, not by making window-all-closed quit (that would break tray persistence)')
+  // Read the handler's BODY, comments already stripped. This used to match the words "do NOT quit"
+  // in the comment inside it, which a handler that called app.quit() under the same comment passed.
+  const wac = mainSrc.match(/app\.on\('window-all-closed',\s*\(\)\s*=>\s*\{([\s\S]*?)\n\}\)/)
+  assert(!!wac && !/quit\(|exit\(/.test(wac[1]), `and window-all-closed is still the deliberate no-op it always was — its body quits nothing (got ${JSON.stringify(wac?.[1].trim().slice(0, 60))}); the fix belongs in the close handler, not by making window-all-closed quit (that would break tray persistence)`)
 }
 
 console.log(`\n[smoke] outcome: ${failures === 0 ? 'PASS ✓' : `FAIL ✗ (${failures})`}`)

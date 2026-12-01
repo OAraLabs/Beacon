@@ -151,7 +151,19 @@ import {
   TRAY_TOOLTIP,
   type PresenceState
 } from './presence'
-import { TRAY_TEMPLATE_16, TRAY_TEMPLATE_32, TRAY_SANG_16, TRAY_SANG_32 } from './tray-icon'
+import {
+  TRAY_TEMPLATE_16,
+  TRAY_TEMPLATE_32,
+  TRAY_SANG_16,
+  TRAY_SANG_32,
+  TRAY_TEMPLATE_ATTN_16,
+  TRAY_TEMPLATE_ATTN_32,
+  TRAY_SANG_ATTN_16,
+  TRAY_SANG_ATTN_32,
+  TASKBAR_OVERLAY_16,
+  TASKBAR_OVERLAY_32
+} from './tray-icon'
+import { ambientApprovalSignal } from '@shared/approval-signal'
 import {
   CLOSE_MODE_KEY,
   TRAY_HINT_SHOWN_KEY,
@@ -508,6 +520,7 @@ let activeSessionId: string | null = null
 let visibleSessionIds: string[] = []
 let prevConnState: ConnectionStatus['state'] = 'idle'
 let pendingApprovals = 0 // renderer-reported (Slice 9) — tray badge/menu line
+let trayAttention = false // the tray glyph currently worn has the attention dot (updateApprovalAmbient)
 const streamBuf = new Map<string, string>()
 
 // ── notification preferences (@shared/notification-prefs) ────────────────────
@@ -1630,6 +1643,10 @@ function createWindow(): void {
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
   })
+  // Windows drops a taskbar overlay when a hidden window's button comes back, and a recreated window starts with none:
+  // put the waiting-approval overlay back on every show (updateApprovalAmbient is cheap and idempotent).
+  win.on('show', () => updateApprovalAmbient())
+  win.on('restore', () => updateApprovalAmbient())
 
   /**
    * Load the shell — the SAME call for first paint and for a post-crash reload, so a reload cannot
@@ -1930,10 +1947,13 @@ function trayMenu(): Electron.Menu {
 }
 
 /** The Pulse tray glyph as a Retina nativeImage: @1x + @2x reps. macOS gets the black TEMPLATE pair
- * (system-recolored to the bar); other platforms get the sanguine pair so it stays visible. */
-function buildTrayIcon(): Electron.NativeImage {
+ * (system-recolored to the bar); other platforms get the sanguine pair so it stays visible.
+ * `attention` wears the corner dot: an approval is waiting (@shared/approval-signal). */
+function buildTrayIcon(attention = false): Electron.NativeImage {
   const mac = process.platform === 'darwin'
-  const [b16, b32] = mac ? [TRAY_TEMPLATE_16, TRAY_TEMPLATE_32] : [TRAY_SANG_16, TRAY_SANG_32]
+  const [b16, b32] = mac
+    ? attention ? [TRAY_TEMPLATE_ATTN_16, TRAY_TEMPLATE_ATTN_32] : [TRAY_TEMPLATE_16, TRAY_TEMPLATE_32]
+    : attention ? [TRAY_SANG_ATTN_16, TRAY_SANG_ATTN_32] : [TRAY_SANG_16, TRAY_SANG_32]
   const icon = nativeImage.createFromBuffer(Buffer.from(b16, 'base64'))
   icon.addRepresentation({ scaleFactor: 2, buffer: Buffer.from(b32, 'base64') })
   if (mac) icon.setTemplateImage(true)
@@ -1942,7 +1962,8 @@ function buildTrayIcon(): Electron.NativeImage {
 
 function createTray(): void {
   try {
-    tray = new Tray(buildTrayIcon())
+    tray = new Tray(buildTrayIcon(ambientApprovalSignal(pendingApprovals).attention))
+    trayAttention = ambientApprovalSignal(pendingApprovals).attention
     tray.setToolTip(TRAY_TOOLTIP[deriveTrayStatus(presence)])
     if (process.platform === 'darwin') {
       // macOS: click opens the HUD popover (harness sprint #8); the menu moves to right-click.
@@ -1966,6 +1987,31 @@ function updateTray(): void {
     if (process.platform !== 'darwin') tray.setContextMenu(trayMenu()) // darwin builds fresh on right-click
   }
   updateBadge()
+  updateApprovalAmbient()
+}
+
+/**
+ * The AMBIENT sign of a waiting approval: the tray glyph's attention dot, and on Windows (no badge
+ * API) a taskbar overlay. Rides updateTray() for the same reason the badge does — it is the one
+ * funnel every approval-count change flows through.
+ *
+ * Deliberately reads no notification preference (beacon-desktop PR 181 review): Mute everything and the Approvals
+ * switch decide what may INTERRUPT you; a pending approval is the agent stopped on its clock, and on
+ * Windows/Linux muting used to leave nothing at all to show it. smoke:approval-signal pins that this
+ * body never mentions the prefs.
+ */
+function updateApprovalAmbient(): void {
+  const sig = ambientApprovalSignal(pendingApprovals)
+  if (tray && !tray.isDestroyed() && sig.attention !== trayAttention) {
+    tray.setImage(buildTrayIcon(sig.attention))
+    trayAttention = sig.attention
+  }
+  if (process.platform === 'win32' && mainWindow && !mainWindow.isDestroyed()) {
+    // Re-set every time (cheap): a recreated window starts with no overlay.
+    const overlay = sig.attention ? nativeImage.createFromBuffer(Buffer.from(TASKBAR_OVERLAY_16, 'base64')) : null
+    if (overlay) overlay.addRepresentation({ scaleFactor: 2, buffer: Buffer.from(TASKBAR_OVERLAY_32, 'base64') })
+    mainWindow.setOverlayIcon(overlay, sig.overlayDescription ?? '')
+  }
 }
 
 /**

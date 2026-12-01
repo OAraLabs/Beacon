@@ -120,3 +120,17 @@ export function notifyAllowed(prefs: NotifyPrefs, kind: NotifyPrefKind): boolean
   if (prefs.muted) return false
   return prefs[kind]
 }
+
+/** Whether an approval would raise a notification under these prefs. */
+export function approvalsAudible(p: NotifyPrefs): boolean {
+  return notifyAllowed(p, 'approval')
+}
+
+/**
+ * Whether going from `prev` to `next` silences approval notifications: turning Approvals off, or
+ * muting everything while Approvals is on. Each is one click, and the agent then waits on its clock
+ * with nothing interrupting you, so Settings asks for a second click first (beacon-desktop PR 181 review).
+ */
+export function silencesApprovals(prev: NotifyPrefs, next: NotifyPrefs): boolean {
+  return approvalsAudible(prev) && !approvalsAudible(next)
+}

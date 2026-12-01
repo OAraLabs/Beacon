@@ -6,6 +6,7 @@ later update themselves.
 
 ## Unreleased
 
+- **A waiting approval stays visible however notifications are set.** The tray icon now wears a dot while an approval waits (on Windows, the taskbar button gets an overlay too), whatever Mute everything and the Approvals switch say: those decide what may interrupt you, not whether you can see the agent has stopped. Turning approval notifications off, or muting everything while they are on, now asks once more before it saves.
 - Tests: the discovery smoke now reads Prometheus's real mDNS announcement (recorded once from Prometheus PR 700 with Beacon's own `dns-sd -Z` reader, the LAN address replaced): one instance on `prometheus-<fp>.local`, the six TXT keys, matching the daemon's own hello, and gone once it stops. The recorder is `scripts/record-mdns-700.mjs`.
 - Docs: `docs/REINSTALL.md`, installing a development build from source over `/Applications/Beacon.app` step by step: build and sign by fingerprint, a dry run, the install, and what each step prints and when to stop. Linked from the README.
 - **The Tools chip on an approved device says "not yet" on an older Prometheus.** Such a Prometheus refuses an approved device the route outright (owner only) rather than not knowing it, and the chip read that as "won't show this device". It now says the Prometheus doesn't list a chat's tools yet, as it does for the owner.
