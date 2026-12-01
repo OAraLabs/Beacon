@@ -1,0 +1,160 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { groupLine, parseToolsets, toolsetsCount, toolsetsFromError, toolsetsPath, toolsetsSentence, type ToolsetsAnswer } from '@shared/toolsets'
+import { Icon } from './Icon'
+
+/**
+ * Which groups of tools this chat's next run is offered (Prometheus PR 988, GET /api/sessions/{id}/toolsets).
+ * Read-only: the groups follow from the chat's profile, a hold on its device, or its voice origin, and are changed
+ * there. Each group says how many of its tools are on, or, when it is off, the daemon's own reason. A Prometheus
+ * without the route, no agent loop, or a chat that is not this device's is said in a plain sentence.
+ *
+ * Asked again whenever the menu opens and whenever `refreshKey` moves (a turn ended, the profile changed), so the
+ * answer describes the run that would start now. Names only: the daemon sends no arguments, paths or commands.
+ */
+export function ToolsetsChip({ sessionId, refreshKey }: { sessionId: string; refreshKey?: unknown }) {
+  const [open, setOpen] = useState(false)
+  const [answer, setAnswer] = useState<ToolsetsAnswer | null>(null)
+  const [expanded, setExpanded] = useState<string | null>(null)
+  const ref = useRef<HTMLDivElement>(null)
+  const button = useRef<HTMLButtonElement>(null)
+  /** Only the newest read may land: an older one answering late (a read on open racing one when a turn ended) is
+   *  dropped, so the menu never goes back to a stale answer. */
+  const latest = useRef(0)
+
+  const load = useCallback((): (() => void) => {
+    let alive = true
+    const ticket = ++latest.current
+    const b = window.beacon
+    if (!b) {
+      setAnswer({ kind: 'failed' })
+      return () => undefined
+    }
+    const land = (a: ToolsetsAnswer): void => {
+      if (alive && ticket === latest.current) setAnswer(a)
+    }
+    void b.daemon.get(toolsetsPath(sessionId)).then(
+      (body) => land(parseToolsets(body)),
+      (e) => land(toolsetsFromError(e))
+    )
+    return () => {
+      alive = false
+    }
+  }, [sessionId])
+
+  // A different chat: forget the last one's answer, so its groups are never shown under this chat's name.
+  useEffect(() => {
+    setAnswer(null)
+    setExpanded(null)
+  }, [sessionId])
+  useEffect(() => load(), [load, refreshKey])
+  useEffect(() => {
+    if (!open) return
+    const off = load()
+    const onDoc = (e: MouseEvent): void => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    // Esc closes this menu, not whatever is behind it (the dock), and gives focus back to the chip.
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      setOpen(false)
+      button.current?.focus()
+    }
+    document.addEventListener('mousedown', onDoc)
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      off()
+      document.removeEventListener('mousedown', onDoc)
+      document.removeEventListener('keydown', onKey, true)
+    }
+  }, [open, load])
+
+  const t = answer?.kind === 'toolsets' ? answer.toolsets : null
+  const count = t ? toolsetsCount(t) : null
+  const chipLabel = count ? `Tools ${count.on}/${count.total}` : 'Tools'
+  const sentence = answer ? toolsetsSentence(answer) : null
+
+  return (
+    <div className="model-switcher model-switcher-topbar" ref={ref} data-testid="toolsets-chip">
+      <button
+        ref={button}
+        className="model-switcher-btn"
+        onClick={() => setOpen((o) => !o)}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        title="Which groups of tools this chat's next run is offered"
+      >
+        <Icon name="code" size={11} />
+        <span className="model-switcher-label">{chipLabel}</span>
+        <Icon name="chevron-down" size={9} />
+      </button>
+      {open ? (
+        <div className="model-switcher-menu" role="dialog" aria-label="Tools this chat can use" data-testid="toolsets-menu" style={{ minWidth: 320, maxHeight: 440, overflowY: 'auto' }}>
+          <div className="menu-foot" style={{ borderTop: 'none', borderBottom: '1px solid var(--c-line)' }}>
+            What this chat&apos;s next run can use
+          </div>
+          {!answer ? (
+            <div style={{ padding: '8px 12px', fontSize: 12, color: 'var(--c-text-dim)' }}>Loading…</div>
+          ) : sentence ? (
+            <div data-testid="toolsets-statement" style={{ padding: '8px 12px', fontSize: 12, color: 'var(--c-text-dim)', lineHeight: 1.45, maxWidth: 320 }}>
+              {sentence}
+            </div>
+          ) : (
+            t?.groups.map((g) => {
+              const isOpen = expanded === g.id
+              const body = (
+                <>
+                  <span
+                    aria-hidden
+                    style={{ width: 7, height: 7, borderRadius: 4, marginTop: 5, flexShrink: 0, background: g.enabled ? 'var(--c-ok)' : 'var(--c-text-faint)' }}
+                  />
+                  <span className="opt-main">
+                    <span className="opt-label">
+                      {g.label}
+                      <span className="sr-only">{g.enabled ? ' (on)' : ' (off)'}</span>
+                    </span>
+                    <span className="opt-hint" data-testid="toolset-line" style={{ whiteSpace: 'normal' }}>
+                      {groupLine(g)}
+                    </span>
+                  </span>
+                </>
+              )
+              return (
+                <div key={g.id} data-testid="toolset-group" data-group={g.id}>
+                  {/* A group with no tools cannot open: a plain row, so it reads as text (its reason) and not as a
+                      control that never expands. */}
+                  {g.tools.length === 0 ? (
+                    <div className="model-switcher-opt" style={{ alignItems: 'flex-start', opacity: g.enabled ? 1 : 0.75, cursor: 'default' }}>
+                      {body}
+                    </div>
+                  ) : (
+                    <button
+                      className="model-switcher-opt"
+                      aria-expanded={isOpen}
+                      onClick={() => setExpanded(isOpen ? null : g.id)}
+                      style={{ alignItems: 'flex-start', opacity: g.enabled ? 1 : 0.75 }}
+                    >
+                      {body}
+                    </button>
+                  )}
+                  {isOpen ? (
+                    <ul data-testid="toolset-tools" style={{ listStyle: 'none', margin: 0, padding: '0 12px 6px 30px' }}>
+                      {g.tools.map((tool) => (
+                        <li key={tool.name} style={{ fontSize: 11, lineHeight: 1.6, color: tool.enabled ? 'var(--c-text)' : 'var(--c-text-faint)', display: 'flex', gap: 6, alignItems: 'baseline' }}>
+                          <span style={{ fontFamily: 'var(--font-mono, ui-monospace, Menlo, monospace)', overflowWrap: 'anywhere' }}>{tool.name}</span>
+                          {tool.readOnly ? <span style={{ fontSize: 10, color: 'var(--c-text-dim)' }}>reads only</span> : null}
+                          {tool.enabled ? null : <span style={{ fontSize: 10, color: 'var(--c-text-faint)' }}>off</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              )
+            })
+          )}
+          <div className="menu-foot">Applies when the next run starts · set by the chat&apos;s profile</div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
