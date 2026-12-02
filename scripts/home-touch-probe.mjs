@@ -8,7 +8,7 @@
  *
  * A FAKE GATEWAY serves made-up fixtures (src/shared/home-fixtures.json, the file the smoke uses) on the
  * REST port, so every payload travels the real path: fetch → daemon bridge → HomePanel. It plays the
- * daemon's new /api/home/* routes and the existing approval-grants routes, and records every write so
+ * Prometheus's /api/extensions/<name>/* routes and the existing approval-grants routes, and records every write so
  * the probe can say exactly what the screen sent. Nothing here talks to Home Assistant; nothing is real.
  *
  * Run: npm run build && npm run probe:home-touch   (macOS; needs a free REST port)
@@ -42,27 +42,27 @@ const gateway = createServer((req, res) => {
     if (url === '/api/extensions') {
       return res.end(JSON.stringify({
         extensions: capable
-          ? [{ name: 'home', kind: 'home', enabled: true, healthy: true, has_control: true, manifest: { schema: 'prometheus-extension-manifest/1', name: 'home', kind: 'home', capabilities: ['home/1'] } }]
+          ? [{ name: 'ha', kind: 'home', enabled: true, healthy: true, has_control: true, manifest: { schema: 'prometheus-extension-manifest/1', name: 'ha', kind: 'home', capabilities: ['home/1'] } }] // not named `home`: every route must follow the name
           : [],
         count: capable ? 1 : 0
       }))
     }
     if (url === '/api/status') return res.end(JSON.stringify({ state: 'idle', model: 'stub-model', capabilities: capable ? ['home/1'] : [] }))
-    if (url === '/api/extensions/home/status') {
+    if (url === '/api/extensions/ha/status') {
       served += 1
       if (statusMode === '404') return (res.statusCode = 404), res.end('{"error":"not_found"}')
       if (statusMode === '403') return (res.statusCode = 403), res.end('{"error":"operator_only"}')
       return res.end(JSON.stringify(statusMode === 'unreachable' ? STATUS_UNREACHABLE : STATUS_CONNECTED))
     }
-    if (url === '/api/extensions/home/v1/devices') return res.end(JSON.stringify({ ...DEVICES_LIST, devices }))
+    if (url === '/api/extensions/ha/v1/devices') return res.end(JSON.stringify({ ...DEVICES_LIST, devices }))
     if (url === '/api/approvals/grants' && req.method === 'GET') return res.end(JSON.stringify(grants))
-    if (url === '/api/extensions/home/control/intent' && req.method === 'POST') {
+    if (url === '/api/extensions/ha/control/intent' && req.method === 'POST') {
       writes.push({ method: 'POST', path: url, body })
       if (putFails) return (res.statusCode = 500), res.end('{"error":"boom"}')
       const parsed = JSON.parse(body)
       return res.end(JSON.stringify({ intent_id: `int:${parsed.device_id}:${parsed.enabled ? '1' : '0'}`, plan_sha256: 'a'.repeat(64), expires_at: Math.floor(Date.now() / 1000) + 120 }))
     }
-    if (url === '/api/extensions/home/control/confirm' && req.method === 'POST') {
+    if (url === '/api/extensions/ha/control/confirm' && req.method === 'POST') {
       writes.push({ method: 'POST', path: url, body })
       const parsed = JSON.parse(body)
       const m = String(parsed.intent_id || '').match(/^int:(.+):([01])$/)
@@ -194,7 +194,7 @@ await openIntegrations()
 await sleep(1500)
 check((await evaluate(`!document.querySelector('[data-testid="integration-row"][data-health="home"]')`)) === true, 'a Prometheus that does not advertise Home shows no Home row')
 check((await evaluate(`!/What Prometheus can touch/.test(document.body.innerText)`)) === true, 'and nothing of Home anywhere on the page')
-check(served === 0, 'and Beacon did not ask that Prometheus for Home (/api/home/status)', `asked ${served}`)
+check(served === 0, 'and Beacon did not ask that Prometheus for Home (its status route)', `asked ${served}`)
 capable = true
 await openIntegrations() // the page opening asks again
 check(!!(await until(`!!document.querySelector('[data-testid="integration-row"][data-health="home"]')`, 8000)), 'once the Prometheus advertises Home, the row appears')
@@ -291,11 +291,12 @@ await until(`(() => { const x = ${home()}; return x?.devices.find((y) => y.name 
 check(
   writes.length === 2 &&
     writes[0].method === 'POST' &&
-    writes[0].path === '/api/extensions/home/control/intent' &&
+    writes[0].path === '/api/extensions/ha/control/intent' &&
     writes[0].body === '{"action":"set_ask_once","device_id":"dev-evening-scene","enabled":true}' &&
     writes[1].method === 'POST' &&
-    writes[1].path === '/api/extensions/home/control/confirm',
-  'confirming sends the two-step Extension control intent and confirm for that device',
+    writes[1].path === '/api/extensions/ha/control/confirm' &&
+    writes[1].body === JSON.stringify({ intent_id: 'int:dev-evening-scene:1', plan_sha256: 'a'.repeat(64) }),
+  'confirming sends the two-step Extension control intent and confirm for that device, under the name the extension was given, confirming exactly the plan it was given',
   JSON.stringify(writes)
 )
 check((await evaluate(dialog())) === null, 'the dialog closes')
@@ -310,7 +311,7 @@ await until(dialog(), 3000)
 check(/Ask every time/.test((await evaluate(dialog())).title) && /stays until you revoke it/.test((await evaluate(dialog())).text), 'undoing it names the device and says an existing grant stays')
 await evaluate(clickBy('[data-testid="home-dialog"] button', 'Ask every time'))
 d = await until(`(() => { const x = ${dialog()}; return x && x.alert ? x : null })()`, 4000)
-check(!!d && /That didn't go through/.test(d.alert), 'a write that fails is said in the dialog, not swallowed', d?.alert ?? '')
+check(!!d && /Nothing was changed/.test(d.alert) && !/\/api\/|\{/.test(d.alert), 'a write that fails is said in the dialog, not swallowed, and without the route or the body', d?.alert ?? '')
 check(!!d, 'and the dialog stays open')
 putFails = false
 await key('Escape', 'Escape', 27)

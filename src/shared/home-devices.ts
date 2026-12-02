@@ -10,6 +10,7 @@
 
 import { homeLinkOrNull } from './home-link'
 import { coerceTier, tierPresentation, type HomeTier } from './home-approval'
+import { homeExtensionBase } from './home-capability'
 
 /** Who is shown the Home row: an owner, or a Beacon that cannot tell (shown everything, as elsewhere). An approved (limited)
  *  device never sees it, and until the role is known (undefined) the row waits instead of flashing. */
@@ -22,10 +23,12 @@ export function homeEntryVisible(role: 'owner' | 'limited' | null | undefined, c
   return capable && showHomeFor(role)
 }
 
-export const HOME_STATUS_PATH = '/api/extensions/home/status'
-export const HOME_DEVICES_PATH = '/api/extensions/home/v1/devices'
-export const HOME_CONTROL_INTENT_PATH = '/api/extensions/home/control/intent'
-export const HOME_CONTROL_CONFIRM_PATH = '/api/extensions/home/control/confirm'
+// Every Home route is under the extension Prometheus offers Home through (@shared/home-capability): status and control are
+// Prometheus's own routes for any extension; devices, activity and actions are the extension's /v1/ reads, proxied.
+export const homeStatusPath = (ext: string): string => `${homeExtensionBase(ext)}/status`
+export const homeDevicesPath = (ext: string): string => `${homeExtensionBase(ext)}/v1/devices`
+export const homeControlIntentPath = (ext: string): string => `${homeExtensionBase(ext)}/control/intent`
+export const homeControlConfirmPath = (ext: string): string => `${homeExtensionBase(ext)}/control/confirm`
 export const GRANTS_PATH = '/api/approvals/grants'
 
 export const askOnceIntentBody = (
@@ -95,22 +98,80 @@ export function statusTone(s: HomeStatus): 'ok' | 'warn' | 'error' {
   return s.state === 'connected' ? 'ok' : s.state === 'degraded' ? 'warn' : 'error'
 }
 
-/** Why the screen could not load, in words. 404 = no Home on this Prometheus, 403 = not an owner. Never a blank. */
-export function unavailableLine(err: unknown): { kind: 'unsupported' | 'forbidden' | 'error'; text: string } {
-  const msg = String(err instanceof Error ? err.message : err ?? '')
-  if (/HTTP 404\b/.test(msg)) return { kind: 'unsupported', text: 'This Prometheus has no Home Assistant support.' }
-  if (/HTTP 403\b/.test(msg)) return { kind: 'forbidden', text: 'Only an owner device can see this.' }
-  if (/HTTP 401\b/.test(msg)) return { kind: 'error', text: 'Prometheus did not accept this Beacon’s key, so Home cannot be read.' }
-  return { kind: 'error', text: msg ? `Couldn't read Home: ${msg.slice(0, 160)}` : "Couldn't read Home." }
+/** The refusal code Prometheus's extension routes put in a body (`{"error": "<code>"}`), read from the error text, or null. */
+function extensionCode(msg: string): string | null {
+  const m = msg.match(/\b(operator_only|control_not_configured|extension_not_found|extension_path_not_allowed|extension_unavailable|extension_error|critical_device)\b/)
+  return m ? m[1] : null
 }
 
-/** Why Ask once or Revoke did not go through, in words. The same rule as a failed read: said, never swallowed. */
-export function writeFailureLine(err: unknown): string {
+const NOT_ANSWERING = 'The Home extension on this Prometheus is not answering properly.'
+
+/**
+ * Why the screen could not load, in words. Never a blank. Prometheus's own refusals are told apart by their code: a 403
+ * operator_only is "not an owner", a 404 extension_not_found is "no Home here (any more)". Anything else from the extension
+ * (a 401 or 403 it gave Prometheus, a path its manifest does not allow, a 502/503) is the extension not answering properly,
+ * never "this Beacon's key was refused": Beacon's key was accepted, or Prometheus would not have asked the extension at all.
+ */
+export function unavailableLine(err: unknown): { kind: 'unsupported' | 'forbidden' | 'error'; text: string } {
   const msg = String(err instanceof Error ? err.message : err ?? '')
-  if (/HTTP 409\b/.test(msg) && /critical_device/.test(msg)) return 'That device is read only, so it cannot be changed here.'
-  if (/HTTP 403\b/.test(msg)) return 'Only an owner device can change this.'
-  if (/HTTP 404\b/.test(msg)) return 'That is already gone. The list will refresh.'
-  return msg ? `That didn't go through: ${msg.slice(0, 160)}` : "That didn't go through."
+  const code = extensionCode(msg)
+  if (code === 'operator_only') return { kind: 'forbidden', text: 'Only an owner device can see this.' }
+  if (code === 'extension_not_found') return { kind: 'unsupported', text: 'This Prometheus has no Home Assistant support.' }
+  if (code === 'extension_path_not_allowed') return { kind: 'error', text: 'The Home extension on this Prometheus is not set up to share this.' }
+  if (code) return { kind: 'error', text: NOT_ANSWERING }
+  if (/HTTP 404\b/.test(msg)) return { kind: 'unsupported', text: 'This Prometheus has no Home Assistant support.' }
+  if (/HTTP (401|403|5\d\d)\b/.test(msg)) return { kind: 'error', text: NOT_ANSWERING }
+  return { kind: 'error', text: msg && !/^HTTP \d/.test(msg) ? `Couldn't read Home: ${msg.slice(0, 160)}` : "Couldn't read Home." }
+}
+
+/** Why Ask once or Revoke did not go through, in words. The same rule as a failed read: said, never swallowed, and never the raw route and body. */
+export function writeFailureLine(err: unknown, kind: 'ask-once' | 'revoke' = 'revoke'): string {
+  const msg = String(err instanceof Error ? err.message : err ?? '')
+  const code = extensionCode(msg)
+  if (code === 'critical_device' || (/HTTP 409\b/.test(msg) && /critical_device/.test(msg))) return 'That device is read only, so it cannot be changed here.'
+  if (code === 'operator_only') return 'Only an owner device can change this.'
+  if (code === 'control_not_configured') return 'Home control is not set up on this Prometheus, so this cannot be changed from Beacon.'
+  if (code === 'extension_not_found') return 'This Prometheus no longer offers Home. Nothing was changed.'
+  if (code) return `${NOT_ANSWERING} Nothing was changed.`
+  if (kind === 'ask-once') {
+    // The extension's own refusal of a confirm (expired, already used, the plan changed) has no code Prometheus knows.
+    if (/HTTP (404|409|410|412|422)\b/.test(msg)) return 'That took too long or the device changed meanwhile. Nothing was changed; try again.'
+    if (/HTTP (401|403|5\d\d)\b/.test(msg)) return `${NOT_ANSWERING} Nothing was changed.`
+  } else {
+    if (/HTTP 403\b/.test(msg)) return 'Only an owner device can change this.'
+    if (/HTTP 404\b/.test(msg)) return 'That is already gone. The list will refresh.'
+  }
+  return msg && !/^HTTP \d/.test(msg) ? `That didn't go through: ${msg.slice(0, 160)}` : "That didn't go through."
+}
+
+/**
+ * Ask once is two steps: the extension plans the change (intent), and Beacon confirms that plan by its hash. The person
+ * confirmed ONE device and ONE direction before either step, so a plan that says it is for another device, or the other way,
+ * is not confirmed. A missing echo is not a mismatch (the contract does not require one). Returns the confirm body, or why not.
+ */
+export function askOnceConfirmFrom(
+  intent: unknown,
+  deviceId: string,
+  enabled: boolean
+): { ok: true; body: { intent_id: string; plan_sha256: string } } | { ok: false; why: string } {
+  if (!isObj(intent) || typeof intent.intent_id !== 'string' || !intent.intent_id || typeof intent.plan_sha256 !== 'string' || !intent.plan_sha256) {
+    return { ok: false, why: `${NOT_ANSWERING} Nothing was changed.` }
+  }
+  const plan = isObj(intent.plan) ? intent.plan : intent
+  const dev = plan.device_id
+  const en = plan.enabled
+  if ((dev !== undefined && dev !== deviceId) || (en !== undefined && en !== enabled)) {
+    return { ok: false, why: 'The Home extension planned a different change from the one you confirmed, so it was not made.' }
+  }
+  return { ok: true, body: askOnceConfirmBody(intent.intent_id, intent.plan_sha256) }
+}
+
+/** Did a 2xx confirm actually apply? A body that says otherwise (`ok: false`, or a status like rejected/expired/failed) is a no. */
+export function askOnceApplied(raw: unknown): boolean {
+  if (!isObj(raw)) return true
+  if (raw.ok === false) return false
+  const st = typeof raw.status === 'string' ? raw.status.toLowerCase() : null
+  return !(st && /^(rejected|refused|expired|failed|error|denied|mismatch)$/.test(st))
 }
 
 // ── devices ──────────────────────────────────────────────────────────────────
@@ -233,6 +294,8 @@ export interface HomeGrantRow {
   describes: string
   /** Named devices, the whole tier, or null when the daemon sent no home details (an older one). */
   devices: GrantDevice[] | 'all_in_tier' | null
+  /** A `tool_target` grant's target (Prometheus's grant `value`): the one device id it covers, named from the device list. */
+  targetId: string | null
   createdAt: number | null
 }
 
@@ -271,6 +334,7 @@ export function coerceGrants(raw: unknown): HomeGrantRow[] {
       tier,
       describes: str(g.describes) ?? tool,
       devices: coerceGrantDevices(g.home),
+      targetId: g.kind === 'tool_target' ? str(g.value) : null,
       createdAt: typeof g.created_at === 'number' && Number.isFinite(g.created_at) ? g.created_at * 1000 : null
     })
   }
@@ -287,14 +351,18 @@ export interface GrantRowView {
   createdAt: number | null
 }
 
-export function grantRowView(g: HomeGrantRow): GrantRowView {
+/** One grant as a row. Without home details on the grant, a `tool_target` grant is named from the device list when that device is in it. */
+export function grantRowView(g: HomeGrantRow, devices: readonly TouchDevice[] | null = null): GrantRowView {
   const tierWord = tierPresentation(g.tier).word
+  const target = g.targetId && devices ? devices.find((d) => d.id === g.targetId) : undefined
   const label =
     g.devices === 'all_in_tier'
       ? `Every ${tierWord} device`
       : g.devices && g.devices.length > 0
         ? g.devices.map((d) => (d.room ? `${d.name} · ${d.room}` : d.name)).join(', ')
-        : null
+        : target
+          ? (target.room ? `${target.name} · ${target.room}` : target.name)
+          : null
   return { id: g.id, tier: g.tier, tierWord, describes: g.describes, devicesLabel: label, canRevoke: g.id !== '', createdAt: g.createdAt }
 }
 

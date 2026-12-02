@@ -316,6 +316,16 @@ export function httpStatusFromError(err: unknown): number | null {
   return m ? Number(m[1]) : null
 }
 
+/**
+ * A route Prometheus answers by asking one of its extensions (/api/extensions/<name>/…, not the /api/extensions list itself).
+ * Prometheus passes the extension's own 401 or 403 through, so a 401 here can be the EXTENSION refusing Prometheus's token, not
+ * Prometheus refusing Beacon's key: it says nothing about this Beacon's key either way, and must not flip the app-wide
+ * "key rejected" signal (a refused Beacon key shows on every other call anyway).
+ */
+export function isExtensionProxyPath(path: string): boolean {
+  return /^\/api\/extensions\/[^/?#]+\/[^?#]/.test(path)
+}
+
 /** True when a daemon read failed with 401 — the bearer token is missing/rejected, NOT "no data".
  * Drives the panels' distinct "Not authorized" state instead of a misleading empty result.
  * A not_a_person 401 is not one: the key was accepted, and the refusal is about who is asking. */

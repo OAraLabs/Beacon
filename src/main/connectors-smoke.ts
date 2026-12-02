@@ -219,7 +219,7 @@ console.log('[smoke] === 4d. the call sites use these rules ===')
   assert((view.match(/writeFailure\(/g) ?? []).length >= 3 && !/e\.message\.slice/.test(view), 'every failure is shown through writeFailure, with the body that was sent')
   assert(/if \(f\.kind === 'no-answer'\) \{[\s\S]{0,400}reload\(\)/.test(view), 'no answer reloads the list instead of asking for the token again')
   const conn = readFileSync(join(process.cwd(), 'src/main/connection/index.ts'), 'utf8')
-  assert(/if \(path\.startsWith\(MCP_SERVERS_PATH\)\) return this\.rest\.writeDaemon\(/.test(conn), "a tool-server write's 401 is not fed to the app-wide key state")
+  assert(/if \(path\.startsWith\(MCP_SERVERS_PATH\)( \|\| isExtensionProxyPath\(path\))?\) return this\.rest\.writeDaemon\(/.test(conn), "a tool-server write's 401 is not fed to the app-wide key state")
   const restSrc = readFileSync(join(process.cwd(), 'src/main/connection/rest.ts'), 'utf8')
   assert(/path\.startsWith\(MCP_SERVERS_PATH\) \? 40_000 : /.test(restSrc), 'and such a write is given longer than Prometheus gives the server to connect')
 }

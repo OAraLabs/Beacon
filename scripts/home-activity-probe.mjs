@@ -264,7 +264,7 @@ console.log('\n=== 9. failures are words ===')
 mode = 'fail'
 await evaluate(clickBy('[data-testid="home-activity"] button', 'Refresh'))
 t = await until(`(() => { const x = ${timeline()}; return x && x.alert ? x : null })()`, 4000)
-check(!!t && /Couldn't read Home: .*HTTP 500/.test(t.alert), 'a failed read is said, with its reason', t?.alert ?? '')
+check(!!t && /not answering properly/.test(t.alert) && !/\/api\/|\{/.test(t.alert), 'a failed read is said, in words, without the route or the body', t?.alert ?? '')
 mode = 'empty'
 await evaluate(clickBy('[data-testid="home-activity"] button', 'Refresh'))
 t = await until(`(() => { const x = ${timeline()}; return x && x.empty ? x : null })()`, 4000)

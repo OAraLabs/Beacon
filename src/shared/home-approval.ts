@@ -15,6 +15,7 @@
 
 import { approvalScopes } from './workers'
 import { homeLinkOrNull } from './home-link'
+import { homeExtensionBase } from './home-capability'
 
 export type HomeTier = 'ordinary' | 'sensitive' | 'critical'
 
@@ -190,8 +191,8 @@ export function homeCardView(a: CardSource, expanded = false): HomeCardView {
 
 // ── the result: the server's re-read ─────────────────────────────────────────
 
-export const homeActionPath = (requestId: string): string =>
-  `/api/extensions/home/v1/actions/${encodeURIComponent(requestId)}`
+export const homeActionPath = (ext: string, requestId: string): string =>
+  `${homeExtensionBase(ext)}/v1/actions/${encodeURIComponent(requestId)}`
 
 /** About once a second for up to 20 s after Approve (the server re-reads for ~5 s), then "not yet known". */
 export const RESULT_POLL_MS = 1000

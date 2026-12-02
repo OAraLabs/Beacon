@@ -9,12 +9,15 @@
  * Sensitive, and that Beacon never offers a control the contract does not give it.
  */
 import { readFileSync } from 'node:fs'
+import { isExtensionProxyPath } from '@shared/daemon-api'
 import {
   GRANTS_PATH,
-  HOME_CONTROL_CONFIRM_PATH,
-  HOME_CONTROL_INTENT_PATH,
-  HOME_DEVICES_PATH,
-  HOME_STATUS_PATH,
+  askOnceApplied,
+  askOnceConfirmFrom,
+  homeControlConfirmPath,
+  homeControlIntentPath,
+  homeDevicesPath,
+  homeStatusPath,
   askOnceConfirmBody,
   askOnceIntentBody,
   askOnceDialog,
@@ -61,11 +64,12 @@ const byName = (n: string) => list.devices.find((d) => d.name === n)!
 
 // ── 1. routes ────────────────────────────────────────────────────────────────
 console.log('[smoke] === 1. routes ===')
-assert(HOME_STATUS_PATH === '/api/extensions/home/status', 'status route')
-assert(HOME_DEVICES_PATH === '/api/extensions/home/v1/devices', 'devices route')
+assert(homeStatusPath('home') === '/api/extensions/home/status', 'status route (Prometheus\'s own, no /v1/)')
+assert(homeDevicesPath('home') === '/api/extensions/home/v1/devices', 'devices route (the extension\'s /v1/ read)')
+assert(homeStatusPath('ha') === '/api/extensions/ha/status' && homeDevicesPath('ha') === '/api/extensions/ha/v1/devices', 'every route under whatever name the extension was given')
 assert(GRANTS_PATH === '/api/approvals/grants', 'grants route is the existing one')
-assert(HOME_CONTROL_INTENT_PATH === '/api/extensions/home/control/intent', 'ask-once control intent route')
-assert(HOME_CONTROL_CONFIRM_PATH === '/api/extensions/home/control/confirm', 'ask-once control confirm route')
+assert(homeControlIntentPath('home') === '/api/extensions/home/control/intent', 'ask-once control intent route')
+assert(homeControlConfirmPath('ha') === '/api/extensions/ha/control/confirm', 'ask-once control confirm route')
 assert(
   JSON.stringify(askOnceIntentBody('dev-hall-light', true)) === '{"action":"set_ask_once","device_id":"dev-hall-light","enabled":true}' &&
   JSON.stringify(askOnceConfirmBody('int-1', 'abc')) === '{"intent_id":"int-1","plan_sha256":"abc"}',
@@ -116,12 +120,18 @@ assert(coerceDevices({ devices: [{ id: 'a', name: 'Hall light', tier: 'ordinary'
 // ── 3. when the screen cannot load ───────────────────────────────────────────
 console.log('[smoke] === 3. failure words ===')
 {
-  const nf = unavailableLine(new Error('Error invoking remote method \'daemon:get\': Error: HTTP 404: GET /api/home/status — {}'))
-  assert(nf.kind === 'unsupported' && nf.text === 'This Prometheus has no Home Assistant support.', '404: no Home support')
-  const fb = unavailableLine(new Error('HTTP 403: GET /api/home/status — {"error":"operator_only"}'))
-  assert(fb.kind === 'forbidden' && fb.text === 'Only an owner device can see this.', '403: owner only')
-  const au = unavailableLine(new Error('HTTP 401: GET /api/home/status'))
-  assert(au.kind === 'error' && /did not accept/.test(au.text), '401 says the key was refused')
+  const nf = unavailableLine(new Error('Error invoking remote method \'daemon:get\': Error: HTTP 404: GET /api/extensions/home/status — {"error":"extension_not_found"}'))
+  assert(nf.kind === 'unsupported' && nf.text === 'This Prometheus has no Home Assistant support.', '404 extension_not_found: no Home support')
+  const fb = unavailableLine(new Error('HTTP 403: GET /api/extensions/home/status — {"error":"operator_only"}'))
+  assert(fb.kind === 'forbidden' && fb.text === 'Only an owner device can see this.', '403 operator_only: owner only')
+  const up403 = unavailableLine(new Error('HTTP 403: GET /api/extensions/home/v1/devices — {"detail":"bad token"}'))
+  assert(up403.kind === 'error' && /not answering properly/.test(up403.text), "a 403 without Prometheus's code is the extension's, not \"not an owner\"")
+  const au = unavailableLine(new Error('HTTP 401: GET /api/extensions/home/status'))
+  assert(au.kind === 'error' && /not answering properly/.test(au.text) && !/key/.test(au.text), "a 401 here is the extension refusing Prometheus, never \"this Beacon's key\"")
+  const np = unavailableLine(new Error('HTTP 404: GET /api/extensions/home/v1/devices — {"error":"extension_path_not_allowed"}'))
+  assert(np.kind === 'error' && /not set up to share/.test(np.text), 'a path the manifest does not allow is a setup problem, not "no Home"')
+  const gw = unavailableLine(new Error('HTTP 502: GET /api/extensions/home/status — {"error":"extension_error"}'))
+  assert(gw.kind === 'error' && !/\/api\//.test(gw.text) && !/\{/.test(gw.text), 'a 502 is said in words, without the route or the body')
   const other = unavailableLine(new Error('fetch failed'))
   assert(other.kind === 'error' && other.text.startsWith("Couldn't read Home: fetch failed"), 'anything else is said, not hidden')
   assert(unavailableLine('x'.repeat(500)).text.length < 200, 'a long error is cut')
@@ -130,13 +140,27 @@ console.log('[smoke] === 3. failure words ===')
 
 console.log('[smoke] === 3b. a write that did not go through ===')
 {
-  assert(writeFailureLine(new Error('HTTP 409: PUT /api/home/devices/x/ask-once — {"error":"critical_device"}')) === 'That device is read only, so it cannot be changed here.', '409 critical_device: read only')
-  assert(writeFailureLine(new Error('HTTP 403: PUT x')) === 'Only an owner device can change this.', '403: owner only')
+  assert(writeFailureLine(new Error('HTTP 409: POST /api/extensions/home/control/intent — {"error":"critical_device"}'), 'ask-once') === 'That device is read only, so it cannot be changed here.', 'critical_device: read only')
+  assert(writeFailureLine(new Error('HTTP 403: POST x — {"error":"operator_only"}'), 'ask-once') === 'Only an owner device can change this.', '403 operator_only: owner only')
+  assert(/not set up/.test(writeFailureLine(new Error('HTTP 403: POST x — {"error":"control_not_configured"}'), 'ask-once')), '403 control_not_configured: control is not set up, not "owner only"')
+  assert(/no longer offers Home/.test(writeFailureLine(new Error('HTTP 404: POST x — {"error":"extension_not_found"}'), 'ask-once')), '404 extension_not_found: Home went away')
+  assert(/took too long/.test(writeFailureLine(new Error('HTTP 410: POST /api/extensions/home/control/confirm — {"detail":"expired"}'), 'ask-once')), 'an expired or changed plan says try again')
+  assert(/took too long/.test(writeFailureLine(new Error('HTTP 409: POST x — {"detail":"plan mismatch"}'), 'ask-once')), 'and so does a plan mismatch')
+  assert(!/\/api\/|\{/.test(writeFailureLine(new Error('HTTP 502: POST /api/extensions/home/control/confirm — {"error":"extension_error"}'), 'ask-once')), 'no route or body in the sentence')
+  assert(writeFailureLine(new Error('HTTP 403: DELETE x')) === 'Only an owner device can change this.', 'revoke 403: owner only')
   assert(writeFailureLine(new Error('HTTP 404: DELETE /api/approvals/grants/x')) === 'That is already gone. The list will refresh.', '404 on a revoke: already gone')
-  const o = writeFailureLine(new Error('HTTP 500: boom'))
-  assert(o.startsWith("That didn't go through") && o.includes('HTTP 500'), 'anything else is said, with its reason')
-  assert(!/Couldn't read/.test(o), 'and is not worded as a failed read')
-  assert(writeFailureLine(undefined).length > 10, 'even nothing gets a sentence')
+}
+
+console.log('[smoke] === 3c. Ask once confirms only the plan the person confirmed ===')
+{
+  const ok = askOnceConfirmFrom({ intent_id: 'i1', plan_sha256: 'abc', summary: 'x', expires_at: 1 }, 'dev-a', true)
+  assert(ok.ok && JSON.stringify(ok.body) === '{"intent_id":"i1","plan_sha256":"abc"}', 'a plan with no echo is confirmed by its id and hash')
+  assert(askOnceConfirmFrom({ intent_id: 'i1', plan_sha256: 'abc', device_id: 'dev-a', enabled: true }, 'dev-a', true).ok, 'an echo that matches is confirmed')
+  assert(!askOnceConfirmFrom({ intent_id: 'i1', plan_sha256: 'abc', device_id: 'dev-b' }, 'dev-a', true).ok, 'a plan for another device is not')
+  assert(!askOnceConfirmFrom({ intent_id: 'i1', plan_sha256: 'abc', plan: { enabled: false } }, 'dev-a', true).ok, 'nor one that goes the other way')
+  assert(!askOnceConfirmFrom({ intent_id: 'i1' }, 'dev-a', true).ok && !askOnceConfirmFrom(null, 'dev-a', true).ok && !askOnceConfirmFrom({ intent_id: '', plan_sha256: 'x' }, 'dev-a', true).ok, 'no id or hash: nothing confirmed')
+  assert(askOnceApplied({ status: 'applied' }) && askOnceApplied(null) && askOnceApplied({ ok: true }), 'a 2xx confirm applies unless it says otherwise')
+  assert(!askOnceApplied({ status: 'rejected' }) && !askOnceApplied({ status: 'Expired' }) && !askOnceApplied({ ok: false }), 'one that says it did not is a no')
 }
 
 // ── 4. devices ───────────────────────────────────────────────────────────────
@@ -277,7 +301,8 @@ assert(!/homeassistant|home-assistant/i.test(panel.replace(/Home Assistant/g, ''
 {
   const writes = panel.match(/daemon\.write\(/g) ?? []
   assert(writes.length === 3, `three writes (control intent, control confirm, revoke); found ${writes.length}`)
-  assert(/HOME_CONTROL_INTENT_PATH/.test(panel) && /HOME_CONTROL_CONFIRM_PATH/.test(panel) && /revokePath\(/.test(panel), 'and each goes through the route builders')
+  assert(/daemon\.write\(homeControlIntentPath\(ext\)/.test(panel) && /daemon\.write\(homeControlConfirmPath\(ext\)/.test(panel) && /daemon\.write\(revokePath\(/.test(panel), 'and each goes through its route builder')
+  assert(/askOnceConfirmFrom\(/.test(panel) && /askOnceApplied\(/.test(panel), 'Ask once confirms only the plan the person confirmed, and checks it applied')
 }
 assert(!/device_control|turn_on|turn_off/.test(panel), 'no direct device control from the screen')
 assert(/daemon\.get\(/.test(panel), 'reads go through the daemon bridge')
@@ -302,6 +327,23 @@ assert(homeEntryVisible(null, true) === true, 'so does a Beacon that cannot tell
 assert(homeEntryVisible('owner', false) === false, 'an owner on a Prometheus that does not advertise Home does not')
 assert(homeEntryVisible(null, false) === false, 'nor a Beacon that cannot tell, without the capability')
 assert(homeEntryVisible('limited', true) === false && homeEntryVisible(undefined, true) === false, 'and a limited device, or one whose role is not yet known, never does')
+{
+  // Ask once (the one per-device setting Beacon changes) is the owner's, in the UI as well as on the server. Three locks:
+  // the store gives no extension to a limited device, the screen renders nothing (so no Ask once button) without one, and
+  // Integrations mounts the screen only where homeEntryVisible says.
+  const store = read('../../src/renderer/src/home-capability-store.ts')
+  assert(/s\.role === 'limited'\) return set\(null\)/.test(store), 'a limited device is given no Home extension, so nothing of Home is asked or shown')
+  assert(/const ext = useHomeExtension\(\)/.test(panel) && /const capable = ext !== null/.test(panel) && /if \(!capable\) return null/.test(panel), 'the Home screen, and its Ask once buttons, render nothing without one')
+  assert(/selected === HOME_ID && showHome \? <HomePanel \/>/.test(integ), 'and Integrations mounts it only where homeEntryVisible says')
+  assert((panel.match(/Ask once…|Ask every time…/g) ?? []).length === 2 && !/HomePanel|askOnce/.test(read('../../src/renderer/src/components/MainView.tsx').replace(/HomeApprovalCard|HomeResultCard|HomeAnsweredCard/g, '')), 'Ask once is offered on the Home screen only')
+}
+{
+  // An extension's 401 is not about this Beacon's key (Prometheus passes the extension's own status through).
+  assert(isExtensionProxyPath('/api/extensions/home/status') && isExtensionProxyPath('/api/extensions/ha/v1/devices?x=1') && isExtensionProxyPath('/api/extensions/home/control/confirm'), 'routes under an extension are proxied')
+  assert(!isExtensionProxyPath('/api/extensions') && !isExtensionProxyPath('/api/extensions/') && !isExtensionProxyPath('/api/extensions?x=1') && !isExtensionProxyPath('/api/status'), "the list itself, and Prometheus's own routes, are not")
+  const conn = read('../../src/main/connection/index.ts')
+  assert(/if \(isExtensionProxyPath\(path\)\) return this\.rest\.getDaemon\(path\)/.test(conn) && /if \(path\.startsWith\(MCP_SERVERS_PATH\) \|\| isExtensionProxyPath\(path\)\) return this\.rest\.writeDaemon\(path, body, method\)/.test(conn), "so neither a read nor a write there can flip the app-wide key warning")
+}
 assert(/useHomeCapability\(\)/.test(integ) && /homeEntryVisible\(role, /.test(integ), 'Integrations shows the row only as homeEntryVisible says, from the advertised capability')
 assert(/refreshHomeCapability\(\)/.test(integ), 'and asks again when the page opens, in case the capability has just appeared')
 assert(/homeEntryVisible/.test(integ) && !/showHomeFor\(role\)/.test(integ), 'the role alone no longer decides')

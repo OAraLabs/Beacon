@@ -9,7 +9,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { BODY_BUDGET, notificationPlan, rawToApproval, type RawApprovalPush } from '@shared/approval-push'
-import { EXTENSIONS_PATH, HOME_CAPABILITY, hasHomeCapability, showHomeCard } from '@shared/home-capability'
+import { EXTENSIONS_PATH, HOME_CAPABILITY, hasHomeCapability, homeExtensionName, showHomeCard } from '@shared/home-capability'
 import { homeLinkOrNull, isPrivateHost } from '@shared/home-link'
 import { answeredView, coerceResolved, droppedHomeApprovals } from '@shared/home-answered'
 import {
@@ -224,8 +224,9 @@ assert(COLLAPSE_AFTER === 5, 'collapse past 5')
 
 // ── 5. the result ────────────────────────────────────────────────────────────
 console.log('[smoke] === 5. the server\'s re-read ===')
-assert(homeActionPath('home-ordinary') === '/api/extensions/home/v1/actions/home-ordinary', 'result route')
-assert(homeActionPath('a/b c') === '/api/extensions/home/v1/actions/a%2Fb%20c', 'the id is encoded into the path')
+assert(homeActionPath('home', 'home-ordinary') === '/api/extensions/home/v1/actions/home-ordinary', 'result route')
+assert(homeActionPath('ha', 'x') === '/api/extensions/ha/v1/actions/x', 'under whatever name the extension was given')
+assert(homeActionPath('home', 'a/b c') === '/api/extensions/home/v1/actions/a%2Fb%20c', 'the id is encoded into the path')
 assert(RESULT_POLL_MS === 1000 && RESULT_POLL_TRIES === 20, 'poll about once a second, up to 20 times')
 {
   const r = coerceActionResult(RESULT_CONFIRMED)!
@@ -286,24 +287,46 @@ console.log('[smoke] === 5b. notifications ===')
 // ── 5c. the capability ───────────────────────────────────────────────────────
 console.log('[smoke] === 5c. the home capability ===')
 assert(HOME_CAPABILITY === 'home/1' && EXTENSIONS_PATH === '/api/extensions', 'capability id and the route it is read from')
-assert(hasHomeCapability({ extensions: [{ name: 'home', kind: 'home', enabled: true, healthy: true, manifest: { capabilities: ['home/1'] } }] }) === true, 'advertised via /api/extensions: yes')
-assert(hasHomeCapability({ extensions: [{ name: 'home', kind: 'home', enabled: false, healthy: true, manifest: { capabilities: ['home/1'] } }] }) === false, 'disabled extension: no')
-assert(hasHomeCapability({ extensions: [{ name: 'home', kind: 'home', enabled: true, healthy: false, manifest: { capabilities: ['home/1'] } }] }) === false, 'unhealthy extension: no')
-assert(hasHomeCapability({ capabilities: ['home/1'] }) === true, 'advertised: yes')
-assert(hasHomeCapability({ capabilities: ['voice/1', 'home/1'] }) === true, 'among others: yes')
-assert(hasHomeCapability({ state: 'idle' }) === false, 'not advertised: no')
-assert(hasHomeCapability({ capabilities: [] }) === false, 'an empty list: no')
-assert(hasHomeCapability({ capabilities: ['home/2'] }) === false, 'a version Beacon does not speak: no')
-assert(hasHomeCapability({ capabilities: ['home'] }) === false && hasHomeCapability({ capabilities: ['HOME/1'] }) === false, 'exact match only')
-assert(hasHomeCapability({ capabilities: 'home/1' }) === false, 'not a list: no')
-assert(hasHomeCapability({ capabilities: [1, null, { id: 'home/1' }] }) === false, 'a list of the wrong things: no')
-assert(hasHomeCapability(null) === false && hasHomeCapability(undefined) === false && hasHomeCapability('home/1') === false && hasHomeCapability([]) === false, 'junk: no')
+{
+  const ext = (o: Record<string, unknown>) => ({ extensions: [{ name: 'home', kind: 'home', enabled: true, healthy: true, manifest: { capabilities: ['home/1'] }, ...o }] })
+  assert(homeExtensionName(ext({})) === 'home' && hasHomeCapability(ext({})), 'advertised via /api/extensions: yes, with its name')
+  assert(homeExtensionName(ext({ name: 'ha' })) === 'ha', 'the name is whatever the operator called it, so every route can be built from it')
+  assert(homeExtensionName(ext({ enabled: false })) === null, 'disabled extension: no')
+  assert(homeExtensionName(ext({ healthy: false })) === null, 'unhealthy extension: no')
+  assert(homeExtensionName(ext({ healthy: undefined })) === null && homeExtensionName(ext({ healthy: 'yes' })) === null, 'healthy not said outright: no')
+  assert(homeExtensionName(ext({ name: '' })) === null && homeExtensionName(ext({ name: 7 })) === null, 'no usable name: no (there would be no route)')
+  assert(homeExtensionName(ext({ manifest: { capabilities: ['voice/1', 'home/1'] } })) === 'home', 'among others: yes')
+  assert(homeExtensionName(ext({ manifest: { capabilities: ['home/2'] } })) === null, 'a version Beacon does not speak: no')
+  assert(homeExtensionName(ext({ manifest: { capabilities: ['home', 'HOME/1'] } })) === null, 'exact match only')
+  assert(homeExtensionName(ext({ manifest: { capabilities: 'home/1' } })) === null && homeExtensionName(ext({ manifest: null })) === null, 'no list: no')
+  assert(homeExtensionName({ extensions: [{ name: 'gym', enabled: true, healthy: true, manifest: { capabilities: ['gym/1'] } }, ext({ name: 'ha' }).extensions[0]] }) === 'ha', 'found among other extensions')
+  assert(homeExtensionName({ capabilities: ['home/1'] }) === null, 'the older GET /api/status list is not read: its routes are gone')
+  assert(homeExtensionName({ extensions: [] }) === null && homeExtensionName(null) === null && homeExtensionName('home/1') === null && homeExtensionName([]) === null, 'junk: no')
+}
 {
   const withHome = approval(ORDINARY_LIGHT)
   const without = approval({ ...ORDINARY_LIGHT, home: undefined })
-  assert(showHomeCard(withHome, true) === true, 'a Home approval on a Prometheus that advertises Home gets the Home card')
-  assert(showHomeCard(withHome, false) === false, 'without the capability it gets the generic card, which shows everything the daemon sent')
-  assert(showHomeCard(without, true) === false, 'and an approval with no home details is generic whatever the capability')
+  assert(showHomeCard(withHome, 'home') === true, 'a Home approval on a Prometheus that advertises Home gets the Home card')
+  assert(showHomeCard(withHome, null) === false, 'without the capability it gets the generic card, which shows everything the daemon sent')
+  assert(showHomeCard(without, 'home') === false, 'and an approval with no home details is generic whatever the capability')
+}
+{
+  // An extension's generic `card`: Home only when it names the advertised Home extension.
+  const { home: _h, ...rest } = ORDINARY_LIGHT as Record<string, unknown>
+  const homeCard = { ...(ORDINARY_LIGHT as Record<string, unknown>).home as Record<string, unknown> }
+  const tagged = rawToApproval({ ...rest, card: { ...homeCard, extension: 'ha' } } as RawApprovalPush)!
+  assert(tagged.home !== undefined && tagged.homeExtension === 'ha', 'a card that names its extension is read as Home details, with the name kept')
+  assert(showHomeCard(tagged, 'ha') === true, 'and gets the Home card while that extension is the advertised Home one')
+  assert(showHomeCard(tagged, 'home') === false, 'but not when another extension is the Home one')
+  const beside = rawToApproval({ ...rest, card: homeCard, extension: 'ha' } as RawApprovalPush)!
+  assert(beside.homeExtension === 'ha' && showHomeCard(beside, 'ha'), 'the name may sit beside the card instead')
+  const untagged = rawToApproval({ ...rest, card: homeCard } as RawApprovalPush)!
+  assert(untagged.home === undefined && untagged.homeExtension === undefined, 'an untagged card is not read as Home (any extension can send one shaped like it)')
+  assert(showHomeCard(untagged, 'home') === false, 'so it gets the generic card')
+  const other = rawToApproval({ ...rest, tool_name: 'mcp__gym__promote', card: { tier: 'sensitive', devices: [{ id: 'run-1', name: 'Run 1' }], extension: 'gym' } } as RawApprovalPush)!
+  assert(showHomeCard(other, 'home') === false, "another extension's card shaped like Home's stays generic")
+  const both = rawToApproval({ ...ORDINARY_LIGHT, card: { ...homeCard, extension: 'gym' } } as RawApprovalPush)!
+  assert(both.homeExtension === undefined && showHomeCard(both, 'home'), 'the older `home` field wins over a card, as before')
 }
 
 // ── 5d. a link out is safe ───────────────────────────────────────────────────
@@ -379,7 +402,7 @@ assert(!/\bfetch\(|XMLHttpRequest|WebSocket/.test(card), 'the card never calls a
 assert(/canApprove/.test(card) && /criticalNote/.test(card), 'the card honours Critical')
 assert(/aria-expanded/.test(card), 'the "and N more" control says whether it is open')
 assert(/HomeApprovalCard/.test(main) && /\.home\b/.test(main), 'MainView mounts the Home card for an approval that has home')
-assert(/useHomeCapability\(\)/.test(main) && /showHomeCard\(/.test(main), 'MainView shows the Home card only as showHomeCard says, from the advertised capability')
+assert(/useHomeExtension\(\)/.test(main) && /showHomeCard\(/.test(main), 'MainView shows the Home card only as showHomeCard says, from the advertised capability')
 assert(/HomeAnsweredCard/.test(main) && /droppedHomeApprovals\(/.test(main) && /coerceResolved\(/.test(main), 'MainView turns a Home card answered elsewhere into the answered card')
 assert(/answeredShown/.test(main), 'and makes at most one answered card per request, whatever order a frame and a poll arrive in')
 {
@@ -387,7 +410,7 @@ assert(/answeredShown/.test(main), 'and makes at most one answered card per requ
   assert(!/approval-btn-approve|onResolve|Approve once|Deny/.test(answered), 'the answered card has no way to approve or deny')
   assert(/Dismiss/.test(answered), 'it can be dismissed')
   const store = read('../../src/renderer/src/home-capability-store.ts')
-  assert(/daemon\s*\.get\(EXTENSIONS_PATH\)/.test(store) && /hasHomeCapability/.test(store), 'the capability is read from /api/extensions, through the bridge')
+  assert(/daemon\s*\.get\(EXTENSIONS_PATH\)/.test(store) && /homeExtensionName/.test(store), 'the capability is read from /api/extensions, through the bridge')
   assert(/onStatus/.test(store), 'and read again when the connection changes, so it follows the Prometheus Beacon is on')
 }
 assert(/homeActionPath/.test(read('../../src/renderer/src/components/HomeResultCard.tsx')), 'the result card reads the daemon route through homeActionPath')

@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import {
   GRANTS_PATH,
-  HOME_CONTROL_CONFIRM_PATH,
-  HOME_CONTROL_INTENT_PATH,
-  HOME_DEVICES_PATH,
-  HOME_STATUS_PATH,
-  askOnceConfirmBody,
+  askOnceApplied,
+  askOnceConfirmFrom,
   askOnceDialog,
   askOnceIntentBody,
   coerceDevices,
+  homeControlConfirmPath,
+  homeControlIntentPath,
+  homeDevicesPath,
+  homeStatusPath,
   coerceGrants,
   coerceStatus,
   deviceRowView,
@@ -30,7 +31,7 @@ import { Icon } from './Icon'
 import { HomeTierBadge } from './HomeTierBadge'
 import { useDialogFocus } from './useDialogFocus'
 import { HomeActivity } from './HomeActivity'
-import { useHomeCapability } from '../home-capability-store'
+import { useHomeExtension } from '../home-capability-store'
 
 // Integrations → Home: what Prometheus can touch in the house (docs/HA-UI-DATA-CONTRACT.md §3.2).
 //
@@ -99,7 +100,9 @@ function OpenLink({ url, label = 'Open in Home Assistant' }: { url: string | nul
 }
 
 export function HomePanel() {
-  const capable = useHomeCapability() // the same rule as the Integrations row: no Home unless this Prometheus advertises it
+  // The same rule as the Integrations row: no Home unless this Prometheus advertises it, and every route under the extension it names.
+  const ext = useHomeExtension()
+  const capable = ext !== null
   const [status, setStatus] = useState<HomeStatus | null>(null)
   const [unavailable, setUnavailable] = useState<{ kind: string; text: string } | null>(null)
   const [devices, setDevices] = useState<TouchDevice[] | null>(null)
@@ -114,9 +117,10 @@ export function HomePanel() {
   const [section, setSection] = useState<'devices' | 'activity'>('devices')
 
   const load = useCallback(async (): Promise<void> => {
+    if (ext === null) return
     // The status decides whether there is a Home at all: a 404 or a 403 here is said in words and the rest is not asked.
     try {
-      const s = coerceStatus(await b.daemon.get(HOME_STATUS_PATH))
+      const s = coerceStatus(await b.daemon.get(homeStatusPath(ext)))
       if (!s) throw new Error('Home status was not understood')
       setStatus(s)
       setUnavailable(null)
@@ -125,7 +129,7 @@ export function HomePanel() {
       return
     }
     await Promise.all([
-      b.daemon.get(HOME_DEVICES_PATH).then(
+      b.daemon.get(homeDevicesPath(ext)).then(
         (raw) => {
           const d = coerceDevices(raw)
           if (d) { setDevices(d.devices); setDevicesErr(null) } else setDevicesErr('The device list was not understood.')
@@ -137,7 +141,7 @@ export function HomePanel() {
         (e) => setGrantsErr(unavailableLine(e).text)
       )
     ])
-  }, [])
+  }, [ext])
 
   useEffect(() => {
     if (!capable) return
@@ -158,25 +162,28 @@ export function HomePanel() {
     setWriteErr(null)
     try {
       if (dialog.kind === 'ask-once') {
-        const intent = (await b.daemon.write(
-          HOME_CONTROL_INTENT_PATH,
-          askOnceIntentBody(dialog.device.id, dialog.enabled),
-          'POST'
-        )) as { intent_id?: unknown; plan_sha256?: unknown } | null
-        if (!intent || typeof intent.intent_id !== 'string' || typeof intent.plan_sha256 !== 'string') {
-          throw new Error('Home extension did not return a valid control intent')
+        if (ext === null) throw new Error('This Prometheus no longer offers Home.')
+        // Two steps (Prometheus's extension control contract): the extension plans the change, and Beacon confirms THAT plan,
+        // by its hash, only when it is the change the person just confirmed (askOnceConfirmFrom).
+        const intent = await b.daemon.write(homeControlIntentPath(ext), askOnceIntentBody(dialog.device.id, dialog.enabled), 'POST')
+        const next = askOnceConfirmFrom(intent, dialog.device.id, dialog.enabled)
+        if (!next.ok) {
+          setBusy(false)
+          setWriteErr(next.why)
+          return
         }
-        await b.daemon.write(
-          HOME_CONTROL_CONFIRM_PATH,
-          askOnceConfirmBody(intent.intent_id, intent.plan_sha256),
-          'POST'
-        )
+        const done = await b.daemon.write(homeControlConfirmPath(ext), next.body, 'POST')
+        if (!askOnceApplied(done)) {
+          setBusy(false)
+          setWriteErr('The Home extension did not make that change. Nothing was changed; try again.')
+          return
+        }
       } else await b.daemon.write(revokePath(dialog.grant.id), undefined, 'DELETE')
       close()
       await load()
     } catch (e) {
       setBusy(false)
-      setWriteErr(writeFailureLine(e))
+      setWriteErr(writeFailureLine(e, dialog.kind))
     }
   }
 
@@ -252,7 +259,7 @@ export function HomePanel() {
         {grantsErr ? <div style={{ fontSize: 12, color: 'var(--c-err-text)' }}>{grantsErr}</div> : null}
         {grants && grants.length === 0 ? <div style={dim}>Nothing is always allowed.</div> : null}
         {(grants ?? []).map((g, i) => {
-          const v = grantRowView(g)
+          const v = grantRowView(g, devices)
           return (
             <div key={`${v.id}:${i}`} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0', borderTop: i ? '1px solid var(--c-line)' : 'none' }} data-testid="home-grant">
               <HomeTierBadge tier={v.tier} />

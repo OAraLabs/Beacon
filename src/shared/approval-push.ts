@@ -70,8 +70,11 @@ export interface RawApprovalPush {
   arguments?: unknown
   /** Home Assistant calls only (docs/HA-UI-DATA-CONTRACT.md §3.1); coerceHome decides whether it is usable. */
   home?: unknown
-  /** Generic owner-only Extension approval card payload (Prometheus PendingAction.card). */
+  /** An extension's approval preview (Prometheus PendingAction.card), passed through as the extension sent it. Read as Home
+   *  details only when it names the extension it came from (`card.extension`, or `extension` beside it): see homeFromCard. */
   card?: unknown
+  /** The extension a `card` came from, when the daemon puts it beside the card rather than in it. */
+  extension?: unknown
   /** A worker's request (Prometheus #720): the worker's task id, its conversation, once-only. */
   worker_task_id?: unknown
   session_id?: unknown
@@ -93,7 +96,8 @@ export interface RawApprovalPush {
  */
 export function rawToApproval(raw: RawApprovalPush): ApprovalRequest | null {
   if (typeof raw.request_id !== 'string' || raw.request_id.length === 0) return null
-  const home = coerceHome(raw.home ?? raw.card)
+  const fromCard = raw.home === undefined || raw.home === null ? homeFromCard(raw) : undefined
+  const home = fromCard ? fromCard.home : coerceHome(raw.home)
   return {
     requestId: raw.request_id,
     toolName: typeof raw.tool_name === 'string' ? raw.tool_name : 'tool',
@@ -122,8 +126,24 @@ export function rawToApproval(raw: RawApprovalPush): ApprovalRequest | null {
     // not say (and for a value that is neither). What that means is `answeredInApp`'s to decide.
     critical: raw.critical === true ? true : raw.critical === false ? false : undefined,
     // Present only when usable, so every other request stays byte-identical.
-    ...(home ? { home } : {})
+    ...(home ? { home } : {}),
+    ...(home && fromCard ? { homeExtension: fromCard.extension } : {})
   }
+}
+
+/**
+ * Home details from an extension's generic `card`, with the extension that sent it, or undefined. Any extension's preview arrives
+ * as `card`, and one shaped like Home's ({tier, devices[]}) would otherwise get the Home card, Home Assistant wording and all.
+ * So a card that does not say which extension sent it is not read as Home; whether that extension IS the Home one is
+ * showHomeCard's to decide, against the name GET /api/extensions gave.
+ */
+function homeFromCard(raw: RawApprovalPush): { home: NonNullable<ReturnType<typeof coerceHome>>; extension: string } | undefined {
+  const card = raw.card
+  if (typeof card !== 'object' || card === null || Array.isArray(card)) return undefined
+  const tag = (card as Record<string, unknown>).extension ?? raw.extension
+  if (typeof tag !== 'string' || tag.length === 0) return undefined
+  const home = coerceHome(card)
+  return home ? { home, extension: tag } : undefined
 }
 
 /**

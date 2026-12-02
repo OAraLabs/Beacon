@@ -1,22 +1,23 @@
 import { useSyncExternalStore } from 'react'
-import { EXTENSIONS_PATH, hasHomeCapability } from '@shared/home-capability'
+import { EXTENSIONS_PATH, homeExtensionName } from '@shared/home-capability'
 import type { ConnectionStatus } from '@shared/ipc'
 
 // ONE copy of "does the Prometheus Beacon is connected to advertise Home?" for the whole page (docs/HA-UI-DATA-CONTRACT.md §0), so
-// the Integrations row, the approval card and the rest all agree, and a view mounted later knows it at its first render.
+// the Integrations row, the approval card and the rest all agree, and a view mounted later knows it at its first render. It holds
+// the NAME of the extension Home comes through, since every Home route is built from it (@shared/home-capability).
 //
 // False until the daemon has said yes, and false again at once when the connection moves to another Prometheus (its gateway
 // changes) or the answer cannot be read: Home never shows on a guess. Read from the daemon's status through the bridge, and read
 // again whenever the connection reports anything, at most once a second.
 
-let current = false
+let current: string | null = null
 let gateway: string | null | undefined
 let lastRead = 0
 let inflight = false
 let started = false
 const listeners = new Set<() => void>()
 
-function set(next: boolean): void {
+function set(next: string | null): void {
   if (next === current) return
   current = next
   for (const l of listeners) l()
@@ -30,7 +31,7 @@ export function refreshHomeCapability(): void {
   lastRead = Date.now()
   void b.daemon
     .get(EXTENSIONS_PATH)
-    .then((s) => set(hasHomeCapability(s)), () => set(false))
+    .then((s) => set(homeExtensionName(s)), () => set(null))
     .finally(() => {
       inflight = false
     })
@@ -44,10 +45,10 @@ function start(): void {
   const onStatus = (s: ConnectionStatus): void => {
     if (s.gateway !== gateway) {
       gateway = s.gateway
-      set(false) // another Prometheus: what the last one advertised says nothing about this one
+      set(null) // another Prometheus: what the last one advertised says nothing about this one
       lastRead = 0
     }
-    if (s.role === 'limited') return set(false) // an approved device is refused the owner's status, and Home is the owner's
+    if (s.role === 'limited') return set(null) // an approved device is refused the owner's status, and Home is the owner's
     refreshHomeCapability()
   }
   void b.connection.status().then(onStatus).catch(() => undefined)
@@ -61,6 +62,12 @@ const subscribe = (cb: () => void): (() => void) => {
 
 /** True only while the connected Prometheus advertises Home. */
 export function useHomeCapability(): boolean {
+  start()
+  return useSyncExternalStore(subscribe, () => current !== null)
+}
+
+/** The name of the extension the connected Prometheus offers Home through, or null while it offers none. */
+export function useHomeExtension(): string | null {
   start()
   return useSyncExternalStore(subscribe, () => current)
 }

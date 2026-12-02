@@ -773,6 +773,9 @@ export interface ApprovalRequest {
    * for an owner and only when the daemon sent a usable one; absent means the generic card.
    */
   home?: import('./home-approval').HomeApproval
+  /** The extension `home` came from, when it came as an extension's generic `card` (@shared/approval-push homeFromCard);
+   *  undefined for the older `home` field. The Home card shows only when this is the advertised Home extension. */
+  homeExtension?: string
   /**
    * What the daemon said about answering this from a notification: `true` means it must be
    * answered in the app; `false` means it need not be; undefined means the daemon did not say (an

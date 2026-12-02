@@ -69,7 +69,7 @@ const gateway = createServer((req, res) => {
         count: capable ? 1 : 0
       }))
     }
-    if (url === '/api/status') return res.end(JSON.stringify({ state: 'idle', model: 'stub-model', capabilities: capable ? ['home/1'] : [] }))
+    if (url === '/api/status') return res.end(JSON.stringify({ state: 'idle', model: 'stub-model' }))
     if (url.startsWith('/api/approvals') && req.method === 'GET') {
       listServed += 1
       const now = Math.floor(Date.now() / 1000)
@@ -158,6 +158,8 @@ const snap = (req) => `(() => {
     rect: { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width }
   }
 })()`
+// The A and D keys answer only the card focus is on (@shared/approval-keys), so a key test focuses its card first.
+const focusCard = (req) => evaluate(`(() => { const c = document.querySelector('[data-approval-id="${req}"]'); if (!c) return false; c.focus(); return document.activeElement === c })()`)
 const click = (sel) => `(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; el.click(); return true })()`
 
 await send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false })
@@ -211,7 +213,11 @@ await shot('warning')
 pending = [UNKNOWN_CURRENT]
 const u = await until(snap('home-unknown'))
 check(!!u && u.rows[0]?.includes('current state unknown → on'), 'an unreadable current state says "current state unknown"', JSON.stringify(u?.rows))
+answered.length = 0
+await sleep(1000) // an approve right after a card appears or moves is dropped (approveTooSoon), so a person's click lands after that
 await evaluate(click('[data-testid="home-approval"][data-request="home-unknown"] .approval-btn-approve'))
+await sleep(600)
+check(answered.length === 1 && answered[0].id === 'home-unknown' && answered[0].verb === 'approve', 'approving it is posted', JSON.stringify(answered))
 const ok = await until(`(() => { const ls = [...document.querySelectorAll('[data-testid="home-result-line"]')]; const l = ls.find((x) => x.innerText.includes('Living room lamp is on')); return l ? { glyph: l.dataset.glyph, text: l.innerText.replace(/\\s+/g, ' ') } : null })()`, 12000)
 check(!!ok && ok.glyph === 'check' && /Confirmed/.test(ok.text), 'a confirmed re-read shows a check and "Confirmed"', JSON.stringify(ok))
 check(!!warn && !!ok && warn.glyph !== ok.glyph && !warn.text.startsWith(ok.text.split(' ')[0]), 'the warning and the success are visibly different')
@@ -254,6 +260,7 @@ check(!!k && k.badge === 'Critical' && k.badgeHasGlyph, `badge is the word Criti
 check(!!k && !k.approve && k.deny, 'no Approve at all, only Deny')
 check(!!k && k.disclosure === null && k.options.length === 0, 'and no lasting option, though the fixture offered extents')
 check(!!k && /can't be controlled/.test(k.critical ?? ''), 'a sentence says why', k?.critical ?? '')
+check(await focusCard('home-critical'), 'the card takes focus, so its keys are live')
 await press('a')
 await sleep(500)
 check(answered.length === 0, 'the A key does not approve a Critical call')
@@ -267,6 +274,31 @@ console.log('\n=== E. an ordinary approval is untouched ===')
 pending = [GENERIC]
 const g = await until(`(() => { const b = document.querySelector('.approval-btn-approve'); return b && !document.querySelector('[data-testid="home-approval"]') ? document.body.innerText.includes('write_file') : null })()`)
 check(g === true, 'a non-Home approval still gets the generic card')
+
+// ── E2. an extension's generic card ──────────────────────────────────────────
+// Prometheus sends any extension's approval preview as `card`. Only one that names the advertised Home extension is a Home card.
+console.log("\n=== E2. an extension's card ===")
+{
+  const { home: cardHome, ...noHome } = ORDINARY_LIGHT
+  pending = [{ ...noHome, request_id: 'card-tagged', card: { ...cardHome, extension: 'home' } }]
+  const ct = await until(`document.querySelector('[data-testid="home-approval"]') ? 'home' : null`)
+  check(ct === 'home', 'a card tagged with the Home extension gets the Home card')
+  await focusCard('card-tagged')
+  await press('d')
+  await sleep(800)
+  pending = [{ ...noHome, request_id: 'card-untagged', card: cardHome }]
+  const cu = await until(`(() => { const b = document.querySelector('.approval-btn-approve'); return b && !document.querySelector('[data-testid="home-approval"]') && document.body.innerText.includes(${JSON.stringify(ORDINARY_LIGHT.tool_name)}) && !document.body.innerText.includes('write_file') ? 'generic' : null })()`)
+  check(cu === 'generic', 'an untagged card, which any extension could send, gets the generic card')
+  pending = [{ ...noHome, request_id: 'card-other', card: { ...cardHome, extension: 'gym' } }]
+  await sleep(4000) // a poll or two, so a wrong Home card would have had time to appear
+  const co = await evaluate(`(() => { const b = document.querySelector('.approval-btn-approve'); return b && !document.querySelector('[data-testid="home-approval"]') ? 'generic' : 'home' })()`)
+  check(co === 'generic', "another extension's card shaped like Home's stays generic")
+  await focusCard('card-other')
+  await press('d')
+  await sleep(800)
+  pending = []
+  answered.length = 0
+}
 
 // ── F. answered somewhere else ───────────────────────────────────────────────
 console.log('\n=== F. answered somewhere else ===')

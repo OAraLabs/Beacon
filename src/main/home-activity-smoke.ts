@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs'
 import {
   ACTIVITY_PAGE_SIZE,
-  HOME_ACTIVITY_PATH,
+  homeActivityPath,
   activityPath,
   approvalWords,
   coerceActivity,
@@ -42,16 +42,18 @@ const byId = (id: string) => [...page1.entries, ...page2.entries].find((e) => e.
 
 // ── 1. the route ─────────────────────────────────────────────────────────────
 console.log('[smoke] === 1. the route ===')
-assert(HOME_ACTIVITY_PATH === '/api/extensions/home/v1/activity', 'activity route')
+assert(homeActivityPath('home') === '/api/extensions/home/v1/activity', 'activity route')
+assert(homeActivityPath('ha') === '/api/extensions/ha/v1/activity', 'under whatever name the extension was given')
+assert(homeActivityPath('a/b') === '/api/extensions/a%2Fb/v1/activity', 'the name is encoded')
 assert(ACTIVITY_PAGE_SIZE === 50, 'a page is 50')
-assert(activityPath({ device: '', room: '', tier: 'all' }) === '/api/extensions/home/v1/activity?limit=50', 'no filter: just the limit')
-assert(activityPath({ device: 'dev-hall-light', room: '', tier: 'all' }) === '/api/extensions/home/v1/activity?limit=50&device=dev-hall-light', 'device filter')
-assert(activityPath({ device: '', room: 'Living room', tier: 'all' }) === '/api/extensions/home/v1/activity?limit=50&room=Living%20room', 'room filter is encoded')
-assert(activityPath({ device: '', room: '', tier: 'critical' }) === '/api/extensions/home/v1/activity?limit=50&tier=critical', 'tier filter')
-assert(activityPath({ device: 'a', room: 'b', tier: 'sensitive' }, { before: 'cursor-2' }) === '/api/extensions/home/v1/activity?limit=50&before=cursor-2&device=a&room=b&tier=sensitive', 'all together, with a page cursor')
-assert(activityPath({ device: 'a/b', room: '', tier: 'all' }).endsWith('device=a%2Fb'), 'a device id is encoded')
-assert(activityPath({ device: '', room: '', tier: 'all' }, { before: 'x y' }).includes('before=x%20y'), 'a cursor is encoded')
-assert(!/\b(POST|PUT|DELETE)\b/.test(activityPath({ device: '', room: '', tier: 'all' })), 'a route, not a verb')
+assert(activityPath('home', { device: '', room: '', tier: 'all' }) === '/api/extensions/home/v1/activity?limit=50', 'no filter: just the limit')
+assert(activityPath('home', { device: 'dev-hall-light', room: '', tier: 'all' }) === '/api/extensions/home/v1/activity?limit=50&device=dev-hall-light', 'device filter')
+assert(activityPath('home', { device: '', room: 'Living room', tier: 'all' }) === '/api/extensions/home/v1/activity?limit=50&room=Living%20room', 'room filter is encoded')
+assert(activityPath('home', { device: '', room: '', tier: 'critical' }) === '/api/extensions/home/v1/activity?limit=50&tier=critical', 'tier filter')
+assert(activityPath('home', { device: 'a', room: 'b', tier: 'sensitive' }, { before: 'cursor-2' }) === '/api/extensions/home/v1/activity?limit=50&before=cursor-2&device=a&room=b&tier=sensitive', 'all together, with a page cursor')
+assert(activityPath('home', { device: 'a/b', room: '', tier: 'all' }).endsWith('device=a%2Fb'), 'a device id is encoded')
+assert(activityPath('home', { device: '', room: '', tier: 'all' }, { before: 'x y' }).includes('before=x%20y'), 'a cursor is encoded')
+assert(!/\b(POST|PUT|DELETE)\b/.test(activityPath('home', { device: '', room: '', tier: 'all' })), 'a route, not a verb')
 
 // ── 2. the wire → entries ────────────────────────────────────────────────────
 console.log('[smoke] === 2. coerceActivity ===')
@@ -238,9 +240,9 @@ assert(!/method=|<form|type="checkbox"|role="switch"/.test(view), 'no form, no s
 assert(/aria-label="Device"/.test(view) && /aria-label="Room"/.test(view) && /aria-label="Tier"/.test(view), 'the three filters are labelled')
 assert(/HomeTierBadge/.test(view), 'tiers are the shared chip: a word and a glyph')
 assert(/aria-expanded/.test(view), 'and "and N more" says whether it is open')
-assert(/useHomeCapability\(\)/.test(view) && /if \(!capable\) return null/.test(view), 'the timeline renders nothing unless the Prometheus advertises Home')
+assert(/useHomeExtension\(\)/.test(view) && /if \(!capable\) return null/.test(view), 'the timeline renders nothing unless the Prometheus advertises Home')
 assert(/useEffect\(\(\) => \{\n    if \(!capable\) return\n/.test(view), 'and it asks the daemon for nothing then: its first effect stops before any request')
-assert(/useHomeCapability\(\)/.test(panel) && /if \(!capable\) return null/.test(panel), 'nor does the Home screen that holds it')
+assert(/useHomeExtension\(\)/.test(panel) && /if \(!capable\) return null/.test(panel), 'nor does the Home screen that holds it')
 assert(/HomeActivity/.test(panel) && /role="tablist"/.test(panel) && /role="tab"/.test(panel) && /aria-selected/.test(panel), 'Home has Devices and Activity tabs, and says which is open')
 
 console.log(`[smoke] ${checks} checks, ${failures} failures`)

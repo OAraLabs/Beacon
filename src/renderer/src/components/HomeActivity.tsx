@@ -17,7 +17,7 @@ import type { TouchDevice } from '@shared/home-devices'
 import { unavailableLine } from '@shared/home-devices'
 import { Icon } from './Icon'
 import { HomeTierBadge } from './HomeTierBadge'
-import { useHomeCapability } from '../home-capability-store'
+import { useHomeExtension } from '../home-capability-store'
 
 // Integrations → Home → Activity: every Home action Prometheus took or was refused, newest first
 // (docs/HA-UI-DATA-CONTRACT.md §3.3). Read only. It has a route to read and nothing that changes anything:
@@ -90,7 +90,8 @@ function Entry({ v, compact = false }: { v: EntryView; compact?: boolean }) {
 }
 
 export function HomeActivity({ devices }: { devices: TouchDevice[] | null }) {
-  const capable = useHomeCapability() // nothing of Home shows, or is asked for, unless this Prometheus advertises it
+  const ext = useHomeExtension() // nothing of Home shows, or is asked for, unless this Prometheus advertises it
+  const capable = ext !== null
   const [filter, setFilter] = useState<ActivityFilter>(NONE)
   const [entries, setEntries] = useState<ActivityEntry[] | null>(null)
   const [nextBefore, setNextBefore] = useState<string | null>(null)
@@ -100,8 +101,9 @@ export function HomeActivity({ devices }: { devices: TouchDevice[] | null }) {
   const [now, setNow] = useState(() => Date.now())
 
   const load = useCallback(async (f: ActivityFilter): Promise<void> => {
+    if (ext === null) return
     try {
-      const page = coerceActivity(await b.daemon.get(activityPath(f)))
+      const page = coerceActivity(await b.daemon.get(activityPath(ext, f)))
       if (!page) throw new Error('The activity list was not understood.')
       setEntries(page.entries)
       setNextBefore(page.nextBefore)
@@ -110,7 +112,7 @@ export function HomeActivity({ devices }: { devices: TouchDevice[] | null }) {
     } catch (e) {
       setErr(unavailableLine(e).text)
     }
-  }, [])
+  }, [ext])
 
   useEffect(() => {
     if (!capable) return
@@ -120,10 +122,10 @@ export function HomeActivity({ devices }: { devices: TouchDevice[] | null }) {
   }, [filter, load, capable])
 
   const older = async (): Promise<void> => {
-    if (!nextBefore) return
+    if (!nextBefore || ext === null) return
     setMore(true)
     try {
-      const page = coerceActivity(await b.daemon.get(activityPath(filter, { before: nextBefore })))
+      const page = coerceActivity(await b.daemon.get(activityPath(ext, filter, { before: nextBefore })))
       if (!page) throw new Error('The activity list was not understood.')
       setEntries((cur) => [...(cur ?? []), ...page.entries])
       setNextBefore(page.nextBefore)

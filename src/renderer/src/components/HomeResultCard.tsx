@@ -11,6 +11,7 @@ import {
   type HomeActionResult
 } from '@shared/home-approval'
 import { Icon } from './Icon'
+import { useHomeExtension } from '../home-capability-store'
 import { approvalCardStyle, approvalHeaderStyle } from './ExecApprovalCard'
 
 /**
@@ -36,6 +37,9 @@ export function HomeResultCard({ approval, onDismiss }: { approval: ApprovalRequ
   const [result, setResult] = useState<HomeActionResult | null>(null)
   const [gaveUp, setGaveUp] = useState<string | null>(null)
   const title = approval.home ? homeCardView(approval).title : approval.toolName
+  // The result is read from the extension Home came through; the approval's own tag wins over the one advertised now.
+  const advertised = useHomeExtension()
+  const ext = approval.homeExtension ?? advertised
 
   useEffect(() => {
     let alive = true
@@ -43,7 +47,8 @@ export function HomeResultCard({ approval, onDismiss }: { approval: ApprovalRequ
     let timer: ReturnType<typeof setTimeout> | undefined
     const poll = (): void => {
       tries += 1
-      window.beacon.daemon.get(homeActionPath(approval.requestId)).then(
+      if (ext === null) return next(null)
+      window.beacon.daemon.get(homeActionPath(ext, approval.requestId)).then(
         (raw) => {
           if (!alive) return
           const r = coerceActionResult(raw)
@@ -57,7 +62,7 @@ export function HomeResultCard({ approval, onDismiss }: { approval: ApprovalRequ
     // 404 is "not run yet" and keeps polling; anything else is remembered so the last line can say it.
     const next = (err: string | null): void => {
       if (tries >= RESULT_POLL_TRIES) {
-        setGaveUp(err && !/HTTP 404/.test(err) ? `Couldn't read the result: ${err.slice(0, 160)}` : 'Home Assistant has not reported the result yet. Check the device in Home Assistant.')
+        setGaveUp(err && !/HTTP 404/.test(err) ? "Couldn't read the result. Check the device in Home Assistant." : 'Home Assistant has not reported the result yet. Check the device in Home Assistant.')
         return
       }
       timer = setTimeout(poll, RESULT_POLL_MS)
@@ -67,7 +72,7 @@ export function HomeResultCard({ approval, onDismiss }: { approval: ApprovalRequ
       alive = false
       if (timer) clearTimeout(timer)
     }
-  }, [approval.requestId])
+  }, [approval.requestId, ext])
 
   const tone = result ? resultTone(result) : 'pending'
   useEffect(() => {

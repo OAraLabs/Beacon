@@ -11,8 +11,9 @@
 
 import { coerceTier, COLLAPSE_AFTER, tierPresentation, type HomeTier } from './home-approval'
 import type { TierFilter, TouchDevice } from './home-devices'
+import { homeExtensionBase } from './home-capability'
 
-export const HOME_ACTIVITY_PATH = '/api/extensions/home/v1/activity'
+export const homeActivityPath = (ext: string): string => `${homeExtensionBase(ext)}/v1/activity`
 export const ACTIVITY_PAGE_SIZE = 50
 
 export interface ActivityFilter {
@@ -24,13 +25,13 @@ export interface ActivityFilter {
 }
 
 /** The route for one page of the timeline, with the filters that are set. `before` is the daemon's cursor for older entries. */
-export function activityPath(f: ActivityFilter, opts: { before?: string | null } = {}): string {
+export function activityPath(ext: string, f: ActivityFilter, opts: { before?: string | null } = {}): string {
   const q = [`limit=${ACTIVITY_PAGE_SIZE}`]
   if (opts.before) q.push(`before=${encodeURIComponent(opts.before)}`)
   if (f.device) q.push(`device=${encodeURIComponent(f.device)}`)
   if (f.room) q.push(`room=${encodeURIComponent(f.room)}`)
   if (f.tier !== 'all') q.push(`tier=${encodeURIComponent(f.tier)}`)
-  return `${HOME_ACTIVITY_PATH}?${q.join('&')}`
+  return `${homeActivityPath(ext)}?${q.join('&')}`
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
