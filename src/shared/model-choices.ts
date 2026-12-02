@@ -1,0 +1,100 @@
+// "Other model…" on a provider's rows in the model picker: name a model the provider's list does not have yet, and Prometheus
+// adds it to that provider's list in its own settings file (prometheus.yaml `slash_commands.<preset>.models`), never a hand
+// edit. Contract agreed with the Prometheus session (2026-12-02):
+//
+//   POST   /api/models/{preset}/choices           {"model": "<name>"}  operator-only
+//   DELETE /api/models/{preset}/choices/{model}                        operator-only (Beacon does not offer it yet)
+//   200 {"key": "<preset>:<model>", "models": <the fresh GET /api/models catalog>}   (a name already listed: the same 200)
+//   refusals {"error": <code>, "message": ...}:
+//     403 operator_only · 404 unknown_preset · 400 bad_model · 409 backend_preset · persist_failed · no_config_file
+//
+// The name is checked here with the rule Prometheus applies (PUT /api/model's), so a bad one is said before anything is
+// sent; Prometheus checks again, and its answer wins. No Node/Electron imports (same rule as the rest of src/shared).
+
+import { splitOptionKey, type ModelCatalog, type ModelOption } from './composer-controls'
+
+export function modelChoicesPath(preset: string): string {
+  return `/api/models/${encodeURIComponent(preset)}/choices`
+}
+
+/** The characters Prometheus accepts in a model name (PUT /api/model's bad_model rule). */
+const NAME = /^[A-Za-z0-9._:/@+-]+$/
+const MAX = 200
+
+export const MODEL_CHOICES_COPY = {
+  other: 'Other model…',
+  placeholder: 'Model name, as {vendor} spells it',
+  add: 'Use',
+  adding: 'Adding…',
+  hint: 'Prometheus adds it to {vendor}’s list and switches this chat to it.',
+  empty: 'Type the model’s name first.',
+  tooLong: 'That name is too long.',
+  badChars: 'Use letters, numbers and . _ : / @ + - only.',
+  refused: {
+    operator_only: 'Only the owner of this Prometheus can add a model.',
+    unknown_preset: 'Prometheus no longer offers {vendor}, so a model can’t be added to it.',
+    bad_model: "Prometheus didn't accept that name. Use letters, numbers and . _ : / @ + - only.",
+    backend_preset: '{vendor} runs on your own hardware and lists the models it serves itself.',
+    persist_failed: "Prometheus couldn't save this. Nothing changed.",
+    no_config_file: "Prometheus wasn't started from a settings file, so a model can't be added here."
+  },
+  old: 'Update Prometheus to add a model from Beacon.',
+  failed: "Beacon couldn't add this model just now."
+} as const
+
+const fill = (s: string, vars: Record<string, string>): string => s.replace(/\{(\w+)\}/g, (_, k: string) => vars[k] ?? '')
+
+/** What is wrong with a typed name before it is sent, or null when it can go. */
+export function modelNameProblem(raw: string): string | null {
+  const name = raw.trim()
+  if (!name) return MODEL_CHOICES_COPY.empty
+  if (name.length > MAX) return MODEL_CHOICES_COPY.tooLong
+  if (!NAME.test(name)) return MODEL_CHOICES_COPY.badChars
+  return null
+}
+
+/** Which vendor groups get an "Other model…" row: cloud presets only. A backend (a box of your own) lists what it serves,
+ *  and the default row is the local model, so neither can take a name. */
+export function canTakeOtherModel(options: ModelOption[], defaultKey: string): boolean {
+  if (options.length === 0) return false
+  return options.every((o) => !o.backend && o.key !== defaultKey && splitOptionKey(o.key).preset !== defaultKey)
+}
+
+export type AddChoiceAnswer = { kind: 'added'; key: string; catalog: ModelCatalog | null } | { kind: 'refused'; message: string }
+
+/** The 200 body: the key to switch to and the fresh catalog. A key that is not this preset's is refused, not trusted. */
+export function parseAddChoice(body: unknown, preset: string, name: string): AddChoiceAnswer {
+  const b = body && typeof body === 'object' ? (body as Record<string, unknown>) : null
+  const key = typeof b?.key === 'string' ? b.key : ''
+  const want = `${preset}:${name.trim()}`
+  if (key !== want) return { kind: 'refused', message: MODEL_CHOICES_COPY.failed }
+  const m = b?.models as Record<string, unknown> | undefined
+  const catalog =
+    m && typeof m === 'object' && Array.isArray(m.models) ? { models: m.models as ModelOption[], default_key: typeof m.default_key === 'string' ? m.default_key : 'local' } : null
+  return { kind: 'added', key, catalog }
+}
+
+/** A failed POST, from the bridge's error ("HTTP 409: POST /api/models/x/choices — {body}"), in Beacon's words. */
+export function addChoiceFailure(err: unknown, vendor: string): string {
+  const msg = err instanceof Error ? err.message : String(err ?? '')
+  const status = Number(/HTTP (\d{3})/.exec(msg)?.[1] ?? 0)
+  let code = ''
+  let detail = ''
+  const body = /\{[\s\S]*\}\s*$/.exec(msg)?.[0]
+  if (body) {
+    try {
+      const o = JSON.parse(body) as { error?: unknown; detail?: unknown }
+      if (typeof o.error === 'string') code = o.error
+      if (typeof o.detail === 'string') detail = o.detail
+    } catch {
+      /* not JSON */
+    }
+  }
+  const words = (MODEL_CHOICES_COPY.refused as Record<string, string>)[code]
+  if (words) return fill(words, { vendor })
+  // A Prometheus without the route: FastAPI's own 404 (or its page catch-all's 405).
+  if ((status === 404 && detail === 'Not Found' && !code) || status === 405) return MODEL_CHOICES_COPY.old
+  return MODEL_CHOICES_COPY.failed
+}
+
+export const modelChoicesFill = fill

@@ -122,6 +122,7 @@ export default defineConfig({
           'soul-smoke': resolve('src/main/soul-smoke.ts'),
           'approval-signal-smoke': resolve('src/main/approval-signal-smoke.ts'),
           'toolsets-smoke': resolve('src/main/toolsets-smoke.ts'),
+          'model-choices-smoke': resolve('src/main/model-choices-smoke.ts'),
           'approval-not-resolved-smoke': resolve('src/main/approval-not-resolved-smoke.ts'),
           'theme-instance-smoke': resolve('src/main/theme-instance-smoke.ts'),
           'approval-critical-smoke': resolve('src/main/approval-critical-smoke.ts'),
