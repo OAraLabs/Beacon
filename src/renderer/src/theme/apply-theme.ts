@@ -1,6 +1,7 @@
-import { coerceThemeChoice, THEMES, THEME_KEY, type Theme, type ThemeChoice } from '@shared/theme'
+import { coerceThemeChoice, SYSTEM_CHOICE, THEMES, THEME_KEY, type Theme, type ThemeChoice } from '@shared/theme'
 import { THEME_INSTANCE_KEY, skinForInstance, type FolderChange } from '@shared/theme-instance'
 import { createThemeApplier } from '@shared/theme-applier'
+import { OMARCHY_CSS_VARS, type OmarchyThemeSnapshot } from '@shared/omarchy-theme'
 import { syncTitlebarOverlay, syncWcoAttribute } from './window-chrome'
 
 // Codex re-skin — DOM apply + persistence (renderer-only; no new IPC). Flipping `data-theme` on
@@ -11,6 +12,54 @@ import { syncTitlebarOverlay, syncWcoAttribute } from './window-chrome'
 // carries data-theme="system" — the tokens have no such block, and putting one there would drop
 // every var to the :root fallback and silently wear NOX.
 
+let latestOmarchy: OmarchyThemeSnapshot | null = null
+let omarchySubscribed = false
+
+function applyOmarchyVars(snapshot: OmarchyThemeSnapshot | null): void {
+  const rootStyle = document.documentElement.style
+  for (const name of OMARCHY_CSS_VARS) {
+    rootStyle.removeProperty(name)
+  }
+  if (!snapshot) return
+  for (const [name, value] of Object.entries(snapshot.vars)) {
+    rootStyle.setProperty(name, value)
+  }
+}
+
+function syncOmarchyOverlay(): void {
+  if (applier.currentChoice() === SYSTEM_CHOICE && latestOmarchy) {
+    document.documentElement.setAttribute('data-theme', latestOmarchy.isDark ? 'dark' : 'light')
+    applyOmarchyVars(latestOmarchy)
+  } else {
+    applyOmarchyVars(null)
+  }
+  syncWcoAttribute()
+  syncTitlebarOverlay()
+}
+
+function ensureOmarchySubscription(): void {
+  if (omarchySubscribed) return
+  omarchySubscribed = true
+  window.beacon?.omarchyTheme
+    ?.get()
+    .then((snap) => {
+      latestOmarchy = snap
+      if (applier.currentChoice() === SYSTEM_CHOICE && snap) syncOmarchyOverlay()
+    })
+    .catch(() => undefined)
+  window.beacon?.omarchyTheme?.onChange((snap) => {
+    latestOmarchy = snap
+    if (applier.currentChoice() === SYSTEM_CHOICE) {
+      if (snap) {
+        syncOmarchyOverlay()
+      } else {
+        applyOmarchyVars(null)
+        void applier.applyChoice(SYSTEM_CHOICE)
+      }
+    }
+  })
+}
+
 /** Apply a theme PLATE to the document root, then repaint the OS window buttons to match.
  *
  *  The overlay sync lives HERE rather than in a caller because this is the one function every theme
@@ -19,6 +68,12 @@ import { syncTitlebarOverlay, syncWcoAttribute } from './window-chrome'
  *  the previous skin's buttons. */
 export function applyTheme(t: Theme): void {
   document.documentElement.setAttribute('data-theme', t)
+  if (applier.currentChoice() === SYSTEM_CHOICE && latestOmarchy) {
+    document.documentElement.setAttribute('data-theme', latestOmarchy.isDark ? 'dark' : 'light')
+    applyOmarchyVars(latestOmarchy)
+  } else {
+    applyOmarchyVars(null)
+  }
   syncWcoAttribute()
   syncTitlebarOverlay()
 }
@@ -46,6 +101,7 @@ export function currentThemeChoice(): ThemeChoice | null {
 /** Read the persisted choice, apply it, return the PLATE actually worn. Defaults to NOX. Call once
  *  on app mount. An old-build-persisted garbage value coerces to the default plate, as before. */
 export async function loadAndApplyTheme(): Promise<Theme> {
+  ensureOmarchySubscription()
   // The open Prometheus's own skin, else the skin last worn (an existing Beacon's one skin, or a Prometheus with none yet).
   const [own, last] = await Promise.all([window.beacon?.settings.get(THEME_INSTANCE_KEY).catch(() => null), window.beacon?.settings.get(THEME_KEY).catch(() => null)])
   // Main settles a Prometheus's skin when its folder opens (instance-skin.ts), so its own is there to read; the skin last worn is
@@ -60,6 +116,7 @@ export async function loadAndApplyTheme(): Promise<Theme> {
  * already kept a new Prometheus's starting skin as its own; a skin missing here (it cannot be) keeps the one showing.
  */
 export function wearInstanceTheme(change: FolderChange): void {
+  ensureOmarchySubscription()
   const { choice } = skinForInstance(change.theme, applier.currentChoice())
   void applier.applyChoice(choice, change.dark)
   // The skin last worn follows (a Beacon-wide setting, so it can land in no Prometheus's folder).
@@ -68,6 +125,7 @@ export function wearInstanceTheme(change: FolderChange): void {
 
 /** Persist + apply a theme CHOICE (a plate, or 'system'). Resolves to the plate worn afterwards. */
 export async function setThemeChoice(choice: ThemeChoice): Promise<Theme> {
+  ensureOmarchySubscription()
   return applier.setThemeChoice(choice)
 }
 

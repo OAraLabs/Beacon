@@ -128,6 +128,7 @@
     "smoke:session-fork": "ELECTRON_RUN_AS_NODE=1 electron out/main/session-fork-smoke.js",
     "smoke:dictation": "ELECTRON_RUN_AS_NODE=1 electron out/main/dictation-smoke.js",
     "smoke:theme": "ELECTRON_RUN_AS_NODE=1 electron out/main/theme-smoke.js",
+    "smoke:omarchy": "ELECTRON_RUN_AS_NODE=1 electron out/main/omarchy-smoke.js",
     "smoke:theme-applier": "ELECTRON_RUN_AS_NODE=1 electron out/main/theme-applier-smoke.js",
     "smoke:doc-redline": "ELECTRON_RUN_AS_NODE=1 electron out/main/doc-redline-smoke.js",
     "smoke:pairing": "ELECTRON_RUN_AS_NODE=1 electron out/main/pairing-smoke.js",
