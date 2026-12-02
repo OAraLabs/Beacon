@@ -98,7 +98,7 @@ export function statusTone(s: HomeStatus): 'ok' | 'warn' | 'error' {
   return s.state === 'connected' ? 'ok' : s.state === 'degraded' ? 'warn' : 'error'
 }
 
-const CODES = new Set(['operator_only', 'control_not_configured', 'extension_not_found', 'extension_path_not_allowed', 'extension_unavailable', 'extension_error', 'critical_device'])
+const CODES = new Set(['operator_only', 'control_not_configured', 'extension_not_found', 'extension_path_not_allowed', 'extension_unavailable', 'extension_error', 'critical_device', 'ha_unavailable', 'device_not_found'])
 
 /** The refusal code Prometheus's extension routes put in a body's `error` field (`{"error": "<code>"}`), read from the error text, or
  *  null. Only that field: a code word inside an echoed device id or the route says nothing. */
@@ -111,6 +111,7 @@ function extensionCode(msg: string): string | null {
 const hasHttp = (msg: string): boolean => /\bHTTP \d{3}\b/.test(msg)
 
 const NOT_ANSWERING = 'The Home extension on this Prometheus is not answering properly.'
+const HA_UNREACHABLE = 'The Home extension cannot reach Home Assistant right now.'
 
 /**
  * Why the screen could not load, in words. Never a blank. Prometheus's own refusals are told apart by their code: a 403
@@ -124,6 +125,7 @@ export function unavailableLine(err: unknown): { kind: 'unsupported' | 'forbidde
   if (code === 'operator_only') return { kind: 'forbidden', text: 'Only an owner device can see this.' }
   if (code === 'extension_not_found') return { kind: 'unsupported', text: 'This Prometheus has no Home Assistant support.' }
   if (code === 'extension_path_not_allowed') return { kind: 'error', text: 'The Home extension on this Prometheus is not set up to share this.' }
+  if (code === 'ha_unavailable') return { kind: 'error', text: HA_UNREACHABLE }
   if (code) return { kind: 'error', text: NOT_ANSWERING }
   // A 404 from one of the extension's own reads (under /v1/) is that extension not offering it, not Prometheus lacking Home.
   if (/HTTP 404\b/.test(msg)) return /\/v1\//.test(msg)
@@ -141,6 +143,8 @@ export function writeFailureLine(err: unknown, kind: 'ask-once' | 'revoke' = 're
   if (code === 'operator_only') return 'Only an owner device can change this.'
   if (code === 'control_not_configured') return 'Home control is not set up on this Prometheus, so this cannot be changed from Beacon.'
   if (code === 'extension_not_found') return 'This Prometheus no longer offers Home. Nothing was changed.'
+  if (code === 'ha_unavailable') return `${HA_UNREACHABLE} Nothing was changed.`
+  if (code === 'device_not_found') return 'Home Assistant no longer has that device. Nothing was changed; the list will refresh.'
   if (code) return `${NOT_ANSWERING} Nothing was changed.`
   if (kind === 'ask-once') {
     // The extension's own refusal of a confirm (expired, already used, the plan changed) has no code Prometheus knows.
