@@ -102,6 +102,9 @@ export interface GymSource {
 }
 export interface GymRoundNow {
   id: string
+  /** Active candidate run identifier, binding Now cards to one candidate run. */
+  runId: string | null
+  recipe: string | null
   base: string | null
   phase: string
   phaseSince: number | null
@@ -110,6 +113,45 @@ export interface GymRoundNow {
   stopAfter: boolean | null
   trainRows: number | null
   valRows: number | null
+}
+export interface GymServingChampion {
+  id: string
+  quant: string | null
+  promotedAt: number | null
+}
+export interface GymPipelineStage {
+  id: string
+  status: string
+  done: number | null
+  total: number | null
+  unit: string | null
+  secPerUnit: number | null
+  metricLabel: string | null
+  metricValue: number | null
+  reason: string | null
+}
+export interface GymPipeline {
+  runId: string | null
+  activeStage: string | null
+  status: string
+  reason: string | null
+  updatedAt: number | null
+  secPerUnit: number | null
+  unit: string | null
+  plannedServicePause: string | null
+  stages: GymPipelineStage[]
+}
+export interface GymInterimEval {
+  suite: string
+  metric: string
+  status: string
+  candidatePts: number | null
+  championPts: number | null
+  deltaPts: number | null
+  scored: number | null
+  total: number | null
+  secPerCase: number | null
+  updatedAt: number | null
 }
 export interface GymTraining {
   run: string | null
@@ -120,13 +162,20 @@ export interface GymTraining {
   epoch: number | null
   epochs: number | null
   tokensPerS: number | null
+  secPerStep: number | null
   eta: number | null
   updatedAt: number | null
   windowStopAt: number | null
   /** [step, loss] each. */
   valLoss: GymSeries
+  valAcc: GymSeries
   probeLoss: GymSeries
   trainLoss: GymSeries
+  gradNorm: GymSeries
+  gradNormLatest: number | null
+  rewardChosen: GymSeries
+  rewardRejected: GymSeries
+  rewardMargin: GymSeries
   checkpoints: number
 }
 export interface GymPostTrain {
@@ -279,7 +328,7 @@ export interface GymLastNight {
   gpu: { maxTempC: number | null; maxPowerW: number | null } | null
   nightWatch: string
   /** Each computer's own night-watch check, where the gym gives them. */
-  nightWatchHosts: { host: string; result: string; steps: number | null; problems: number | null; checkedAt: number | null }[]
+  nightWatchHosts: { host: string; result: string; steps: number | null; problems: number | null; checkedAt: number | null; reason: string | null }[]
   alerts: number | null
 }
 export interface GymAlert {
@@ -290,6 +339,8 @@ export interface GymAlert {
   count: number | null
   /** The service an outage alert is about, or null. */
   service: string | null
+  /** Actionable cause identifier from the gym (rendered through Beacon's word table), or null. */
+  reason: string | null
 }
 export interface GymEvent {
   at: number
@@ -303,8 +354,11 @@ export interface GymStatus {
   generatedAt: number
   sources: GymSource[]
   round: GymRoundNow | null
+  servingChampion: GymServingChampion | null
+  pipeline: GymPipeline | null
   training: GymTraining | null
   postTrain: GymPostTrain | null
+  interimEvals: GymInterimEval[]
   scorecards: GymScorecard[]
   data: GymData | null
   generation: GymGeneration | null
@@ -408,17 +462,118 @@ function series(v: unknown, x: string, y: string, xIsTime: boolean, max: number)
   return out.sort((p, q) => p[0] - q[0])
 }
 
+function seriesAny(v: unknown, x: string, ys: readonly string[], xIsTime: boolean, max: number): GymSeries {
+  const out: GymSeries = []
+  for (const raw of list(v, max)) {
+    const r = obj(raw)
+    if (!r) continue
+    const a = xIsTime ? time(r[x]) : num(r[x])
+    if (a === null) continue
+    let b: number | null = null
+    for (const y of ys) {
+      b = num(r[y])
+      if (b !== null) break
+    }
+    if (b !== null) out.push([a, b])
+  }
+  return out.sort((p, q) => p[0] - q[0])
+}
+
 function parseRound(v: unknown): GymRoundNow | null {
   const r = obj(v)
   const id = slug(r?.id)
   if (!r || id === null) return null
   const ds = obj(r.dataset)
-  return { id, base: slug(r.base), phase: slug(r.phase) ?? 'unknown', phaseSince: time(r.phase_since), decision: slug(r.decision), stopAfter: bool(r.stop_after), trainRows: num(ds?.train_rows), valRows: num(ds?.val_rows) }
+  return {
+    id,
+    runId: slug(r.run_id) ?? slug(r.run),
+    recipe: slug(r.recipe),
+    base: slug(r.base),
+    phase: slug(r.phase) ?? 'unknown',
+    phaseSince: time(r.phase_since),
+    decision: slug(r.decision),
+    stopAfter: bool(r.stop_after),
+    trainRows: num(ds?.train_rows),
+    valRows: num(ds?.val_rows)
+  }
+}
+
+function parseServingChampion(v: unknown): GymServingChampion | null {
+  const c = obj(v)
+  const id = slug(c?.id)
+  if (!c || id === null) return null
+  return { id, quant: slug(c.quant), promotedAt: time(c.promoted_at) }
+}
+
+function parsePipeline(v: unknown): GymPipeline | null {
+  const p = obj(v)
+  if (!p) return null
+  const stages: GymPipelineStage[] = []
+  for (const raw of list(p.stages, 32)) {
+    const st = obj(raw)
+    const id = slug(st?.id) ?? slug(st?.name)
+    if (!st || id === null) continue
+    stages.push({
+      id,
+      status: slug(st.status) ?? 'unknown',
+      done: num(st.done),
+      total: num(st.total),
+      unit: slug(st.unit),
+      secPerUnit: num(st.sec_per_unit),
+      metricLabel: slug(st.metric_label),
+      metricValue: num(st.metric_value),
+      reason: slug(st.reason)
+    })
+  }
+  if (stages.length === 0 && slug(p.active_stage) === null && slug(p.status) === null) return null
+  return {
+    runId: slug(p.run_id) ?? slug(p.run),
+    activeStage: slug(p.active_stage),
+    status: slug(p.status) ?? 'unknown',
+    reason: slug(p.reason) ?? slug(p.status_reason),
+    updatedAt: time(p.updated_at),
+    secPerUnit: num(p.sec_per_unit),
+    unit: slug(p.unit),
+    plannedServicePause: slug(p.planned_service_pause),
+    stages
+  }
+}
+
+function parseInterimEvals(v: unknown): GymInterimEval[] {
+  const out: GymInterimEval[] = []
+  for (const raw of list(v, 32)) {
+    const e = obj(raw)
+    const suite = slug(e?.suite)
+    if (!e || suite === null) continue
+    const candidatePts = num(e.candidate_pts)
+    const championPts = num(e.champion_pts) ?? num(e.base_pts)
+    const rawDelta = num(e.delta_pts)
+    const deltaPts = rawDelta !== null ? rawDelta : candidatePts !== null && championPts !== null ? Number((candidatePts - championPts).toFixed(2)) : null
+    out.push({
+      suite,
+      metric: slug(e.metric) ?? 'score',
+      status: slug(e.status) ?? 'done',
+      candidatePts,
+      championPts,
+      deltaPts,
+      scored: num(e.scored),
+      total: num(e.total),
+      secPerCase: num(e.sec_per_case),
+      updatedAt: time(e.updated_at)
+    })
+  }
+  return out
 }
 
 function parseTraining(v: unknown): GymTraining | null {
   const t = obj(v)
   if (!t) return null
+  const gradNorm = seriesAny(t.grad_norm, 'step', ['value', 'grad_norm'], false, 400)
+  const gradNormLatest = num(t.grad_norm_latest) ?? (gradNorm.length > 0 ? gradNorm[gradNorm.length - 1][1] : null)
+  const rewardChosen = seriesAny(t.reward_chosen, 'step', ['value', 'reward_chosen'], false, 400)
+  const rewardRejected = seriesAny(t.reward_rejected, 'step', ['value', 'reward_rejected'], false, 400)
+  const rewardMargin = seriesAny(t.reward_margin, 'step', ['value', 'margin'], false, 400)
+  const valAcc = seriesAny(t.val_acc, 'step', ['value', 'acc', 'val_acc'], false, 400)
   return {
     run: slug(t.run),
     host: slug(t.host),
@@ -428,12 +583,19 @@ function parseTraining(v: unknown): GymTraining | null {
     epoch: num(t.epoch),
     epochs: num(t.epochs),
     tokensPerS: num(t.tokens_per_s),
+    secPerStep: num(t.sec_per_step),
     eta: time(t.eta),
     updatedAt: time(t.updated_at),
     windowStopAt: time(t.window_stop_at),
     valLoss: series(t.val_loss, 'step', 'loss', false, 400),
+    valAcc,
     probeLoss: series(t.probe_loss, 'step', 'loss', false, 400),
     trainLoss: series(t.train_loss, 'step', 'loss', false, 400),
+    gradNorm,
+    gradNormLatest,
+    rewardChosen,
+    rewardRejected,
+    rewardMargin,
     checkpoints: list(t.checkpoints, 1000).length
   }
 }
@@ -678,7 +840,7 @@ function parseLastNight(v: unknown): GymLastNight | null {
   for (const raw of list(l.night_watch_hosts, 4)) {
     const n = obj(raw)
     const host = slug(n?.host)
-    if (n && host !== null) nightWatchHosts.push({ host, result: slug(n.result) ?? 'unknown', steps: num(n.steps), problems: num(n.problems), checkedAt: time(n.checked_at) })
+    if (n && host !== null) nightWatchHosts.push({ host, result: slug(n.result) ?? 'unknown', steps: num(n.steps), problems: num(n.problems), checkedAt: time(n.checked_at), reason: slug(n.reason) })
   }
   return {
     date: typeof l.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(l.date) ? l.date : null,
@@ -717,7 +879,7 @@ export function parseGymStatus(json: unknown): GymStatus | null {
   for (const raw of list(d.alerts, 50)) {
     const a = obj(raw)
     const kind = slug(a?.kind)
-    if (a && kind !== null) alerts.push({ kind, host: slug(a.host), since: time(a.since), severity: oneOf<GymSeverity>(a.severity, ['info', 'warn', 'critical'], 'warn'), count: num(a.count), service: slug(a.service) })
+    if (a && kind !== null) alerts.push({ kind, host: slug(a.host), since: time(a.since), severity: oneOf<GymSeverity>(a.severity, ['info', 'warn', 'critical'], 'warn'), count: num(a.count), service: slug(a.service), reason: slug(a.reason) })
   }
   const rank: Record<GymSeverity, number> = { critical: 0, warn: 1, info: 2 }
   alerts.sort((a, b) => rank[a.severity] - rank[b.severity] || (b.since ?? 0) - (a.since ?? 0))
@@ -733,8 +895,11 @@ export function parseGymStatus(json: unknown): GymStatus | null {
     generatedAt,
     sources,
     round: parseRound(d.round),
+    servingChampion: parseServingChampion(d.serving_champion) ?? parseServingChampion(obj(d.round)?.serving_champion),
+    pipeline: parsePipeline(d.pipeline),
     training: parseTraining(d.training),
     postTrain: parsePostTrain(d.post_train),
+    interimEvals: parseInterimEvals(d.interim_evals),
     scorecards: parseScorecards(d.scorecards),
     data: parseData(d.data),
     generation: parseGeneration(d.generation),
@@ -871,6 +1036,21 @@ const WORDS: Record<string, string> = {
   no_swaps_flag_set: 'No-swaps flag set',
   no_swaps_flag_cleared: 'No-swaps flag cleared',
   notify_failed: 'A notification couldn’t be sent',
+  // pipeline stages
+  harvest: 'Harvest',
+  prepare_data: 'Build dataset',
+  build: 'Build dataset',
+  train_sft: 'SFT training',
+  train_dpo: 'DPO training',
+  quantize: 'Quantize',
+  judge: 'Judge',
+  gate: 'Gate',
+  promote: 'Promote',
+  // interim eval suites
+  'eval-tools': 'Tool calling',
+  'eval-injection': 'Prompt injection',
+  'eval-owner-follow': 'Owner follow',
+  'eval-longctx': 'Long context',
   // source errors
   missing: 'missing',
   unreadable: 'couldn’t be read',
@@ -989,7 +1169,7 @@ export function nightHeadline(n: GymLastNight): { tone: GymTone; text: string } 
   return nightWords(n.nightWatch)
 }
 
-/** Why a service is not up, in Beacon's words: the planned reasons (a window of the gym's) and the unplanned ones. */
+/** Why a service is not up, or why a stage / night-watch check warned or failed, in Beacon's words. */
 const REASON_WORDS: Record<string, string> = {
   train_window: 'training window',
   post_train_window: 'after-training window',
@@ -997,11 +1177,64 @@ const REASON_WORDS: Record<string, string> = {
   self_replay_window: 'self-replay window',
   serve_window: 'serving computer’s window',
   maintenance_window: 'maintenance window',
+  gym_stage_pause: 'paused by active gym stage',
   not_running: 'not running',
   health_failed: 'failed its health check',
   not_ready: 'not ready',
   not_answering: 'not answering',
-  partly_running: 'only partly running'
+  partly_running: 'only partly running',
+  gpu_oom: 'GPU ran out of memory',
+  gate_failed: 'candidate missed a gate bar',
+  quantize_failed: 'quantization step failed',
+  eval_failed: 'evaluation suite failed',
+  train_dpo_failed: 'DPO training stopped with an error',
+  train_sft_failed: 'SFT training stopped with an error',
+  disk_floor: 'free disk space fell below the safety floor',
+  tokenizer_missing: 'tokenizer directory was not configured',
+  high_grad_norm: 'gradient norm spiked above safe range',
+  over_refusal: 'candidate over-refused legitimate tool calls',
+  ppl_regression: 'quantized perplexity regressed past threshold',
+  night_watch_timeout: 'night watch check timed out',
+  missing_artifact: 'expected checkpoint or adapter file was missing',
+  filtered_by_stage: 'skipped for this stage selection',
+  restore_failed: 'model service failed to restore after window'
+}
+
+export function reasonWords(reason: string): string {
+  return own(REASON_WORDS, reason) ?? codeWords(reason)
+}
+
+/** DPO gradient-norm health tier: green (< 8), amber (8–15), red (>= 15). */
+export function gradHealth(norm: number | null): { tone: GymTone; label: string } | null {
+  if (norm === null || !Number.isFinite(norm)) return null
+  if (norm < 8) return { tone: 'ok', label: 'Healthy' }
+  if (norm < 15) return { tone: 'warn', label: 'Elevated' }
+  return { tone: 'err', label: 'High' }
+}
+
+const SERVICE_PAUSE_ALERT_KINDS = new Set(['service_down', 'business_down_outside_window'])
+
+/** Alerts worth surfacing to the owner: suppresses red service-down alerts when the gym explicitly marks that service as
+ *  planned downtime (e.g. llama-server paused by an active training/eval stage), while never hiding an unplanned outage. */
+export function visibleAlerts(s: Pick<GymStatus, 'alerts' | 'hosts' | 'pipeline'>): GymAlert[] {
+  const pausedService = s.pipeline && s.pipeline.status === 'running' ? s.pipeline.plannedServicePause : null
+  const isPlannedDown = (hostId: string | null, serviceId: string | null): boolean => {
+    if (serviceId !== null && pausedService !== null && serviceId === pausedService) return true
+    if (serviceId === null && pausedService === 'business_model') return true
+    for (const h of s.hosts) {
+      if (hostId !== null && h.id !== hostId) continue
+      for (const sv of h.services) {
+        if (serviceId !== null && sv.id !== serviceId) continue
+        if (sv.planned && (sv.state === 'down' || sv.state === 'degraded')) return true
+      }
+    }
+    return false
+  }
+  return s.alerts.filter((a) => {
+    if (!SERVICE_PAUSE_ALERT_KINDS.has(a.kind)) return true
+    const svcId = a.service ?? (a.kind === 'business_down_outside_window' ? 'business_model' : null)
+    return !isPlannedDown(a.host, svcId)
+  })
 }
 /** One service, in words, with how loudly to say it. A planned stop is said plainly and quietly, with why and until when; a
  *  service that is down and was not meant to be is the loud one. `clock` writes a time. */

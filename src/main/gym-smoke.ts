@@ -35,6 +35,7 @@ import {
   fmtGib,
   fmtPts,
   gapStarts,
+  gradHealth,
   gymAddress,
   groupScorecards,
   gymToken,
@@ -49,6 +50,7 @@ import {
   GYM_FORM_COPY,
   parseGymStatus,
   postTrainFacts,
+  reasonWords,
   runFinished,
   runStatus,
   trainingSummary,
@@ -60,6 +62,7 @@ import {
   share,
   slug,
   tailscaleOnly,
+  visibleAlerts,
   type GymStatus
 } from '@shared/gym'
 import { classifiedScope } from '@shared/daemon-profiles'
@@ -67,6 +70,7 @@ import { GymStatusReader } from './gym-status'
 import { StatusServiceTransport, type GymFetch, type GymGet, type GymTransport } from './gym-transport'
 import sample from './fixtures/gym_status.json'
 import samplePost from './fixtures/gym_status_post_train.json'
+import sampleDpoLive from './fixtures/gym_status_dpo_live.json'
 
 let failures = 0
 let checks = 0
@@ -75,7 +79,7 @@ function assert(cond: boolean, label: string, detail?: string): void {
   console.log(`[gym-smoke] ${cond ? 'PASS' : 'FAIL'}  ${label}${!cond && detail ? `  — ${detail}` : ''}`)
   if (!cond) failures++
 }
-const EXPECTED = 85
+const EXPECTED = 91
 process.on('exit', () => {
   if (checks !== EXPECTED) {
     console.error(`[gym-smoke] FAIL — ran ${checks} checks, expected exactly ${EXPECTED}`)
@@ -512,6 +516,41 @@ async function main(): Promise<void> {
   assert([...gapStarts([[0, 1], [5, 1], [10, 1], [15, 1], [300, 1], [305, 1]])].join() === '4' && gapStarts([[0, 1], [5, 1], [10, 1]]).size === 0 && gapStarts([[0, 1], [9, 1]]).size === 0 && mountWords('data') === 'data' && codeWords('data') === 'Gathering data' && mountWords('wd_archive') === 'archive', 'numbers: a line lifts its pen over a stretch with no readings; a disk called data is not given the round phase\'s words')
   const lp = linePoints([[0, 10], [5, 20], [10, 0]], 100, 50, 0)
   assert(linePoints([[0, 1]], 100, 50) === null && lp !== null && lp.min === 0 && lp.max === 20 && lp.points.map((p) => p.join(':')).join(' ') === '0:25 50:0 100:50', 'numbers: a line needs two points, and is drawn over the range of its values')
+
+  // ── 9. Gym Dashboard UX v0.1.x: pipeline stepper, serving champion, DPO health, interim evals, planned-pause suppression ──
+  const dpo = parseGymStatus(sampleDpoLive) as GymStatus
+  assert(
+    dpo !== null && dpo.round?.runId === '9b-r32-r8-dpo' && dpo.round.recipe === 'phase4-dpo' && dpo.servingChampion?.id === 'armilla-9b-v01' && dpo.servingChampion.quant === 'q5_k_m' && dpo.pipeline?.activeStage === 'eval' && dpo.pipeline.stages.length === 8 && dpo.pipeline.stages[3].metricLabel === 'ppl' && dpo.pipeline.stages[3].metricValue === 10.78 && dpo.pipeline.stages[4].done === 3 && dpo.pipeline.stages[4].total === 5,
+    'UX: unified pipeline stepper, single active run_id/recipe binding, and separate serving champion pill parse cleanly'
+  )
+  assert(
+    dpo.training?.gradNorm.length === 3 && dpo.training.gradNormLatest === 2.6 && dpo.training.rewardMargin.length === 3 && dpo.training.rewardChosen.length === 3 && dpo.training.rewardRejected.length === 3 && dpo.training.valAcc.length === 3 && dpo.training.secPerStep === 112.4 && gradHealth(3.2)?.tone === 'ok' && gradHealth(11.0)?.tone === 'warn' && gradHealth(16.5)?.tone === 'err' && gradHealth(null) === null,
+    'UX: DPO training health signals (grad_norm series + thresholds <8/8-15/>=15, reward margin, val_acc, sec_per_step) parse cleanly'
+  )
+  assert(
+    dpo.interimEvals.length === 3 && dpo.interimEvals[0].suite === 'eval-tools' && dpo.interimEvals[0].deltaPts === 1.2 && dpo.interimEvals[2].suite === 'eval-longctx' && dpo.interimEvals[2].deltaPts === 1.3 && dpo.interimEvals[2].scored === 146 && dpo.interimEvals[2].total === 180,
+    'UX: live interim eval scoreboard parses completed and in-progress suites with Candidate vs Champion deltas'
+  )
+  const vis = visibleAlerts(dpo)
+  const unplanned = parseGymStatus({
+    ...sampleDpoLive,
+    pipeline: { ...sampleDpoLive.pipeline, status: 'done', planned_service_pause: null },
+    hosts: { train_host: { ...sampleDpoLive.hosts.train_host, services: [{ id: 'business_model', state: 'down', planned: false, reason: 'not_answering' }] } }
+  }) as GymStatus
+  assert(
+    dpo.alerts.length === 2 && vis.length === 1 && vis[0].kind === 'disk_low' && vis[0].reason === 'disk_floor' && reasonWords('disk_floor') === 'free disk space fell below the safety floor' && dpo.lastNight?.nightWatchHosts[0]?.reason === 'disk_floor' && visibleAlerts(unplanned).length === 2,
+    'UX: planned gym-stage service pause suppresses false-red business_down alerts while unplanned outages and inline reasons stay visible'
+  )
+  const plantedDpo = parseGymStatus(plant(sampleDpoLive))
+  const plantedDpoJson = JSON.stringify(plantedDpo)
+  assert(
+    plantedDpo !== null && !plantedDpoJson.includes('Summarise') && !plantedDpoJson.includes('client') && !/"[^"]* [^"]*"/.test(plantedDpoJson) && plantedDpo.servingChampion === null && plantedDpo.interimEvals.length === 0 && plantedDpo.pipeline === null,
+    'UX no-text: sentences planted in all new pipeline/champion/interim-eval/reason fields are dropped cleanly'
+  )
+  assert(
+    panel.includes('data-testid="gym-pipeline-stepper"') && panel.includes('data-testid="gym-serving-champion"') && panel.includes('data-testid="gym-interim-evals"') && panel.includes('visibleAlerts(s)') && panel.includes('gradHealth(t.gradNormLatest)'),
+    'UX panel: GymPanel wires PipelineStepperCard, Serving Champion pill, InterimEvalsCard, gradHealth pill, and visibleAlerts'
+  )
 }
 
 void main().catch((e) => {

@@ -6574,6 +6574,86 @@ div.ctx-footer {
   color: var(--ink2);
   font-variant-numeric: tabular-nums;
 }
+.gym-champ-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--c-raised);
+  font-size: 11px;
+  color: var(--ink2);
+  font-variant-numeric: tabular-nums;
+}
+.gym-stepper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.gym-stage-pill {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--c-raised);
+  font-size: 12px;
+  color: var(--ink2);
+  font-variant-numeric: tabular-nums;
+}
+.gym-stage-pill.is-active {
+  border-color: var(--lapis);
+}
+.gym-stage-pill.is-ok .gym-stage-head {
+  color: var(--online-text);
+}
+.gym-stage-pill.is-warn .gym-stage-head {
+  color: var(--idle-text);
+}
+.gym-stage-pill.is-err .gym-stage-head {
+  color: var(--sang-text);
+}
+.gym-stage-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.gym-stage-sub {
+  font-size: 11px;
+  color: var(--ink4);
+}
+.gym-interim {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.gym-interim th {
+  text-align: left;
+  padding: 6px 10px 6px 0;
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--ink4);
+  border-bottom: 1px solid var(--line);
+}
+.gym-interim td {
+  padding: 7px 10px 7px 0;
+  color: var(--ink);
+  border-bottom: 1px solid var(--line3);
+}
+.gym-interim tr:last-child td {
+  border-bottom: none;
+}
+.gym-interim-meta {
+  font-size: 11px;
+  color: var(--ink4);
+}
 
 /* line chart: the plot scales with the card; the numbers beside it are HTML, so they never stretch */
 .gym-chart {
