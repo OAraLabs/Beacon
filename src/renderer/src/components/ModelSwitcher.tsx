@@ -51,12 +51,14 @@ export function ModelSwitcher({
   const [draft, setDraft] = useState('')
   const [addError, setAddError] = useState('')
   const [addBusy, setAddBusy] = useState(false)
+  // Closing the menu forgets the field, unless an add is still with Prometheus: its answer (a refusal especially) is then
+  // waiting in the field when the menu opens again, not lost.
   useEffect(() => {
-    if (open) return
+    if (open || addBusy) return
     setAdding(null)
     setDraft('')
     setAddError('')
-  }, [open])
+  }, [open, addBusy])
 
   useEffect(() => {
     if (!open) return
@@ -174,7 +176,8 @@ export function ModelSwitcher({
                     className="model-switcher-opt model-switcher-other"
                     data-testid="model-other"
                     data-preset={v.id}
-                    onClick={() => {
+                        onClick={() => {
+                      if (addBusy) return
                       setAdding(v.id)
                       setDraft('')
                       setAddError('')
@@ -194,6 +197,7 @@ export function ModelSwitcher({
                 const err = await onAddModel(v.id, v.label, draft.trim()).catch(() => MC.failed)
                 setAddBusy(false)
                 if (err) return setAddError(err)
+                setAdding(null)
                 setOpen(false)
               }
               return (
@@ -217,6 +221,11 @@ export function ModelSwitcher({
                         } else if (e.key === 'Escape') {
                           e.stopPropagation()
                           setAdding(null)
+                          // Focus goes back to the row that opened the field, not the page.
+                          const id = v.id
+                          requestAnimationFrame(() =>
+                            ref.current?.querySelector<HTMLButtonElement>(`[data-testid="model-other"][data-preset="${CSS.escape(id)}"]`)?.focus()
+                          )
                         }
                       }}
                       data-testid="model-other-input"

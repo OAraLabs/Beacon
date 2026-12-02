@@ -48,7 +48,13 @@ const ok = parseAddChoice({ key: 'xai:grok-4.8', models: { models: [{ key: 'xai'
 check(ok.kind === 'added' && ok.key === 'xai:grok-4.8' && ok.catalog?.models.length === 2 && ok.catalog.default_key === 'local', 'added: the key to switch to and the fresh catalog')
 check(parseAddChoice({ key: 'xai:grok-4.8' }, 'xai', ' grok-4.8 ').kind === 'added', 'no catalog in the answer: still added (the switcher keeps its list)')
 check(parseAddChoice({ key: 'anthropic:grok-4.8' }, 'xai', 'grok-4.8').kind === 'refused', "a key for another provider is not switched to")
-check(parseAddChoice({ key: 'xai:other' }, 'xai', 'grok-4.8').kind === 'refused' && parseAddChoice(null, 'xai', 'x').kind === 'refused', 'a key for another name, or no body: refused, not trusted')
+check(parseAddChoice({ key: 'xai:Grok-4.8' }, 'xai', 'grok-4.8').kind === 'added', "Prometheus's own spelling of the name, inside the same provider: added (the settings already hold it)")
+check(parseAddChoice({ key: 'xai:' }, 'xai', 'x').kind === 'refused' && parseAddChoice({ key: 'xai' }, 'xai', 'x').kind === 'refused' && parseAddChoice(null, 'xai', 'x').kind === 'refused', 'a bare provider key, or no body: refused, not trusted')
+{
+  const a = parseAddChoice({ key: 'xai:x', models: { models: [{ key: 'xai' }, { label: 'no key' }, null, 3], default_key: 'local' } }, 'xai', 'x')
+  check(a.kind === 'added' && a.catalog?.models.length === 1, 'catalog rows without a key are dropped, not drawn')
+}
+check(!canTakeOtherModel([{ key: 'anthropic', label: 'Claude', is_default: true }], 'local'), 'a row the daemon flags as its default (an older one without default_key): no')
 
 console.log('5. refusals, in words')
 check(/Only the owner/.test(addChoiceFailure(err(403, { error: 'operator_only' }), 'xAI')), '403 operator_only: the owner only')
@@ -65,4 +71,5 @@ const shell = readFileSync(new URL('../../src/renderer/src/components/ChatShell.
 check(/if \(!onAddModel \|\| !canTakeOtherModel\(v\.options, defaultKey\)\) return null/.test(sw), 'the row shows only with a handler, and only on a cloud provider')
 check(/\{limited \? null : \(\s*<ModelSwitcher[\s\S]{0,400}onAddModel=\{onAddModel\}/.test(shell), 'the chat passes the handler to a switcher an approved device never gets')
 check(/daemon\.write\(modelChoicesPath\(preset\), \{ model: name \}, 'POST'\)/.test(shell) && /await onSelectModel\(answer\.key\)/.test(shell), 'it adds through Prometheus, then switches this chat to the key Prometheus answered')
+check(/if \(open \|\| addBusy\) return/.test(sw), "closing the menu mid-add keeps the field, so Prometheus's answer is not lost")
 check(!/prometheus\.yaml/.test(shell.replace(/\/\/.*$|\/\*[\s\S]*?\*\//gm, '')), 'Beacon never writes the settings file itself')

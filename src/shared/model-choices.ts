@@ -11,7 +11,7 @@
 // The name is checked here with the rule Prometheus applies (PUT /api/model's), so a bad one is said before anything is
 // sent; Prometheus checks again, and its answer wins. No Node/Electron imports (same rule as the rest of src/shared).
 
-import { splitOptionKey, type ModelCatalog, type ModelOption } from './composer-controls'
+import { isDefaultOption, splitOptionKey, type ModelCatalog, type ModelOption } from './composer-controls'
 
 export function modelChoicesPath(preset: string): string {
   return `/api/models/${encodeURIComponent(preset)}/choices`
@@ -57,20 +57,23 @@ export function modelNameProblem(raw: string): string | null {
  *  and the default row is the local model, so neither can take a name. */
 export function canTakeOtherModel(options: ModelOption[], defaultKey: string): boolean {
   if (options.length === 0) return false
-  return options.every((o) => !o.backend && o.key !== defaultKey && splitOptionKey(o.key).preset !== defaultKey)
+  return options.every((o) => !o.backend && !isDefaultOption(o, defaultKey) && splitOptionKey(o.key).preset !== defaultKey)
 }
 
 export type AddChoiceAnswer = { kind: 'added'; key: string; catalog: ModelCatalog | null } | { kind: 'refused'; message: string }
 
-/** The 200 body: the key to switch to and the fresh catalog. A key that is not this preset's is refused, not trusted. */
+/** The 200 body: the key to switch to and the fresh catalog. A key that is not this preset's is refused, not trusted. `name` is
+ *  what was typed; Prometheus may answer with its own spelling of it, inside the same provider. */
 export function parseAddChoice(body: unknown, preset: string, name: string): AddChoiceAnswer {
   const b = body && typeof body === 'object' ? (body as Record<string, unknown>) : null
   const key = typeof b?.key === 'string' ? b.key : ''
-  const want = `${preset}:${name.trim()}`
-  if (key !== want) return { kind: 'refused', message: MODEL_CHOICES_COPY.failed }
+  // This provider's key, whatever spelling of the name Prometheus settled on (it may tidy it); never another provider's.
+  void name
+  if (!key.startsWith(`${preset}:`) || key.length === preset.length + 1) return { kind: 'refused', message: MODEL_CHOICES_COPY.failed }
   const m = b?.models as Record<string, unknown> | undefined
-  const catalog =
-    m && typeof m === 'object' && Array.isArray(m.models) ? { models: m.models as ModelOption[], default_key: typeof m.default_key === 'string' ? m.default_key : 'local' } : null
+  // Rows without a string key are dropped, not drawn: the menu groups by the key.
+  const rows = m && typeof m === 'object' && Array.isArray(m.models) ? (m.models as unknown[]).filter((o): o is ModelOption => !!o && typeof o === 'object' && typeof (o as ModelOption).key === 'string') : null
+  const catalog = rows && rows.length > 0 ? { models: rows, default_key: typeof m?.default_key === 'string' ? m.default_key : 'local' } : null
   return { kind: 'added', key, catalog }
 }
 
