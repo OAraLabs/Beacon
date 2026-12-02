@@ -70,6 +70,8 @@ export interface RawApprovalPush {
   arguments?: unknown
   /** Home Assistant calls only (docs/HA-UI-DATA-CONTRACT.md §3.1); coerceHome decides whether it is usable. */
   home?: unknown
+  /** Generic owner-only Extension approval card payload (Prometheus PendingAction.card). */
+  card?: unknown
   /** A worker's request (Prometheus #720): the worker's task id, its conversation, once-only. */
   worker_task_id?: unknown
   session_id?: unknown
@@ -91,7 +93,7 @@ export interface RawApprovalPush {
  */
 export function rawToApproval(raw: RawApprovalPush): ApprovalRequest | null {
   if (typeof raw.request_id !== 'string' || raw.request_id.length === 0) return null
-  const home = coerceHome(raw.home)
+  const home = coerceHome(raw.home ?? raw.card)
   return {
     requestId: raw.request_id,
     toolName: typeof raw.tool_name === 'string' ? raw.tool_name : 'tool',

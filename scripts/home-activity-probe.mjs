@@ -38,11 +38,19 @@ const gateway = createServer((req, res) => {
   req.on('end', () => {
     seen.push({ method: req.method, url })
     if (url === '/api/devices') return res.end('[]')
+    if (url === '/api/extensions') {
+      return res.end(JSON.stringify({
+        extensions: capable
+          ? [{ name: 'home', kind: 'home', enabled: true, healthy: true, has_control: true, manifest: { schema: 'prometheus-extension-manifest/1', name: 'home', kind: 'home', capabilities: ['home/1'] } }]
+          : [],
+        count: capable ? 1 : 0
+      }))
+    }
     if (url === '/api/status') return res.end(JSON.stringify({ state: 'idle', model: 'stub-model', capabilities: capable ? ['home/1'] : [] }))
-    if (url === '/api/home/status') return res.end(JSON.stringify(STATUS_CONNECTED))
-    if (url === '/api/home/devices') return res.end(JSON.stringify(DEVICES_LIST))
+    if (url === '/api/extensions/home/status') return res.end(JSON.stringify(STATUS_CONNECTED))
+    if (url === '/api/extensions/home/v1/devices') return res.end(JSON.stringify(DEVICES_LIST))
     if (url === '/api/approvals/grants') return res.end(JSON.stringify(GRANTS_LIST))
-    if (url.startsWith('/api/home/activity')) {
+    if (url.startsWith('/api/extensions/home/v1/activity')) {
       if (mode === 'fail') return (res.statusCode = 500), res.end('{"error":"boom"}')
       if (mode === 'empty') return res.end(JSON.stringify({ entries: [], next_before: null }))
       const q = new URL(url, 'http://x').searchParams
@@ -157,7 +165,7 @@ if (!t) {
   gateway.close()
   process.exit(1)
 }
-check(seen.some((r) => r.url.startsWith('/api/home/activity?limit=50')), 'the app asked the fake gateway for the first page: the data travelled the real path')
+check(seen.some((r) => r.url.startsWith('/api/extensions/home/v1/activity?limit=50')), 'the app asked the fake gateway for the first page: the data travelled the real path')
 check((await evaluate(`document.querySelector('#home-tab-activity').getAttribute('aria-selected')`)) === 'true', 'the Activity tab says it is the open one')
 check(t.standalone.slice(0, 4).join() === 'Hall light,Front door lock,Garage light,Evening scene', `newest first (got ${t.standalone.slice(0, 4).join()})`)
 check(t.entries.every((e) => e.tier && e.tierGlyph), 'every entry has its tier as a word and a glyph')
@@ -238,7 +246,7 @@ check(t.buttons.every((b) => allowed.test(b)), 'the only buttons are Refresh, Sh
 check(t.switches === 0, 'no form, no switch, no checkbox')
 check(!/Delete|Clear|Remove|Export|Revoke/.test(t.text), 'nothing on it says delete, clear, remove, export or revoke')
 // Beacon's own connection handshake with the gateway (an identity check) is not the screen's; the screen's routes are Home and approvals.
-const theirs = seen.filter((r) => r.url.startsWith('/api/home') || r.url.startsWith('/api/approvals'))
+const theirs = seen.filter((r) => r.url.startsWith('/api/extensions/home') || r.url.startsWith('/api/approvals'))
 check(theirs.length > 0 && theirs.every((r) => r.method === 'GET'), 'every Home and approvals request the screen made was a GET', JSON.stringify(theirs.filter((r) => r.method !== 'GET')))
 check(!t.overflowX && t.right <= WIDTH, 'nothing overflows the 1512×944 window', `right ${t.right}`)
 
@@ -275,7 +283,7 @@ await until(`!!document.querySelector('.subnav-pills')`, 4000)
 await evaluate(clickBy('.subnav-pills button', 'Integrations')) // opening the page asks the Prometheus again
 await sleep(2500)
 check((await evaluate(`!document.querySelector('[data-testid="integration-row"][data-health="home"]') && !document.querySelector('#home-tab-activity') && !document.querySelector('[data-testid="home-activity"]')`)) === true, 'a Prometheus that stops advertising Home: no Home row, no Activity tab, no timeline')
-check(!seen.some((r) => r.url.startsWith('/api/home')), 'and nothing under /api/home is asked of it', JSON.stringify(seen.filter((r) => r.url.startsWith('/api/home')).map((r) => r.url)))
+check(!seen.some((r) => r.url.startsWith('/api/extensions/home')), 'and nothing under /api/extensions/home is asked of it', JSON.stringify(seen.filter((r) => r.url.startsWith('/api/extensions/home')).map((r) => r.url)))
 capable = true
 
 const MIN_CHECKS = 46

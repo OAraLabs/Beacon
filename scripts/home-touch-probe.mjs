@@ -39,22 +39,36 @@ const gateway = createServer((req, res) => {
   req.on('data', (c) => (body += c))
   req.on('end', () => {
     if (url === '/api/devices') return res.end('[]') // no row of its own: the global token, an owner
+    if (url === '/api/extensions') {
+      return res.end(JSON.stringify({
+        extensions: capable
+          ? [{ name: 'home', kind: 'home', enabled: true, healthy: true, has_control: true, manifest: { schema: 'prometheus-extension-manifest/1', name: 'home', kind: 'home', capabilities: ['home/1'] } }]
+          : [],
+        count: capable ? 1 : 0
+      }))
+    }
     if (url === '/api/status') return res.end(JSON.stringify({ state: 'idle', model: 'stub-model', capabilities: capable ? ['home/1'] : [] }))
-    if (url === '/api/home/status') {
+    if (url === '/api/extensions/home/status') {
       served += 1
       if (statusMode === '404') return (res.statusCode = 404), res.end('{"error":"not_found"}')
       if (statusMode === '403') return (res.statusCode = 403), res.end('{"error":"operator_only"}')
       return res.end(JSON.stringify(statusMode === 'unreachable' ? STATUS_UNREACHABLE : STATUS_CONNECTED))
     }
-    if (url === '/api/home/devices') return res.end(JSON.stringify({ ...DEVICES_LIST, devices }))
+    if (url === '/api/extensions/home/v1/devices') return res.end(JSON.stringify({ ...DEVICES_LIST, devices }))
     if (url === '/api/approvals/grants' && req.method === 'GET') return res.end(JSON.stringify(grants))
-    const ask = url.match(/^\/api\/home\/devices\/([^/]+)\/ask-once$/)
-    if (ask && req.method === 'PUT') {
-      writes.push({ method: 'PUT', path: url, body })
+    if (url === '/api/extensions/home/control/intent' && req.method === 'POST') {
+      writes.push({ method: 'POST', path: url, body })
       if (putFails) return (res.statusCode = 500), res.end('{"error":"boom"}')
-      const d = devices.find((x) => x.id === decodeURIComponent(ask[1]))
-      if (d) d.relaxed = JSON.parse(body).enabled === true
-      return res.end(JSON.stringify(d ?? {}))
+      const parsed = JSON.parse(body)
+      return res.end(JSON.stringify({ intent_id: `int:${parsed.device_id}:${parsed.enabled ? '1' : '0'}`, plan_sha256: 'a'.repeat(64), expires_at: Math.floor(Date.now() / 1000) + 120 }))
+    }
+    if (url === '/api/extensions/home/control/confirm' && req.method === 'POST') {
+      writes.push({ method: 'POST', path: url, body })
+      const parsed = JSON.parse(body)
+      const m = String(parsed.intent_id || '').match(/^int:(.+):([01])$/)
+      const d = m ? devices.find((x) => x.id === m[1]) : undefined
+      if (d && m) d.relaxed = m[2] === '1'
+      return res.end(JSON.stringify({ status: 'applied', device: d ?? {} }))
     }
     const rev = url.match(/^\/api\/approvals\/grants\/([^/]+)$/)
     if (rev && req.method === 'DELETE') {
@@ -274,7 +288,16 @@ await evaluate(clickBy('[data-name="Evening scene"] button'))
 await until(dialog(), 3000)
 await evaluate(clickBy('[data-testid="home-dialog"] button', 'Turn on Ask once'))
 await until(`(() => { const x = ${home()}; return x?.devices.find((y) => y.name === 'Evening scene')?.askOnceOn })()`, 6000)
-check(writes.length === 1 && writes[0].method === 'PUT' && writes[0].path === '/api/home/devices/dev-evening-scene/ask-once' && writes[0].body === '{"enabled":true}', 'confirming sends exactly one PUT to that device', JSON.stringify(writes))
+check(
+  writes.length === 2 &&
+    writes[0].method === 'POST' &&
+    writes[0].path === '/api/extensions/home/control/intent' &&
+    writes[0].body === '{"action":"set_ask_once","device_id":"dev-evening-scene","enabled":true}' &&
+    writes[1].method === 'POST' &&
+    writes[1].path === '/api/extensions/home/control/confirm',
+  'confirming sends the two-step Extension control intent and confirm for that device',
+  JSON.stringify(writes)
+)
 check((await evaluate(dialog())) === null, 'the dialog closes')
 h = await evaluate(home())
 check(h.devices.find((x) => x.name === 'Evening scene').askOnceOn, 'the row now says Ask once is on')

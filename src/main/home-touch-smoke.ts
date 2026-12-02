@@ -11,10 +11,12 @@
 import { readFileSync } from 'node:fs'
 import {
   GRANTS_PATH,
+  HOME_CONTROL_CONFIRM_PATH,
+  HOME_CONTROL_INTENT_PATH,
   HOME_DEVICES_PATH,
   HOME_STATUS_PATH,
-  askOnceBody,
-  askOncePath,
+  askOnceConfirmBody,
+  askOnceIntentBody,
   askOnceDialog,
   coerceDevices,
   coerceGrants,
@@ -59,12 +61,16 @@ const byName = (n: string) => list.devices.find((d) => d.name === n)!
 
 // ── 1. routes ────────────────────────────────────────────────────────────────
 console.log('[smoke] === 1. routes ===')
-assert(HOME_STATUS_PATH === '/api/home/status', 'status route')
-assert(HOME_DEVICES_PATH === '/api/home/devices', 'devices route')
+assert(HOME_STATUS_PATH === '/api/extensions/home/status', 'status route')
+assert(HOME_DEVICES_PATH === '/api/extensions/home/v1/devices', 'devices route')
 assert(GRANTS_PATH === '/api/approvals/grants', 'grants route is the existing one')
-assert(askOncePath('dev-hall-light') === '/api/home/devices/dev-hall-light/ask-once', 'ask-once route')
-assert(askOncePath('a/b c') === '/api/home/devices/a%2Fb%20c/ask-once', 'the device id is encoded into the path')
-assert(JSON.stringify(askOnceBody(true)) === '{"enabled":true}' && JSON.stringify(askOnceBody(false)) === '{"enabled":false}', 'ask-once body')
+assert(HOME_CONTROL_INTENT_PATH === '/api/extensions/home/control/intent', 'ask-once control intent route')
+assert(HOME_CONTROL_CONFIRM_PATH === '/api/extensions/home/control/confirm', 'ask-once control confirm route')
+assert(
+  JSON.stringify(askOnceIntentBody('dev-hall-light', true)) === '{"action":"set_ask_once","device_id":"dev-hall-light","enabled":true}' &&
+  JSON.stringify(askOnceConfirmBody('int-1', 'abc')) === '{"intent_id":"int-1","plan_sha256":"abc"}',
+  'ask-once two-step intent/confirm bodies'
+)
 assert(revokePath('grant-hall') === '/api/approvals/grants/grant-hall', 'revoke route is the existing one')
 assert(revokePath('a/b') === '/api/approvals/grants/a%2Fb', 'the grant id is encoded into the path')
 
@@ -269,11 +275,11 @@ const integ = read('../../src/renderer/src/components/IntegrationsPanel.tsx')
 assert(!/\bfetch\(|XMLHttpRequest|WebSocket/.test(panel), 'the screen never calls anything itself')
 assert(!/homeassistant|home-assistant/i.test(panel.replace(/Home Assistant/g, '')), 'no Home Assistant address or client in the screen')
 {
-  const writes = panel.match(/daemon\.write\([^)]*\)/g) ?? []
-  assert(writes.length === 2, `exactly two writes (ask-once, revoke); found ${writes.length}`)
-  assert(writes.every((w) => /askOncePath\(|revokePath\(/.test(w)), 'and each goes through the route builders')
+  const writes = panel.match(/daemon\.write\(/g) ?? []
+  assert(writes.length === 3, `three writes (control intent, control confirm, revoke); found ${writes.length}`)
+  assert(/HOME_CONTROL_INTENT_PATH/.test(panel) && /HOME_CONTROL_CONFIRM_PATH/.test(panel) && /revokePath\(/.test(panel), 'and each goes through the route builders')
 }
-assert(!/method[^\n]*(POST)/.test(panel), 'nothing is posted from the screen')
+assert(!/device_control|turn_on|turn_off/.test(panel), 'no direct device control from the screen')
 assert(/daemon\.get\(/.test(panel), 'reads go through the daemon bridge')
 assert(/useDialogFocus/.test(panel), 'its dialogs keep focus (p4.2)')
 assert(/role="dialog"/.test(panel) && /aria-modal/.test(panel), 'its dialogs are dialogs')

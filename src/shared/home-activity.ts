@@ -12,7 +12,7 @@
 import { coerceTier, COLLAPSE_AFTER, tierPresentation, type HomeTier } from './home-approval'
 import type { TierFilter, TouchDevice } from './home-devices'
 
-export const HOME_ACTIVITY_PATH = '/api/home/activity'
+export const HOME_ACTIVITY_PATH = '/api/extensions/home/v1/activity'
 export const ACTIVITY_PAGE_SIZE = 50
 
 export interface ActivityFilter {

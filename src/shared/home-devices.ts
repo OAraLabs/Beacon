@@ -22,12 +22,27 @@ export function homeEntryVisible(role: 'owner' | 'limited' | null | undefined, c
   return capable && showHomeFor(role)
 }
 
-export const HOME_STATUS_PATH = '/api/home/status'
-export const HOME_DEVICES_PATH = '/api/home/devices'
+export const HOME_STATUS_PATH = '/api/extensions/home/status'
+export const HOME_DEVICES_PATH = '/api/extensions/home/v1/devices'
+export const HOME_CONTROL_INTENT_PATH = '/api/extensions/home/control/intent'
+export const HOME_CONTROL_CONFIRM_PATH = '/api/extensions/home/control/confirm'
 export const GRANTS_PATH = '/api/approvals/grants'
 
-export const askOncePath = (deviceId: string): string => `/api/home/devices/${encodeURIComponent(deviceId)}/ask-once`
-export const askOnceBody = (enabled: boolean): { enabled: boolean } => ({ enabled })
+export const askOnceIntentBody = (
+  deviceId: string,
+  enabled: boolean
+): { action: 'set_ask_once'; device_id: string; enabled: boolean } => ({
+  action: 'set_ask_once',
+  device_id: deviceId,
+  enabled
+})
+export const askOnceConfirmBody = (
+  intentId: string,
+  planSha256: string
+): { intent_id: string; plan_sha256: string } => ({
+  intent_id: intentId,
+  plan_sha256: planSha256
+})
 export const revokePath = (grantId: string): string => `${GRANTS_PATH}/${encodeURIComponent(grantId)}`
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)

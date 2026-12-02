@@ -9,7 +9,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { BODY_BUDGET, notificationPlan, rawToApproval, type RawApprovalPush } from '@shared/approval-push'
-import { HOME_CAPABILITY, STATUS_PATH, hasHomeCapability, showHomeCard } from '@shared/home-capability'
+import { EXTENSIONS_PATH, HOME_CAPABILITY, hasHomeCapability, showHomeCard } from '@shared/home-capability'
 import { homeLinkOrNull, isPrivateHost } from '@shared/home-link'
 import { answeredView, coerceResolved, droppedHomeApprovals } from '@shared/home-answered'
 import {
@@ -224,8 +224,8 @@ assert(COLLAPSE_AFTER === 5, 'collapse past 5')
 
 // ── 5. the result ────────────────────────────────────────────────────────────
 console.log('[smoke] === 5. the server\'s re-read ===')
-assert(homeActionPath('home-ordinary') === '/api/home/actions/home-ordinary', 'result route')
-assert(homeActionPath('a/b c') === '/api/home/actions/a%2Fb%20c', 'the id is encoded into the path')
+assert(homeActionPath('home-ordinary') === '/api/extensions/home/v1/actions/home-ordinary', 'result route')
+assert(homeActionPath('a/b c') === '/api/extensions/home/v1/actions/a%2Fb%20c', 'the id is encoded into the path')
 assert(RESULT_POLL_MS === 1000 && RESULT_POLL_TRIES === 20, 'poll about once a second, up to 20 times')
 {
   const r = coerceActionResult(RESULT_CONFIRMED)!
@@ -285,7 +285,10 @@ console.log('[smoke] === 5b. notifications ===')
 
 // ── 5c. the capability ───────────────────────────────────────────────────────
 console.log('[smoke] === 5c. the home capability ===')
-assert(HOME_CAPABILITY === 'home/1' && STATUS_PATH === '/api/status', 'capability id and the route it is read from')
+assert(HOME_CAPABILITY === 'home/1' && EXTENSIONS_PATH === '/api/extensions', 'capability id and the route it is read from')
+assert(hasHomeCapability({ extensions: [{ name: 'home', kind: 'home', enabled: true, healthy: true, manifest: { capabilities: ['home/1'] } }] }) === true, 'advertised via /api/extensions: yes')
+assert(hasHomeCapability({ extensions: [{ name: 'home', kind: 'home', enabled: false, healthy: true, manifest: { capabilities: ['home/1'] } }] }) === false, 'disabled extension: no')
+assert(hasHomeCapability({ extensions: [{ name: 'home', kind: 'home', enabled: true, healthy: false, manifest: { capabilities: ['home/1'] } }] }) === false, 'unhealthy extension: no')
 assert(hasHomeCapability({ capabilities: ['home/1'] }) === true, 'advertised: yes')
 assert(hasHomeCapability({ capabilities: ['voice/1', 'home/1'] }) === true, 'among others: yes')
 assert(hasHomeCapability({ state: 'idle' }) === false, 'not advertised: no')
@@ -384,7 +387,7 @@ assert(/answeredShown/.test(main), 'and makes at most one answered card per requ
   assert(!/approval-btn-approve|onResolve|Approve once|Deny/.test(answered), 'the answered card has no way to approve or deny')
   assert(/Dismiss/.test(answered), 'it can be dismissed')
   const store = read('../../src/renderer/src/home-capability-store.ts')
-  assert(/daemon\s*\.get\(STATUS_PATH\)/.test(store) && /hasHomeCapability/.test(store), 'the capability is read from the daemon status, through the bridge')
+  assert(/daemon\s*\.get\(EXTENSIONS_PATH\)/.test(store) && /hasHomeCapability/.test(store), 'the capability is read from /api/extensions, through the bridge')
   assert(/onStatus/.test(store), 'and read again when the connection changes, so it follows the Prometheus Beacon is on')
 }
 assert(/homeActionPath/.test(read('../../src/renderer/src/components/HomeResultCard.tsx')), 'the result card reads the daemon route through homeActionPath')

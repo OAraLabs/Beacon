@@ -61,13 +61,21 @@ const gateway = createServer((req, res) => {
       if (act[2] === 'approve') approvedAt.set(act[1], Date.now())
       return res.end('{}')
     }
+    if (url === '/api/extensions') {
+      return res.end(JSON.stringify({
+        extensions: capable
+          ? [{ name: 'home', kind: 'home', enabled: true, healthy: true, has_control: true, manifest: { schema: 'prometheus-extension-manifest/1', name: 'home', kind: 'home', capabilities: ['home/1'] } }]
+          : [],
+        count: capable ? 1 : 0
+      }))
+    }
     if (url === '/api/status') return res.end(JSON.stringify({ state: 'idle', model: 'stub-model', capabilities: capable ? ['home/1'] : [] }))
     if (url.startsWith('/api/approvals') && req.method === 'GET') {
       listServed += 1
       const now = Math.floor(Date.now() / 1000)
       return res.end(JSON.stringify(pending.map((p) => ({ ...p, created_at: now - 3, expires_at: now + 1797 }))))
     }
-    const result = url.match(/^\/api\/home\/actions\/([^/]+)$/)
+    const result = url.match(/^\/api\/extensions\/home\/v1\/actions\/([^/]+)$/)
     if (result) {
       const id = decodeURIComponent(result[1])
       const t = approvedAt.get(id)

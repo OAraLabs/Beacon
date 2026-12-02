@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { STATUS_PATH, hasHomeCapability } from '@shared/home-capability'
+import { EXTENSIONS_PATH, hasHomeCapability } from '@shared/home-capability'
 import type { ConnectionStatus } from '@shared/ipc'
 
 // ONE copy of "does the Prometheus Beacon is connected to advertise Home?" for the whole page (docs/HA-UI-DATA-CONTRACT.md §0), so
@@ -29,7 +29,7 @@ export function refreshHomeCapability(): void {
   inflight = true
   lastRead = Date.now()
   void b.daemon
-    .get(STATUS_PATH)
+    .get(EXTENSIONS_PATH)
     .then((s) => set(hasHomeCapability(s)), () => set(false))
     .finally(() => {
       inflight = false

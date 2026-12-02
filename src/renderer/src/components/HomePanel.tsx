@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import {
   GRANTS_PATH,
+  HOME_CONTROL_CONFIRM_PATH,
+  HOME_CONTROL_INTENT_PATH,
   HOME_DEVICES_PATH,
   HOME_STATUS_PATH,
-  askOnceBody,
+  askOnceConfirmBody,
   askOnceDialog,
-  askOncePath,
+  askOnceIntentBody,
   coerceDevices,
   coerceGrants,
   coerceStatus,
@@ -155,8 +157,21 @@ export function HomePanel() {
     setBusy(true)
     setWriteErr(null)
     try {
-      if (dialog.kind === 'ask-once') await b.daemon.write(askOncePath(dialog.device.id), askOnceBody(dialog.enabled), 'PUT')
-      else await b.daemon.write(revokePath(dialog.grant.id), undefined, 'DELETE')
+      if (dialog.kind === 'ask-once') {
+        const intent = (await b.daemon.write(
+          HOME_CONTROL_INTENT_PATH,
+          askOnceIntentBody(dialog.device.id, dialog.enabled),
+          'POST'
+        )) as { intent_id?: unknown; plan_sha256?: unknown } | null
+        if (!intent || typeof intent.intent_id !== 'string' || typeof intent.plan_sha256 !== 'string') {
+          throw new Error('Home extension did not return a valid control intent')
+        }
+        await b.daemon.write(
+          HOME_CONTROL_CONFIRM_PATH,
+          askOnceConfirmBody(intent.intent_id, intent.plan_sha256),
+          'POST'
+        )
+      } else await b.daemon.write(revokePath(dialog.grant.id), undefined, 'DELETE')
       close()
       await load()
     } catch (e) {
