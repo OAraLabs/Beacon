@@ -127,6 +127,7 @@ try {
   check(await openViaMore(), "the chat's ⋯ menu has a Tools row")
   const viaMore = await until(menu, (v) => (v?.groups.length ?? 0) > 0)
   check((viaMore?.groups.length ?? 0) > 0 && viaMore.groups.every((g) => g.line === undefined), "it opens the panel from the ⋯ menu, every group on", JSON.stringify(viaMore?.groups.length))
+  check(await ev(`!!${CHIP}?.contains(document.activeElement)`), 'opened from the ⋯ menu, focus moves to the Tools chip, not the page')
   await toggle()
   check((await until(() => ev(`!!${CHIP}`), (v) => v === false, 3000)) === false, 'closed again, the chip hides again')
 
@@ -152,6 +153,7 @@ try {
   check(/No agent is running/.test(none?.statement ?? '') && state.reads === before + 1, 'no agent loop: says so (one read for the opening)', `${state.reads - before} reads`)
   await ev(`document.activeElement?.blur?.(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true`)
   const escClosed = (await until(menu, (v) => v === null, 3000)) === null
+  check(await ev(`document.activeElement?.classList.contains('thread-more') ?? false`), 'Esc with the chip hidden gives focus back to the ⋯ button')
 
   check(state.writes.length === 0, 'the chip only reads: no write to the toolsets route', state.writes.join(' | '))
   check(escClosed, 'Esc closes the menu')

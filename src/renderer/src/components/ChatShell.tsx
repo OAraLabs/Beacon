@@ -661,6 +661,7 @@ export function ChatShell({
   const [exportOpen, setExportOpen] = useState(false)
   /** The Tools panel, opened from its chip or from the ⋯ menu (the chip hides when nothing is held back). */
   const [toolsOpen, setToolsOpen] = useState(false)
+  const moreButton = useRef<HTMLButtonElement>(null)
   /** Rename draft, or null when not renaming. A separate row rather than an inline edit on the
    *  title: the title is 21px display type and editing in place fights the header's layout. */
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -1990,6 +1991,7 @@ export function ChatShell({
               refreshKey={profileState.effective === null ? `${turnsEnded}` : `${turnsEnded}:${profileState.effective}`}
               open={toolsOpen}
               onOpenChange={setToolsOpen}
+              returnFocus={() => moreButton.current?.focus()}
             />
           )}
           {/* The folder this conversation is working in, always shown where the conversation is
@@ -2034,6 +2036,7 @@ export function ChatShell({
           ) : null}
           <div style={{ position: 'relative' }}>
             <button
+              ref={moreButton}
               className="thread-more"
               onClick={() => {
                 setExportNote('')

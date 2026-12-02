@@ -29,12 +29,15 @@ export function ToolsetsChip({
   sessionId,
   refreshKey,
   open,
-  onOpenChange
+  onOpenChange,
+  returnFocus
 }: {
   sessionId: string
   refreshKey?: unknown
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** Where focus goes when the panel closes and the chip hides with it (the ⋯ button that opened it). */
+  returnFocus?: () => void
 }) {
   const setOpen = (v: boolean | ((o: boolean) => boolean)): void => onOpenChange(typeof v === 'function' ? v(open) : v)
   const [answer, setAnswer] = useState<ToolsetsAnswer | null>(null)
@@ -44,6 +47,7 @@ export function ToolsetsChip({
   /** Only the newest read may land: an older one answering late (a read on open racing one when a turn ended) is
    *  dropped, so the menu never goes back to a stale answer. */
   const latest = useRef(0)
+  const restrictedRef = useRef(false)
 
   const load = useCallback((): (() => void) => {
     let alive = true
@@ -71,6 +75,10 @@ export function ToolsetsChip({
     setExpanded(null)
   }, [sessionId])
   useEffect(() => load(), [load, refreshKey])
+  // Opened from the ⋯ menu, the row that had focus has gone: focus the chip, which shows while its panel is open.
+  useEffect(() => {
+    if (open && !ref.current?.contains(document.activeElement)) button.current?.focus()
+  }, [open])
   useEffect(() => {
     if (!open) return
     const off = load()
@@ -85,7 +93,9 @@ export function ToolsetsChip({
       if (button.current?.closest('[inert]')) return void setOpen(false)
       e.stopPropagation()
       setOpen(false)
-      button.current?.focus()
+      // The chip is about to hide when nothing is held back: focus goes back to what opened the panel instead.
+      if (restrictedRef.current) button.current?.focus()
+      else returnFocus?.()
     }
     document.addEventListener('mousedown', onDoc)
     document.addEventListener('keydown', onKey, true)
@@ -98,6 +108,7 @@ export function ToolsetsChip({
 
   const t = answer?.kind === 'toolsets' ? answer.toolsets : null
   const restricted = toolsetsRestricted(answer)
+  restrictedRef.current = restricted
   const chipLabel = t && restricted ? toolsetsChipLabel(t) : 'Tools'
   const offReasons = t ? toolsetsOffReasons(t) : ''
   const sentence = answer ? toolsetsSentence(answer) : null
