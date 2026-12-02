@@ -1850,7 +1850,7 @@ export function MainView() {
     const prev = priorApprovals.current
     priorApprovals.current = approvals
     if (!prev) return
-    const gone = droppedHomeApprovals(prev, approvals, answeredByMe.current).filter((g) => !answeredShown.current.has(g.requestId))
+    const gone = droppedHomeApprovals(prev, approvals, answeredByMe.current, homeExtRef.current).filter((g) => !answeredShown.current.has(g.requestId))
     if (gone.length === 0) return
     for (const g of gone) answeredShown.current.add(g.requestId)
     setHomeAnswered((cur) => [

@@ -37,12 +37,12 @@ export function hasHomeCapability(raw: unknown): boolean {
 export const homeExtensionBase = (ext: string): string => `${EXTENSIONS_PATH}/${encodeURIComponent(ext)}`
 
 /**
- * The Home approval card, or the generic one. It takes Home details on the approval, AND Home advertised, AND (for details that
- * came as an extension's generic `card`) that card tagged as coming from that same Home extension. Prometheus passes any
- * extension's approval preview through as `card`, so an untagged card, or one from another extension, gets the generic card.
- * The generic card shows everything the daemon sent.
+ * The Home approval card, or the generic one. It takes Home details on the approval AND Home advertised AND, when Prometheus's
+ * card names the extension the call belongs to, that extension being the advertised Home one. Prometheus builds that card and
+ * names the extension itself (@shared/approval-push readCard), so another extension's call never gets the Home card, whatever
+ * its preview looks like. The generic card shows everything the daemon sent.
  */
-export function showHomeCard(a: { home?: unknown; homeExtension?: string }, ext: string | null): boolean {
+export function showHomeCard(a: { home?: unknown; extensionClaim?: { extension: string } }, ext: string | null): boolean {
   if (ext === null || a.home === undefined || a.home === null) return false
-  return a.homeExtension === undefined || a.homeExtension === ext
+  return a.extensionClaim === undefined || a.extensionClaim.extension === ext
 }

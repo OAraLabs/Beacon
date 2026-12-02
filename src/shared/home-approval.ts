@@ -249,3 +249,11 @@ export function resultLineView(l: HomeResultLine): { glyph: ResultGlyph; word: s
         : { glyph: 'warn' as const, word: 'Not confirmed' }
   return { glyph, word, text: l.message ?? `${l.name}: ${word.toLowerCase()}` }
 }
+
+/** The line on a GENERIC card when Prometheus says the extension's preview describes other targets than the call: the card shows
+ *  the call itself, and says the description differed. Null when there is nothing to say (no claim, no preview, or it matched). */
+export function claimMismatchLine(claim: { extension: string; matchesCall: boolean | null } | undefined): string | null {
+  if (!claim || claim.matchesCall !== false) return null
+  return `The ${claim.extension} extension described a different change from this call, so its description is not shown. What will run is below.`
+}
+

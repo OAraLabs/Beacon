@@ -98,11 +98,17 @@ export function statusTone(s: HomeStatus): 'ok' | 'warn' | 'error' {
   return s.state === 'connected' ? 'ok' : s.state === 'degraded' ? 'warn' : 'error'
 }
 
-/** The refusal code Prometheus's extension routes put in a body (`{"error": "<code>"}`), read from the error text, or null. */
+const CODES = new Set(['operator_only', 'control_not_configured', 'extension_not_found', 'extension_path_not_allowed', 'extension_unavailable', 'extension_error', 'critical_device'])
+
+/** The refusal code Prometheus's extension routes put in a body's `error` field (`{"error": "<code>"}`), read from the error text, or
+ *  null. Only that field: a code word inside an echoed device id or the route says nothing. */
 function extensionCode(msg: string): string | null {
-  const m = msg.match(/\b(operator_only|control_not_configured|extension_not_found|extension_path_not_allowed|extension_unavailable|extension_error|critical_device)\b/)
-  return m ? m[1] : null
+  const m = msg.match(/"error"\s*:\s*"([a-z_]+)"/)
+  return m && CODES.has(m[1]) ? m[1] : null
 }
+
+/** Did this error come with an HTTP status (anywhere in it: the IPC wrapper puts words before it)? Then it carries a route and a body. */
+const hasHttp = (msg: string): boolean => /\bHTTP \d{3}\b/.test(msg)
 
 const NOT_ANSWERING = 'The Home extension on this Prometheus is not answering properly.'
 
@@ -119,9 +125,12 @@ export function unavailableLine(err: unknown): { kind: 'unsupported' | 'forbidde
   if (code === 'extension_not_found') return { kind: 'unsupported', text: 'This Prometheus has no Home Assistant support.' }
   if (code === 'extension_path_not_allowed') return { kind: 'error', text: 'The Home extension on this Prometheus is not set up to share this.' }
   if (code) return { kind: 'error', text: NOT_ANSWERING }
-  if (/HTTP 404\b/.test(msg)) return { kind: 'unsupported', text: 'This Prometheus has no Home Assistant support.' }
+  // A 404 from one of the extension's own reads (under /v1/) is that extension not offering it, not Prometheus lacking Home.
+  if (/HTTP 404\b/.test(msg)) return /\/v1\//.test(msg)
+    ? { kind: 'error', text: 'The Home extension on this Prometheus does not offer this.' }
+    : { kind: 'unsupported', text: 'This Prometheus has no Home Assistant support.' }
   if (/HTTP (401|403|5\d\d)\b/.test(msg)) return { kind: 'error', text: NOT_ANSWERING }
-  return { kind: 'error', text: msg && !/^HTTP \d/.test(msg) ? `Couldn't read Home: ${msg.slice(0, 160)}` : "Couldn't read Home." }
+  return { kind: 'error', text: msg && !hasHttp(msg) ? `Couldn't read Home: ${msg.slice(0, 160)}` : "Couldn't read Home." }
 }
 
 /** Why Ask once or Revoke did not go through, in words. The same rule as a failed read: said, never swallowed, and never the raw route and body. */
@@ -141,13 +150,15 @@ export function writeFailureLine(err: unknown, kind: 'ask-once' | 'revoke' = 're
     if (/HTTP 403\b/.test(msg)) return 'Only an owner device can change this.'
     if (/HTTP 404\b/.test(msg)) return 'That is already gone. The list will refresh.'
   }
-  return msg && !/^HTTP \d/.test(msg) ? `That didn't go through: ${msg.slice(0, 160)}` : "That didn't go through."
+  return msg && !hasHttp(msg) ? `That didn't go through: ${msg.slice(0, 160)}` : "That didn't go through."
 }
 
 /**
  * Ask once is two steps: the extension plans the change (intent), and Beacon confirms that plan by its hash. The person
- * confirmed ONE device and ONE direction before either step, so a plan that says it is for another device, or the other way,
- * is not confirmed. A missing echo is not a mismatch (the contract does not require one). Returns the confirm body, or why not.
+ * confirmed ONE action on ONE device in ONE direction, so a plan that SAYS it is another action, another device or the other way
+ * is not confirmed. The contract does not require the plan to echo them (Prometheus passes the extension's intent through
+ * unchecked), so a plan that says nothing is confirmed on its id and hash alone: this catches a plan that contradicts the
+ * request, not one that keeps quiet. Returns the confirm body, or why not.
  */
 export function askOnceConfirmFrom(
   intent: unknown,
@@ -160,7 +171,8 @@ export function askOnceConfirmFrom(
   const plan = isObj(intent.plan) ? intent.plan : intent
   const dev = plan.device_id
   const en = plan.enabled
-  if ((dev !== undefined && dev !== deviceId) || (en !== undefined && en !== enabled)) {
+  const act = plan.action
+  if ((act !== undefined && act !== 'set_ask_once') || (dev !== undefined && dev !== deviceId) || (en !== undefined && en !== enabled)) {
     return { ok: false, why: 'The Home extension planned a different change from the one you confirmed, so it was not made.' }
   }
   return { ok: true, body: askOnceConfirmBody(intent.intent_id, intent.plan_sha256) }

@@ -125,6 +125,11 @@ export function HomeApprovalCard({
           <HomeTierBadge tier={view.tier} />
           {view.tierReason ? <span style={{ fontSize: 11.5, color: 'var(--c-text-dim)' }}>{view.tierReason}</span> : null}
         </div>
+        {/* The devices and tiers below are the Home extension's description of the call, which Prometheus checked names the
+            same targets but did not otherwise check: said in Prometheus's own words. */}
+        {approval.extensionClaim ? (
+          <div style={{ fontSize: 11.5, color: 'var(--c-text-dim)' }} role="note" data-testid="home-claim">{approval.extensionClaim.label}</div>
+        ) : null}
 
         <ul style={list} aria-label="Devices this will change">
           {view.rows.map((r) => (

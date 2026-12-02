@@ -275,24 +275,35 @@ pending = [GENERIC]
 const g = await until(`(() => { const b = document.querySelector('.approval-btn-approve'); return b && !document.querySelector('[data-testid="home-approval"]') ? document.body.innerText.includes('write_file') : null })()`)
 check(g === true, 'a non-Home approval still gets the generic card')
 
-// ── E2. an extension's generic card ──────────────────────────────────────────
-// Prometheus sends any extension's approval preview as `card`. Only one that names the advertised Home extension is a Home card.
-console.log("\n=== E2. an extension's card ===")
+// ── E2. Prometheus's card ────────────────────────────────────────────────────
+// Prometheus builds the card and names the extension; the extension's own description is nested, marked untrusted.
+console.log("\n=== E2. Prometheus's card ===")
 {
-  const { home: cardHome, ...noHome } = ORDINARY_LIGHT
-  pending = [{ ...noHome, request_id: 'card-tagged', card: { ...cardHome, extension: 'home' } }]
-  const ct = await until(`document.querySelector('[data-testid="home-approval"]') ? 'home' : null`)
-  check(ct === 'home', 'a card tagged with the Home extension gets the Home card')
-  await focusCard('card-tagged')
+  const { home: preview, ...noHome } = ORDINARY_LIGHT
+  const card = (o = {}) => ({
+    built_by: 'prometheus', tool: noHome.tool_name, targets: ['light.hall'], extension: 'home',
+    extension_preview: { untrusted: true, label: 'From the home extension, not checked by Prometheus', preview },
+    preview_matches_call: true, ...o
+  })
+  const generic = `(() => { const b = document.querySelector('.approval-btn-approve'); return b && !document.querySelector('[data-testid="home-approval"]') && document.body.innerText.includes(${JSON.stringify(noHome.tool_name)}) && !document.body.innerText.includes('write_file') ? { mismatch: document.querySelector('[data-testid="approval-claim-mismatch"]')?.innerText ?? null } : null })()`
+  pending = [{ ...noHome, request_id: 'card-match', card: card() }]
+  const cm = await until(`(() => { const c = document.querySelector('[data-testid="home-approval"][data-request="card-match"]'); return c ? (c.querySelector('[data-testid="home-claim"]')?.innerText ?? '') : null })()`)
+  check(cm !== null, "a matching preview from the Home extension gets the Home card")
+  check(cm === 'From the home extension, not checked by Prometheus', "and says, in Prometheus's words, that the details are the extension's", cm ?? '')
+  await focusCard('card-match')
   await press('d')
   await sleep(800)
-  pending = [{ ...noHome, request_id: 'card-untagged', card: cardHome }]
-  const cu = await until(`(() => { const b = document.querySelector('.approval-btn-approve'); return b && !document.querySelector('[data-testid="home-approval"]') && document.body.innerText.includes(${JSON.stringify(ORDINARY_LIGHT.tool_name)}) && !document.body.innerText.includes('write_file') ? 'generic' : null })()`)
-  check(cu === 'generic', 'an untagged card, which any extension could send, gets the generic card')
-  pending = [{ ...noHome, request_id: 'card-other', card: { ...cardHome, extension: 'gym' } }]
+  pending = [{ ...noHome, request_id: 'card-mismatch', card: card({ preview_matches_call: false }) }]
+  const mm = await until(generic)
+  check(!!mm, 'a preview that does not match the call gets the generic card, which shows the call')
+  check(!!mm && /described a different change/.test(mm.mismatch ?? ''), 'and says the description differed', mm?.mismatch ?? '')
+  await focusCard('card-mismatch')
+  await press('d')
+  await sleep(800)
+  pending = [{ ...noHome, request_id: 'card-other', card: card({ extension: 'gym' }) }]
   await sleep(4000) // a poll or two, so a wrong Home card would have had time to appear
-  const co = await evaluate(`(() => { const b = document.querySelector('.approval-btn-approve'); return b && !document.querySelector('[data-testid="home-approval"]') ? 'generic' : 'home' })()`)
-  check(co === 'generic', "another extension's card shaped like Home's stays generic")
+  const co = await evaluate(generic)
+  check(!!co && co.mismatch === null, "another extension's call stays generic, however Home-like its preview")
   await focusCard('card-other')
   await press('d')
   await sleep(800)

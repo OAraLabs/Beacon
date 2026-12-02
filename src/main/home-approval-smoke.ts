@@ -19,6 +19,7 @@ import {
   coerceActionResult,
   coerceHome,
   coerceTier,
+  claimMismatchLine,
   homeActionPath,
   homeCardView,
   isHomeToolName,
@@ -311,22 +312,37 @@ assert(HOME_CAPABILITY === 'home/1' && EXTENSIONS_PATH === '/api/extensions', 'c
   assert(showHomeCard(without, 'home') === false, 'and an approval with no home details is generic whatever the capability')
 }
 {
-  // An extension's generic `card`: Home only when it names the advertised Home extension.
+  // Prometheus's own card (feat/extension-primitives): it names the extension; only the nested preview is the extension's word.
   const { home: _h, ...rest } = ORDINARY_LIGHT as Record<string, unknown>
-  const homeCard = { ...(ORDINARY_LIGHT as Record<string, unknown>).home as Record<string, unknown> }
-  const tagged = rawToApproval({ ...rest, card: { ...homeCard, extension: 'ha' } } as RawApprovalPush)!
-  assert(tagged.home !== undefined && tagged.homeExtension === 'ha', 'a card that names its extension is read as Home details, with the name kept')
-  assert(showHomeCard(tagged, 'ha') === true, 'and gets the Home card while that extension is the advertised Home one')
-  assert(showHomeCard(tagged, 'home') === false, 'but not when another extension is the Home one')
-  const beside = rawToApproval({ ...rest, card: homeCard, extension: 'ha' } as RawApprovalPush)!
-  assert(beside.homeExtension === 'ha' && showHomeCard(beside, 'ha'), 'the name may sit beside the card instead')
-  const untagged = rawToApproval({ ...rest, card: homeCard } as RawApprovalPush)!
-  assert(untagged.home === undefined && untagged.homeExtension === undefined, 'an untagged card is not read as Home (any extension can send one shaped like it)')
-  assert(showHomeCard(untagged, 'home') === false, 'so it gets the generic card')
-  const other = rawToApproval({ ...rest, tool_name: 'mcp__gym__promote', card: { tier: 'sensitive', devices: [{ id: 'run-1', name: 'Run 1' }], extension: 'gym' } } as RawApprovalPush)!
-  assert(showHomeCard(other, 'home') === false, "another extension's card shaped like Home's stays generic")
-  const both = rawToApproval({ ...ORDINARY_LIGHT, card: { ...homeCard, extension: 'gym' } } as RawApprovalPush)!
-  assert(both.homeExtension === undefined && showHomeCard(both, 'home'), 'the older `home` field wins over a card, as before')
+  const preview = (ORDINARY_LIGHT as Record<string, unknown>).home as Record<string, unknown>
+  const card = (o: Record<string, unknown> = {}) => ({
+    built_by: 'prometheus', tool: 'mcp__ha__ha_control_ordinary', targets: ['light.hall'], extension: 'ha',
+    extension_preview: { untrusted: true, label: 'From the ha extension, not checked by Prometheus', preview },
+    preview_matches_call: true, ...o
+  })
+  const ok = rawToApproval({ ...rest, card: card() } as RawApprovalPush)!
+  assert(ok.home !== undefined && ok.extensionClaim?.extension === 'ha' && ok.extensionClaim.matchesCall === true, 'a matching preview is read as Home details, with the extension Prometheus named')
+  assert(ok.extensionClaim?.label === 'From the ha extension, not checked by Prometheus', "and Prometheus's label for it is kept, to be shown")
+  assert(showHomeCard(ok, 'ha') === true, 'it gets the Home card while that extension is the advertised Home one')
+  assert(showHomeCard(ok, 'home') === false && showHomeCard(ok, null) === false, 'but not when another extension is the Home one, or none is')
+  const mismatch = rawToApproval({ ...rest, card: card({ preview_matches_call: false }) } as RawApprovalPush)!
+  assert(mismatch.home === undefined && mismatch.extensionClaim?.matchesCall === false && !showHomeCard(mismatch, 'ha'), 'a preview that does not match the call is not shown as the call: generic card')
+  assert(/described a different change/.test(claimMismatchLine(mismatch.extensionClaim) ?? ''), 'and the generic card says the description differed')
+  const missing = rawToApproval({ ...rest, card: card({ preview_matches_call: undefined }) } as RawApprovalPush)!
+  assert(missing.home === undefined, 'a preview Prometheus did not say matches is treated as not matching')
+  const none = rawToApproval({ ...rest, card: { built_by: 'prometheus', tool: 'mcp__ha__x', targets: [], extension: 'ha' } } as RawApprovalPush)!
+  assert(none.home === undefined && none.extensionClaim?.matchesCall === null && claimMismatchLine(none.extensionClaim) === null, 'no preview: generic card, nothing to say about one')
+  const truncated = rawToApproval({ ...rest, card: card({ extension_preview: { untrusted: true, label: 'x', preview: { truncated: true } } }) } as RawApprovalPush)!
+  assert(truncated.home === undefined, 'a truncated preview has no devices: generic card')
+  const notOurs = rawToApproval({ ...rest, card: { ...card(), built_by: 'gym' } } as RawApprovalPush)!
+  assert(notOurs.home === undefined && notOurs.extensionClaim === undefined, 'a card Prometheus did not build is ignored entirely')
+  const noName = rawToApproval({ ...rest, card: card({ extension: '' }) } as RawApprovalPush)!
+  assert(noName.home === undefined && noName.extensionClaim === undefined, 'and so is one naming no extension')
+  const gym = rawToApproval({ ...rest, tool_name: 'mcp__gym__promote', card: card({ extension: 'gym', tool: 'mcp__gym__promote' }) } as RawApprovalPush)!
+  assert(gym.home !== undefined && showHomeCard(gym, 'ha') === false, "another extension's call stays generic, whatever its preview looks like")
+  const both = rawToApproval({ ...ORDINARY_LIGHT, card: card({ extension: 'gym' }) } as RawApprovalPush)!
+  assert(both.extensionClaim?.extension === 'gym' && showHomeCard(both, 'home') === false, "when Prometheus sends a card, it decides: an older `home` field beside another extension's card does not make it a Home card")
+  assert(showHomeCard(approval(ORDINARY_LIGHT), 'home') === true, 'with no card at all (an older daemon), the `home` field works as before')
 }
 
 // ── 5d. a link out is safe ───────────────────────────────────────────────────
@@ -372,12 +388,15 @@ console.log('[smoke] === 5e. answered elsewhere ===')
   const A = approval(ORDINARY_LIGHT)
   const B = approval({ ...ORDINARY_LIGHT, request_id: 'home-two' })
   const G = approval({ request_id: 'generic', tool_name: 'bash', description: 'git status' })
-  assert(droppedHomeApprovals([A, G, B], [B], new Set()).map((x) => x.requestId).join() === 'home-ordinary', 'a Home card that left the list unanswered by this Beacon is reported')
-  assert(droppedHomeApprovals([A, G, B], [B], new Set(['home-ordinary'])).length === 0, 'one this Beacon answered is not')
-  assert(droppedHomeApprovals([A, G, B], [A, B], new Set()).length === 0, 'one still waiting is not')
-  assert(droppedHomeApprovals([G], [], new Set()).length === 0, 'an ordinary approval is never reported: only Home cards turn into this')
-  assert(droppedHomeApprovals([], [A], new Set()).length === 0, 'a new one is not a drop')
-  assert(droppedHomeApprovals([A, B], [], new Set()).length === 2, 'both, when the list empties')
+  assert(droppedHomeApprovals([A, G, B], [B], new Set(), 'home').map((x) => x.requestId).join() === 'home-ordinary', 'a Home card that left the list unanswered by this Beacon is reported')
+  assert(droppedHomeApprovals([A, G, B], [B], new Set(['home-ordinary']), 'home').length === 0, 'one this Beacon answered is not')
+  assert(droppedHomeApprovals([A, G, B], [A, B], new Set(), 'home').length === 0, 'one still waiting is not')
+  assert(droppedHomeApprovals([G], [], new Set(), 'home').length === 0, 'an ordinary approval is never reported: only Home cards turn into this')
+  assert(droppedHomeApprovals([], [A], new Set(), 'home').length === 0, 'a new one is not a drop')
+  assert(droppedHomeApprovals([A, B], [], new Set(), 'home').length === 2, 'both, when the list empties')
+  assert(droppedHomeApprovals([A], [], new Set(), null).length === 0, 'none while Home is not advertised: those were shown generic')
+  const gymShaped = approval({ ...ORDINARY_LIGHT, request_id: 'gym-1', home: undefined, card: { built_by: 'prometheus', tool: 'mcp__gym__x', targets: ['dev-hall-light'], extension: 'gym', extension_preview: { untrusted: true, label: 'From the gym extension, not checked by Prometheus', preview: ORDINARY_LIGHT.home }, preview_matches_call: true } })
+  assert(droppedHomeApprovals([gymShaped], [], new Set(), 'home').length === 0, "another extension's call, shown generic, never becomes a Home \"answered\" card")
 }
 
 // ── 6. the fixtures are made up ──────────────────────────────────────────────

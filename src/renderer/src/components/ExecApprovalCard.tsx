@@ -1,3 +1,4 @@
+import { claimMismatchLine } from '@shared/home-approval'
 import type { ApprovalSurface } from '@shared/approval-critical'
 import { Fragment, useEffect, type CSSProperties, useState, useRef } from 'react'
 import type { ApprovalRequest, ApprovalDecision } from '@shared/ipc'
@@ -345,6 +346,11 @@ export function ExecApprovalCard({
             styled divs: these ARE name/value pairs, and a screen reader should say so. */}
         {/* BEFORE the arguments and outside the part that scrolls: when anything was cut, masked or left out the person is
             told first, in the error tint, that they are not seeing the whole call. It does not say anything was kept safe. */}
+        {claimMismatchLine(approval.extensionClaim) ? (
+          <div style={argsWarning} role="note" data-testid="approval-claim-mismatch">
+            {claimMismatchLine(approval.extensionClaim)}
+          </div>
+        ) : null}
         {argsView?.incomplete ? (
           <div style={argsWarning} role="note" data-testid="approval-args-incomplete">
             {INCOMPLETE_NOTICE}

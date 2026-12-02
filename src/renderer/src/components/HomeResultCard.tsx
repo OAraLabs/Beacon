@@ -39,7 +39,7 @@ export function HomeResultCard({ approval, onDismiss }: { approval: ApprovalRequ
   const title = approval.home ? homeCardView(approval).title : approval.toolName
   // The result is read from the extension Home came through; the approval's own tag wins over the one advertised now.
   const advertised = useHomeExtension()
-  const ext = approval.homeExtension ?? advertised
+  const ext = approval.extensionClaim?.extension ?? advertised
 
   useEffect(() => {
     let alive = true

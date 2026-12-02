@@ -713,6 +713,16 @@ export interface SetupProbeResult {
  * session id on the daemon side — so the renderer surfaces them in one app-level overlay, not per
  * session.
  */
+/** What Prometheus's approval card says about the extension a call belongs to. */
+export interface ExtensionClaim {
+  /** The extension Prometheus says the call's tool belongs to. */
+  extension: string
+  /** Prometheus's words for the extension's preview ("From the home extension, not checked by Prometheus"). */
+  label: string
+  /** Whether the extension's preview describes the targets the call names: true, false, or null when it sent no preview. */
+  matchesCall: boolean | null
+}
+
 export interface ApprovalRequest {
   requestId: string
   toolName: string
@@ -773,9 +783,9 @@ export interface ApprovalRequest {
    * for an owner and only when the daemon sent a usable one; absent means the generic card.
    */
   home?: import('./home-approval').HomeApproval
-  /** The extension `home` came from, when it came as an extension's generic `card` (@shared/approval-push homeFromCard);
-   *  undefined for the older `home` field. The Home card shows only when this is the advertised Home extension. */
-  homeExtension?: string
+  /** Prometheus's card named the extension this call belongs to (@shared/approval-push readCard). Absent for an older daemon.
+   *  The Home card shows only when `extension` is the advertised Home extension. */
+  extensionClaim?: ExtensionClaim
   /**
    * What the daemon said about answering this from a notification: `true` means it must be
    * answered in the app; `false` means it need not be; undefined means the daemon did not say (an

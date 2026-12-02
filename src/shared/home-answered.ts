@@ -5,6 +5,7 @@
 // a surface only when the daemon did; otherwise it says "elsewhere". A card that left the list with no frame to explain it (the
 // poll noticed first) is "Answered elsewhere" with nothing invented about the answer.
 
+import { showHomeCard } from './home-capability'
 import type { ApprovalRequest } from './ipc'
 
 export type Resolution = 'approved' | 'denied' | 'expired'
@@ -34,8 +35,9 @@ export function answeredView(r: { resolution: Resolution | null; answeredOn: str
   return { title, detail: r.resolution === 'approved' ? 'It was approved.' : r.resolution === 'denied' ? 'It was denied.' : null }
 }
 
-/** Home cards that were in `prev` and are gone from `next`, and were not answered by this Beacon (`mine`). Only Home cards: an ordinary approval just goes. */
-export function droppedHomeApprovals(prev: ApprovalRequest[], next: ApprovalRequest[], mine: ReadonlySet<string>): ApprovalRequest[] {
+/** Home cards that were in `prev` and are gone from `next`, and were not answered by this Beacon (`mine`). Only what was SHOWN as a
+ *  Home card (showHomeCard, against the advertised Home extension `ext`): an ordinary approval, or one shown generic, just goes. */
+export function droppedHomeApprovals(prev: ApprovalRequest[], next: ApprovalRequest[], mine: ReadonlySet<string>, ext: string | null): ApprovalRequest[] {
   const still = new Set(next.map((a) => a.requestId))
-  return prev.filter((a) => a.home !== undefined && !still.has(a.requestId) && !mine.has(a.requestId))
+  return prev.filter((a) => showHomeCard(a, ext) && !still.has(a.requestId) && !mine.has(a.requestId))
 }

@@ -17,7 +17,7 @@
  * Notification itself lives in main — it cannot be constructed headless.
  */
 
-import type { ApprovalRequest } from './ipc'
+import type { ApprovalRequest, ExtensionClaim } from './ipc'
 import { argumentsIncomplete, coerceArguments, type ApprovalArguments } from './approval-arguments'
 import { coerceHome, isHomeToolName } from './home-approval'
 
@@ -70,11 +70,9 @@ export interface RawApprovalPush {
   arguments?: unknown
   /** Home Assistant calls only (docs/HA-UI-DATA-CONTRACT.md §3.1); coerceHome decides whether it is usable. */
   home?: unknown
-  /** An extension's approval preview (Prometheus PendingAction.card), passed through as the extension sent it. Read as Home
-   *  details only when it names the extension it came from (`card.extension`, or `extension` beside it): see homeFromCard. */
+  /** Prometheus's structured approval card (PendingAction.card): built by Prometheus from the call, naming the extension whose
+   *  tool it is, with that extension's own preview nested under `extension_preview`, marked untrusted. See readCard. */
   card?: unknown
-  /** The extension a `card` came from, when the daemon puts it beside the card rather than in it. */
-  extension?: unknown
   /** A worker's request (Prometheus #720): the worker's task id, its conversation, once-only. */
   worker_task_id?: unknown
   session_id?: unknown
@@ -96,8 +94,8 @@ export interface RawApprovalPush {
  */
 export function rawToApproval(raw: RawApprovalPush): ApprovalRequest | null {
   if (typeof raw.request_id !== 'string' || raw.request_id.length === 0) return null
-  const fromCard = raw.home === undefined || raw.home === null ? homeFromCard(raw) : undefined
-  const home = fromCard ? fromCard.home : coerceHome(raw.home)
+  const card = readCard(raw.card)
+  const home = card ? card.home : coerceHome(raw.home)
   return {
     requestId: raw.request_id,
     toolName: typeof raw.tool_name === 'string' ? raw.tool_name : 'tool',
@@ -127,23 +125,33 @@ export function rawToApproval(raw: RawApprovalPush): ApprovalRequest | null {
     critical: raw.critical === true ? true : raw.critical === false ? false : undefined,
     // Present only when usable, so every other request stays byte-identical.
     ...(home ? { home } : {}),
-    ...(home && fromCard ? { homeExtension: fromCard.extension } : {})
+    ...(card ? { extensionClaim: card.claim } : {})
   }
 }
 
 /**
- * Home details from an extension's generic `card`, with the extension that sent it, or undefined. Any extension's preview arrives
- * as `card`, and one shaped like Home's ({tier, devices[]}) would otherwise get the Home card, Home Assistant wording and all.
- * So a card that does not say which extension sent it is not read as Home; whether that extension IS the Home one is
- * showHomeCard's to decide, against the name GET /api/extensions gave.
+ * Prometheus's approval card (Prometheus feat/extension-primitives): `{built_by: "prometheus", tool, targets, extension,
+ * extension_preview?: {untrusted, label, preview}, preview_matches_call?}`. Prometheus builds it from the call itself and names the
+ * extension; only `extension_preview.preview` is the extension's own word. So:
+ *   - a card not built by Prometheus, or naming no extension, is ignored (the request gets the generic card);
+ *   - Home details come from the preview ONLY when Prometheus says it describes the very targets the call names
+ *     (`preview_matches_call: true`), and are still shown as the extension's claim, with Prometheus's label;
+ *   - otherwise there are no Home details, and the generic card shows the call's own arguments (and says the preview differed).
+ * Whether `extension` is the Home one is showHomeCard's to decide, against the name GET /api/extensions gave. A card wins over the
+ * older `home` field: when Prometheus sends a card, it is the one that says which extension the call belongs to.
  */
-function homeFromCard(raw: RawApprovalPush): { home: NonNullable<ReturnType<typeof coerceHome>>; extension: string } | undefined {
-  const card = raw.card
-  if (typeof card !== 'object' || card === null || Array.isArray(card)) return undefined
-  const tag = (card as Record<string, unknown>).extension ?? raw.extension
-  if (typeof tag !== 'string' || tag.length === 0) return undefined
-  const home = coerceHome(card)
-  return home ? { home, extension: tag } : undefined
+function readCard(raw: unknown): { home: ReturnType<typeof coerceHome>; claim: ExtensionClaim } | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const c = raw as Record<string, unknown>
+  if (c.built_by !== 'prometheus' || typeof c.extension !== 'string' || c.extension.length === 0) return undefined
+  const ep = typeof c.extension_preview === 'object' && c.extension_preview !== null && !Array.isArray(c.extension_preview)
+    ? (c.extension_preview as Record<string, unknown>)
+    : null
+  const hasPreview = ep !== null
+  const matchesCall = hasPreview ? c.preview_matches_call === true : null
+  const label = ep && typeof ep.label === 'string' && ep.label ? ep.label : `From the ${c.extension} extension, not checked by Prometheus`
+  const home = matchesCall === true && ep ? coerceHome(ep.preview) : undefined
+  return { home, claim: { extension: c.extension, label, matchesCall } }
 }
 
 /**
