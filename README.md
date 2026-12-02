@@ -11,7 +11,9 @@ The full view-by-view tour lives in the Prometheus repo: **[Beacon guide](https:
 Prebuilt downloads are on this repository's **[Releases](https://github.com/OAraLabs/beacon/releases/latest)**
 page, which is also the update feed; [docs/SETUP.md](docs/SETUP.md) walks through installing and
 connecting. To build from source, see [Commands](#commands) and
-[Packaging](#packaging); `npm run dist` emits the same artifacts CI attaches to draft releases:
+[Packaging](#packaging); to install a development build over `/Applications/Beacon.app`
+(`scripts/install-local.sh`), follow [docs/REINSTALL.md](docs/REINSTALL.md).
+`npm run dist` emits the same artifacts CI attaches to draft releases:
 
 - **macOS** — `Beacon-<version>-arm64.dmg` (Apple Silicon only; Intel Macs are not built,
   see `mac.target` in `electron-builder.yml`), drag Beacon to Applications. A local build without

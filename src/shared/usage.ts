@@ -10,7 +10,20 @@
 // `cost_usd: 0` ("metered, and genuinely nothing spent"). A UI that prints $0.00 for both
 // recreates the exact defect the endpoint was built to end.
 
-export type BillingMode = 'local' | 'subscription' | 'metered' | 'unknown'
+// `mixed`: one model whose tokens were paid for more than one way in the window (a plan that lapsed
+// mid-month). The daemon keeps ONE row per model and puts the split in `billing_breakdown`.
+export type BillingMode = 'local' | 'subscription' | 'metered' | 'unknown' | 'mixed'
+
+/** One billing period of a model's row: how those tokens were paid, and their cost under the same
+ *  null-is-not-zero rule as the row. */
+export interface UsageSegment {
+  billing: BillingMode
+  billingReason: string
+  runs: number
+  inputTokens: number
+  outputTokens: number
+  costUsd: number | null
+}
 
 export interface UsageModelRow {
   model: string
@@ -24,6 +37,9 @@ export interface UsageModelRow {
   costUsd: number | null
   firstSeen: string | null
   lastSeen: string | null
+  /** The daemon's `billing_breakdown`. Shown only for a `mixed` row: a single-mode row's one
+   *  segment repeats the row. Empty from a daemon that predates it. */
+  breakdown: UsageSegment[]
 }
 
 export interface UsageTotals {
@@ -58,7 +74,7 @@ export const EMPTY_USAGE: UsageReport = {
 const num = (v: unknown, d = 0): number => (typeof v === 'number' && Number.isFinite(v) ? v : d)
 const str = (v: unknown, d = ''): string => (typeof v === 'string' ? v : d)
 
-const MODES: BillingMode[] = ['local', 'subscription', 'metered', 'unknown']
+const MODES: BillingMode[] = ['local', 'subscription', 'metered', 'unknown', 'mixed']
 function mode(v: unknown): BillingMode {
   return MODES.includes(v as BillingMode) ? (v as BillingMode) : 'unknown'
 }
@@ -113,7 +129,19 @@ export function parseUsage(data: unknown): UsageReport {
         // null stays null — see the module note.
         costUsd: typeof r.cost_usd === 'number' && Number.isFinite(r.cost_usd) ? r.cost_usd : null,
         firstSeen: typeof r.first_seen === 'string' ? r.first_seen : null,
-        lastSeen: typeof r.last_seen === 'string' ? r.last_seen : null
+        lastSeen: typeof r.last_seen === 'string' ? r.last_seen : null,
+        breakdown: (Array.isArray(r.billing_breakdown) ? r.billing_breakdown : [])
+          .filter((b): b is Record<string, unknown> => !!b && typeof b === 'object')
+          .map((b) => ({
+            // A period is one way of paying by definition; a "mixed" period would point at a split
+            // that does not exist, so it reads as unknown.
+            billing: mode(b.billing) === 'mixed' ? 'unknown' : mode(b.billing),
+            billingReason: str(b.billing_reason),
+            runs: num(b.runs),
+            inputTokens: num(b.input_tokens),
+            outputTokens: num(b.output_tokens),
+            costUsd: typeof b.cost_usd === 'number' && Number.isFinite(b.cost_usd) ? b.cost_usd : null
+          }))
       })),
     daily: rawDaily
       .filter((r): r is Record<string, unknown> => !!r && typeof r === 'object')
@@ -148,10 +176,19 @@ export function fmtUsd(n: number): string {
  * it becomes the reason there isn't one, so "on a flat plan" and "spent nothing" stay
  * distinguishable at a glance.
  */
-export function costCell(row: Pick<UsageModelRow, 'costUsd' | 'billing'>): { text: string; isMoney: boolean } {
+export function costCell(
+  row: Pick<UsageModelRow, 'costUsd' | 'billing'> & { breakdown?: UsageSegment[] }
+): { text: string; isMoney: boolean } {
   if (row.costUsd === null) {
     return {
-      text: row.billing === 'subscription' ? 'on a plan' : row.billing === 'local' ? 'no bill' : 'unpriced',
+      text:
+        row.billing === 'subscription'
+          ? 'on a plan'
+          : row.billing === 'local'
+            ? 'no bill'
+            : row.billing === 'mixed' && (row.breakdown?.length ?? 0) > 0
+              ? 'see the split'
+              : 'unpriced',
       isMoney: false
     }
   }
@@ -162,7 +199,13 @@ export const BILLING_LABEL: Record<BillingMode, string> = {
   local: 'local',
   subscription: 'plan',
   metered: 'metered',
-  unknown: 'unknown'
+  unknown: 'unknown',
+  mixed: 'mixed'
+}
+
+/** The lines shown under a row: its billing periods, only when it was paid more than one way. */
+export function rowSegments(row: Pick<UsageModelRow, 'billing' | 'breakdown'>): UsageSegment[] {
+  return row.billing === 'mixed' ? row.breakdown : []
 }
 
 /**

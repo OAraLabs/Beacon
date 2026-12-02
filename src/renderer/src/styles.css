@@ -5681,12 +5681,19 @@ body.is-resizing-panel {
 .thread-popout.is-popped svg {
   transform: rotate(180deg);
 }
-/* A pop-out window: the conversation fills it (no rail, no sidebar, no dock). */
+/* A pop-out window: the conversation fills it (no rail, no sidebar, no dock).
+   `overflow: hidden` is what keeps the page the size of the window. Each message carries a visually-hidden
+   (position: absolute) role label whose containing block is `.app`, so the thread's own scroller does not clip it:
+   without a clip above `.app` they added up to a page thousands of pixels tall, and the window's scrollbar scrolled
+   past the conversation into blank space. The main window clips at .view-area; this window has no such ancestor. */
 .session-window {
   height: 100vh;
   display: flex;
   flex-direction: column;
   background: var(--bg);
+  overflow: hidden;
+  /* `clip` is not a scroll container at all, so nothing (a focus, a drag-select autoscroll) can scroll the header away with no scrollbar to undo it. */
+  overflow: clip;
 }
 .session-window > .app {
   flex: 1;
@@ -5772,6 +5779,7 @@ body.is-resizing-panel {
    sessions list fit around), a hairline separates them, and the focused pane carries a sang rule
    along its top, since that is the pane Send-to-chat, voice and the dock act on. */
 .panes {
+  position: relative; /* the containing block for kept panes (below) */
   flex: 1;
   min-width: 0;
   display: flex;
@@ -5794,6 +5802,15 @@ body.is-resizing-panel {
 }
 .pane.is-split {
   min-width: 380px;
+}
+/* A conversation kept mounted off screen (@shared/kept-panes). Out of the row's flow, unseen and
+   unclickable (the element is also inert and aria-hidden), but still laid out at the panes' size,
+   so its scroll position and stick-to-bottom keep working while it streams. */
+.pane.is-kept {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 /* The line between two panes: a 1px flex item (PANE_DIVIDER_WIDTH, which the width maths counts),
    with a wider invisible grab strip over it. Lit while hovered, focused or dragged. */
@@ -6356,6 +6373,7 @@ div.ctx-footer {
   background: var(--c-base);
   color: var(--c-text-faint);
   cursor: not-allowed;
+}
 /* After files from outside Beacon were added: which of them could not be, said where it is seen. */
 .offer-note {
   position: fixed;
@@ -6372,4 +6390,964 @@ div.ctx-footer {
   font-size: 12px;
   line-height: 1.45;
   box-shadow: var(--elev-3);
+}
+
+/* ── Activity › Gym (GymPanel.tsx): a fine-tuning gym's status, read-only ──
+   Text wears ink tokens; a state is a word with a mark, tinted by its -text token. The one data colour is --lapis (a line, a
+   bar's fill); pass/fail is never the fill's job. */
+.gym {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.gym-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 24px;
+  border-bottom: 1px solid var(--line);
+}
+.gym-tabs {
+  display: flex;
+  gap: 6px;
+}
+.gym-fresh {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--ink2);
+}
+.gym-link {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  color: var(--lapis-text);
+  cursor: pointer;
+  text-decoration: underline;
+}
+.gym-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 24px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.gym-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 820px) {
+  .gym-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.gym-card {
+  min-width: 0;
+  background: var(--c-base);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+.gym-card.is-wide {
+  grid-column: 1 / -1;
+}
+.gym-card-title {
+  margin: 0 0 10px;
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--ink4);
+}
+.gym-sub {
+  margin: 14px 0 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink2);
+}
+.gym-hero {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.gym-hero-n {
+  font-family: var(--font-display);
+  font-size: 28px;
+  line-height: 1.1;
+  color: var(--ink);
+}
+.gym-hero-sub {
+  font-size: 13px;
+  color: var(--ink2);
+}
+.gym-kv {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+  font-size: 13px;
+}
+.gym-k {
+  color: var(--ink2);
+}
+.gym-v {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.gym-state {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--ink2);
+}
+.gym-hero .gym-state {
+  font-size: 18px;
+}
+.gym-state-mark {
+  font-weight: 700;
+}
+.gym-state.is-ok {
+  color: var(--online-text);
+}
+.gym-state.is-warn {
+  color: var(--idle-text);
+}
+.gym-state.is-err {
+  color: var(--sang-text);
+}
+.gym-meter {
+  height: 6px;
+  margin: 6px 0 4px;
+  border-radius: 3px;
+  background: var(--line3);
+  overflow: hidden;
+}
+.gym-meter-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--lapis);
+}
+.gym-empty,
+.gym-none {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink4);
+}
+.gym-problem {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink);
+}
+.gym-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.gym-list li {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+}
+.gym-when {
+  flex: 0 0 150px;
+  color: var(--ink2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* line chart: the plot scales with the card; the numbers beside it are HTML, so they never stretch */
+.gym-chart {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: 120px auto;
+  column-gap: 8px;
+  row-gap: 4px;
+  font-size: 11px;
+  color: var(--ink4);
+  font-variant-numeric: tabular-nums;
+}
+.gym-chart-y {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: right;
+}
+.gym-chart-plot {
+  position: relative;
+  border-left: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.gym-chart-plot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.gym-line {
+  fill: none;
+  stroke: var(--lapis);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.gym-chart-x {
+  grid-column: 2;
+  display: flex;
+  justify-content: space-between;
+}
+.gym-cross {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--line2);
+  pointer-events: none;
+}
+.gym-dot {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: var(--lapis);
+  box-shadow: 0 0 0 2px var(--c-base);
+  pointer-events: none;
+}
+.gym-dot.is-only {
+  left: 50%;
+  top: 50%;
+}
+.gym-tip {
+  position: absolute;
+  top: 4px;
+  margin-left: 8px;
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--c-raise);
+  color: var(--ink2);
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.gym-tip.is-left {
+  margin-left: -8px;
+  transform: translateX(-100%);
+}
+.gym-tip strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* rounds: one column per round (and candidate), one row per gate */
+.gym-rounds-wrap {
+  overflow-x: auto;
+}
+.gym-legend {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--ink2);
+}
+.gym-key {
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 5px;
+}
+.gym-key.is-bar {
+  width: 2px;
+  height: 14px;
+  background: var(--ink);
+}
+.gym-rounds {
+  border-collapse: collapse;
+  font-size: 13px;
+  color: var(--ink);
+}
+.gym-rounds th,
+.gym-rounds td {
+  padding: 10px 14px 10px 0;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+  font-weight: 400;
+  min-width: 150px;
+}
+.gym-rounds thead th > span {
+  display: block;
+}
+.gym-rounds thead th > .gym-state {
+  display: flex;
+}
+.gym-round-id {
+  font-family: var(--font-display);
+  font-size: 18px;
+  color: var(--ink);
+}
+.gym-round-state {
+  display: block;
+  font-size: 12px;
+  color: var(--ink4);
+}
+.gym-gate-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.gym-gate-n {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.gym-gate-track {
+  position: relative;
+  height: 10px;
+  margin: 8px 0 4px;
+  border-radius: 5px;
+  background: var(--line3);
+}
+.gym-gate-zero {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--ink4);
+}
+.gym-gate-ci {
+  position: absolute;
+  top: 3px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--lapis-soft);
+  border: 1px solid var(--lapis);
+  box-sizing: border-box;
+}
+.gym-gate-dot {
+  position: absolute;
+  top: 1px;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  border-radius: 50%;
+  background: var(--lapis);
+  box-shadow: 0 0 0 2px var(--c-base);
+}
+.gym-gate-sub {
+  font-size: 11px;
+  color: var(--ink4);
+  font-variant-numeric: tabular-nums;
+}
+.gym-key.is-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--lapis);
+}
+.gym-key.is-ci {
+  width: 18px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--lapis-soft);
+  border: 1px solid var(--lapis);
+  box-sizing: border-box;
+}
+.gym-key.is-zero {
+  width: 1px;
+  height: 14px;
+  background: var(--ink4);
+}
+.gym-replay {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.gym-gate-bar {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ink);
+}
+
+/* ranked bars (sources, areas) */
+.gym-ranked {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+.gym-ranked-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 38%) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+.gym-ranked-name {
+  color: var(--ink);
+  overflow-wrap: anywhere; /* a long source name wraps onto a second line: it is never cut off */
+  line-height: 1.25;
+}
+.gym-ranked-track {
+  height: 8px;
+}
+.gym-ranked-fill {
+  height: 100%;
+  min-width: 2px;
+  border-radius: 0 4px 4px 0;
+  background: var(--lapis);
+}
+.gym-ranked-n {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.gym-ranked-note {
+  color: var(--ink4);
+}
+
+.gym-host {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr);
+  gap: 24px;
+}
+@media (max-width: 820px) {
+  .gym-host {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.gym-host-charts .gym-sub:first-child {
+  margin-top: 0;
+}
+
+.gym-address {
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.gym-address-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink2);
+}
+.gym-address-error {
+  margin: 0;
+  color: var(--sang-text);
+}
+
+.gym-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 32px;
+  margin-top: 8px;
+}
+.gym-multiples {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+@media (max-width: 980px) {
+  .gym-facts,
+  .gym-multiples {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.gym-chart.is-short {
+  grid-template-rows: 90px auto;
+}
+.gym-on {
+  color: var(--ink4);
+}
+.gym-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--ink2);
+}
+.gym-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.gym-table th,
+.gym-table td {
+  padding: 6px 12px 6px 0;
+  text-align: right;
+  font-weight: 400;
+  border-bottom: 1px solid var(--line);
+}
+.gym-table th:first-child {
+  text-align: left;
+}
+.gym-table thead th {
+  font-size: 12px;
+  color: var(--ink2);
+}
+.gym-address-row {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  margin-top: 4px;
+}
+.gym-address input {
+  padding: 6px 9px;
+  border: 1px solid var(--line2);
+  border-radius: 6px;
+  background: var(--bg-input);
+  color: var(--ink);
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.gym-address input::placeholder {
+  /* an example, and it has to look like one: lighter than what was typed, and slanted */
+  color: var(--ink4);
+  font-style: italic;
+}
+.gym-tabs .pill:disabled {
+  color: var(--ink4);
+  cursor: not-allowed;
+}
+.gym-address label {
+  margin-top: 6px;
+  color: var(--ink2);
+}
+
+/* Rounds: the three filters, and columns grouped under their round */
+.gym-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.gym-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.gym-filter-label {
+  flex: 0 0 96px;
+  font-size: 12px;
+  color: var(--ink2);
+}
+.gym-rounds th,
+.gym-rounds td {
+  min-width: 210px;
+}
+.gym-rounds th:first-child {
+  min-width: 190px;
+}
+.gym-rounds thead tr:first-child th {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+.gym-rounds .gym-round-head,
+.gym-rounds .gym-round-first,
+.gym-rounds tbody td {
+  padding-left: 14px;
+}
+.gym-rounds .gym-round-head,
+.gym-rounds .gym-round-first {
+  border-left: 1px solid var(--line);
+}
+.gym-cand {
+  font-size: 14px;
+  color: var(--ink);
+}
+
+/* ── Git: the mark on a session row, and the branch chip in a conversation's header ──────────
+   Each kind has its own SHAPE (GitMark.tsx); the colour only repeats what the shape says. */
+.git-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  color: var(--ink4);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+/* Nothing to show, but still in the row so it can tell when the row is on screen. It takes no
+   room: the negative margin gives back the gap the row puts between its marks. */
+.git-mark.is-empty {
+  width: 0;
+  height: 1px;
+  margin-left: -6px;
+}
+.git-mark.is-changes,
+.git-mark.is-moved {
+  color: var(--lapis-text);
+}
+.git-mark.is-alert {
+  color: var(--c-err-text);
+}
+/* On the active row's tint the accent falls just short of readable in two themes: there the mark
+   is the row's own ink, and its shape and number carry the meaning. */
+.session-row.is-active .git-mark.is-changes,
+.session-row.is-active .git-mark.is-moved {
+  color: var(--ink);
+}
+.git-mark-count {
+  min-width: 1ch;
+}
+.git-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  max-width: 240px;
+  padding: 0 9px;
+  border: 1px solid var(--line2);
+  border-radius: 6px;
+  background: var(--line3);
+  color: var(--ink4);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.git-chip-head {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--c-text);
+}
+.git-chip-count,
+.git-chip-move {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.git-chip.is-changes .git-chip-count {
+  color: var(--lapis-text);
+}
+.git-chip.is-alert {
+  border-color: var(--c-err);
+}
+.git-chip.is-alert .git-chip-count {
+  color: var(--c-err-text);
+}
+@container (max-width: 620px) {
+  .git-chip {
+    max-width: 120px;
+    padding: 0 7px;
+  }
+}
+@container (max-width: 300px) {
+  /* The narrowest header: the mark and its number stay, the branch name goes (it is in the tooltip). */
+  .git-chip-head {
+    display: none;
+  }
+}
+
+/* ── The Git panel, under the branch chip ─────────────────────────────────────────────────── */
+.git-chip-wrap {
+  position: relative;
+  display: inline-flex;
+}
+button.git-chip {
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+button.git-chip:hover {
+  border-color: var(--c-line-bright);
+}
+button.git-chip:focus-visible {
+  outline: 2px solid var(--c-arc);
+  outline-offset: 2px;
+}
+.git-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  /* `left` and `width` are set by GitChip, so the panel stays inside the conversation's header
+     wherever in its wrapping row the chip sits. */
+  z-index: var(--z-modal);
+  /* `max-height` too: never past the bottom of the window. */
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--c-line-bright);
+  border-radius: 10px;
+  background: var(--c-raise);
+  box-shadow: var(--elev-3);
+  text-align: left;
+}
+.git-panel-head {
+  font-size: 12.5px;
+  color: var(--c-text);
+  overflow-wrap: anywhere;
+}
+.git-panel-note {
+  font-size: 12px;
+  color: var(--c-text-dim);
+}
+.git-group-title {
+  margin: 0 0 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--c-text-dim);
+}
+.git-group-count {
+  font-family: var(--font-mono);
+  letter-spacing: 0;
+}
+.git-files,
+.git-commits {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.git-file {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--c-text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+}
+button.git-file {
+  cursor: pointer;
+}
+button.git-file:hover,
+button.git-file[aria-expanded='true'] {
+  background: var(--line3);
+}
+button.git-file:focus-visible {
+  outline: 2px solid var(--c-arc);
+  outline-offset: -2px;
+}
+.git-file-name {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.git-file-what {
+  flex: none;
+  font-size: 11px;
+  color: var(--c-text-dim);
+}
+.git-diff {
+  margin: 4px 0 8px;
+  border: 1px solid var(--line2);
+  border-radius: 6px;
+  background: var(--c-base);
+  overflow: auto;
+  max-height: 320px;
+}
+.git-diff pre {
+  margin: 0;
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre;
+}
+.git-diff-line {
+  display: block;
+  color: var(--c-text);
+}
+.git-diff-line.is-add {
+  color: var(--c-ok-text);
+}
+.git-diff-line.is-del {
+  color: var(--c-err-text);
+}
+.git-diff-line.is-hunk {
+  color: var(--lapis-text);
+}
+.git-diff-line.is-meta {
+  color: var(--c-text-dim);
+}
+.git-commit {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 3px 6px;
+  font-size: 12px;
+  color: var(--c-text);
+}
+.git-commit span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.git-commit code {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--c-text-dim);
+}
+
+/* ── Pull requests: the row mark, the chip's number, the link in the panel ──────────────────── */
+.git-mark.is-pr-open {
+  color: var(--online-text);
+}
+.git-mark.is-pr-merged {
+  color: var(--lapis-text);
+}
+.git-mark.is-pr-closed {
+  color: var(--c-err-text);
+}
+.session-row.is-active .git-mark.is-pr-open,
+.session-row.is-active .git-mark.is-pr-merged {
+  color: var(--ink);
+}
+.git-chip-pr {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--c-text);
+}
+.git-pr-link {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 1px solid var(--line2);
+  border-radius: 6px;
+  color: var(--c-text);
+  font-size: 12.5px;
+  text-decoration: none;
+}
+.git-pr-link:hover {
+  border-color: var(--c-line-bright);
+}
+.git-pr-link:focus-visible {
+  outline: 2px solid var(--c-arc);
+  outline-offset: 2px;
+}
+.git-pr-link-what {
+  color: var(--c-text-dim);
+  font-size: 12px;
+}
+
+/* Now: a finished Training card is one line that is a button */
+.gym-collapse {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.gym-collapse:hover .gym-collapse-hint {
+  color: var(--ink);
+}
+.gym-collapse:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--lapis));
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+.gym-chev {
+  flex: 0 0 auto;
+  width: 1em;
+  color: var(--ink2);
+}
+.gym-collapse-line {
+  flex: 1;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.gym-collapse-hint {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--ink2);
+}
+.gym-collapse-body {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.gym-finished {
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+.gym-runstate {
+  margin: 2px 0 8px;
+  font-size: 15px;
+}
+.gym-runstate .gym-state {
+  font-size: 15px;
+}
+
+/* ── The git action buttons in the Git panel: each only fills the message box ───────────────── */
+.git-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.git-action {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line2);
+  border-radius: 6px;
+  background: var(--line3);
+  color: var(--c-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.git-action:hover {
+  border-color: var(--c-line-bright);
+}
+.git-action:focus-visible {
+  outline: 2px solid var(--c-arc);
+  outline-offset: 2px;
+}
+.git-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.git-actions .git-group-title {
+  margin: 0;
 }

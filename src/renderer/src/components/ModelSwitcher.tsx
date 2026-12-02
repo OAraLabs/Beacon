@@ -5,12 +5,12 @@ import {
   currentOption,
   groupByVendor,
   groupOptions,
-  optionKind,
   optionUnavailableReason,
   vendorHeadingsHelp,
   type ModelOption
 } from '@shared/composer-controls'
-import { authBadgeText, authTitleSuffix, coerceAuthMode } from '@shared/model-auth'
+import { authTitleSuffix } from '@shared/model-auth'
+import { paidBadge, paidBy, planNamesByService, PROVIDER_KEYS_PATH } from '@shared/model-paid'
 import { Icon } from './Icon'
 
 // Per-session model switcher (Composer-controls sprint). UI over the live model REST
@@ -51,12 +51,33 @@ export function ModelSwitcher({
     return () => document.removeEventListener('mousedown', onDoc)
   }, [open])
 
+  // Plan names (Config → Models' words), read once per switcher when it has a catalog to label, so
+  // the chip's tooltip names the plan before the menu is ever opened. The request lives as long as
+  // the switcher, not the menu: closing the menu mid-request does not drop the answer. A refusal (an
+  // older or phone-scoped daemon) leaves it empty, and rows fall back to subscription / API key.
+  const [planNames, setPlanNames] = useState<Record<string, string>>({})
+  const hasCatalog = models.length > 0
+  useEffect(() => {
+    if (!hasCatalog) return
+    let alive = true
+    void window.beacon?.daemon
+      .get(PROVIDER_KEYS_PATH)
+      .then((d) => {
+        if (alive) setPlanNames(planNamesByService(d))
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [hasCatalog])
+
   const cur = currentOption(models, currentKey)
   // The TOPBAR chip names the model the way the catalog does. The COMPOSER chip is the last
   // thing you read before Send, so it carries the host too — `local · qwen2.5-32b`.
   const label = variant === 'composer' ? composerModelLabel(cur, fallbackLabel) : (cur?.label ?? fallbackLabel ?? '—')
   // "How it's connected" tooltip add-on (Prometheus PR 102) — '' on old daemons/local.
-  const authSuffix = cur ? authTitleSuffix(cur.auth, cur.provider) : ''
+  const curPaid = cur ? paidBy(cur, defaultKey, planNames) : null
+  const authSuffix = curPaid?.kind === 'plan' ? ` · via ${curPaid.text}` : cur ? authTitleSuffix(cur.auth, cur.provider) : ''
   const interactive = models.length > 0
 
   if (!interactive) {
@@ -90,14 +111,15 @@ export function ModelSwitcher({
             const groups = groupOptions(models, defaultKey)
             const headed = groups.local.length > 0 && groups.cloud.length > 0
             const render = (o: ModelOption): ReactElement => {
-              const kind = optionKind(o, defaultKey)
               // Why it cannot be picked: a down BACKEND names the probe's error; a cloud row
               // without a credential still says "key missing". Never the wrong reason.
               const reason = optionUnavailableReason(o, defaultKey)
               // Backend rows badge their reported window / vision / latency; cloud rows say how
               // the provider is connected (Prometheus PR 102). Neither shows beside a reason.
-              const badge =
-                kind === 'backend' ? backendHealthBadge(o) : authBadgeText(coerceAuthMode(o.auth), o.provider)
+              // Every row says how it is paid: "local" (with a backend's health), a plan's name, or
+              // subscription / API key. Unknown → nothing, never a guess.
+              const local = paidBy(o, defaultKey, planNames)?.kind === 'local'
+              const badge = paidBadge(o, defaultKey, planNames, local ? backendHealthBadge(o) : null)
               return (
                 <button
                   key={o.key}
@@ -116,7 +138,7 @@ export function ModelSwitcher({
                   </span>
                   {reason ? <span className="opt-warn">{reason}</span> : null}
                   {!reason && badge ? (
-                    <span className={kind === 'backend' ? 'opt-health' : 'opt-auth'}>{badge}</span>
+                    <span className={local ? 'opt-health' : 'opt-auth'}>{badge}</span>
                   ) : null}
                   {o.key === currentKey ? <Icon name="check" size={12} /> : null}
                 </button>

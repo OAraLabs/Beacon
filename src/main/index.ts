@@ -1,3 +1,6 @@
+import { ensureInstanceSkin, seedInstanceSkins } from './instance-skin'
+import { THEME_INSTANCE_KEY } from '@shared/theme-instance'
+import { THEME_KEY } from '@shared/theme'
 import { app, BrowserWindow, Menu, Notification, Tray, globalShortcut, nativeImage, nativeTheme, powerMonitor, screen, session, shell,
   dialog, utilityProcess
 } from 'electron'
@@ -10,6 +13,7 @@ import { dirname, isAbsolute, join, resolve } from 'path'
 import { refusedSwitches } from '@shared/release-gate'
 import { buildFlavor, debuggingAllowedHere } from './build-flavor'
 import { IPC } from '@shared/ipc'
+import { FrameBatcher, isUrgent, type StreamItem } from '@shared/frame-batch'
 import { answeredInApp, approvalActionTarget, notificationPlan, rawToApproval, type RawApprovalPush } from '@shared/approval-push'
 import { coerceArguments, type ApprovalArguments } from '@shared/approval-arguments'
 import { describeLoginItem, type LoginItemPlatform } from '@shared/login-item'
@@ -105,6 +109,10 @@ import { registerIntegrationsHandlers } from './integrations-ipc'
 import { registerVoiceHandlers } from './voice'
 import { registerHandsFreeHandlers } from './vad-client'
 import { grabSource, registerScreenshotHandlers } from './screenshot-ipc'
+import { readGit, readGitDetail, readGitDiff } from './git-reader'
+import { readGitPr } from './git-pr'
+import type { GitPrRead } from '@shared/git-pr'
+import type { GitDetail, GitDiff, GitRead } from '@shared/git-state'
 import { folderProblem, hereVerdict, isThisComputer, type FolderPick, type FolderWhere } from '@shared/work-folder'
 import { CAPTURE_HOLD_MAX_MS, hidesOnBlur, hidesOnHoldTimeout, holdAfter, isCaptureSender, toggleAllowed, type HoldEvent } from '@shared/quick-capture'
 import { registerBrowserPane } from './browser-pane'
@@ -144,7 +152,19 @@ import {
   TRAY_TOOLTIP,
   type PresenceState
 } from './presence'
-import { TRAY_TEMPLATE_16, TRAY_TEMPLATE_32, TRAY_SANG_16, TRAY_SANG_32 } from './tray-icon'
+import {
+  TRAY_TEMPLATE_16,
+  TRAY_TEMPLATE_32,
+  TRAY_SANG_16,
+  TRAY_SANG_32,
+  TRAY_TEMPLATE_ATTN_16,
+  TRAY_TEMPLATE_ATTN_32,
+  TRAY_SANG_ATTN_16,
+  TRAY_SANG_ATTN_32,
+  TASKBAR_OVERLAY_16,
+  TASKBAR_OVERLAY_32
+} from './tray-icon'
+import { ambientApprovalSignal } from '@shared/approval-signal'
 import {
   CLOSE_MODE_KEY,
   TRAY_HINT_SHOWN_KEY,
@@ -167,6 +187,10 @@ import { applyPins, askHelloOverTls, installPinning, isConnectionMismatch, onPin
 import { pinnedEdit } from '@shared/pinned-edit'
 import { notEncrypted, refusePlain, treatAsHomeNetwork, treatAsPublic } from '@shared/plain-lan'
 import { plainPublicRefusal } from './plain-public'
+import { GymStatusReader } from './gym-status'
+import { StatusServiceTransport } from './gym-transport'
+import { registerGymHandlers } from './gym-ipc'
+import { GYM_ADDRESS_KEY } from '@shared/gym'
 
 // ── a release build refuses remote debugging (src/shared/release-gate.ts) ────
 // First statement of the module body, before the single-instance lock: Chromium opens the
@@ -483,7 +507,8 @@ let isQuitting = false
 // Session windows (@shared/session-windows): conversations popped out into their own OS windows.
 const sessionWindows = createSessionWindows({
   isQuitting: () => isQuitting,
-  onChange: (ids) => broadcast(IPC.SESSION_WINDOWS_CHANGED, ids)
+  onChange: (ids) => broadcast(IPC.SESSION_WINDOWS_CHANGED, ids),
+  beforeSend: () => streamBatcher.flushNow()
 })
 /** Show a session: in its own window when it has one (one place at a time), else in the main window. */
 function showSession(sessionId: string): void {
@@ -497,6 +522,7 @@ let activeSessionId: string | null = null
 let visibleSessionIds: string[] = []
 let prevConnState: ConnectionStatus['state'] = 'idle'
 let pendingApprovals = 0 // renderer-reported (Slice 9) — tray badge/menu line
+let trayAttention = false // the tray glyph currently worn has the attention dot (updateApprovalAmbient)
 const streamBuf = new Map<string, string>()
 
 // ── notification preferences (@shared/notification-prefs) ────────────────────
@@ -523,7 +549,22 @@ function loadCloseMode(): void {
 }
 
 
+// ── frame coalescing (@shared/frame-batch) ─────────────────────────────────────────────────────────
+// One webContents.send per 50 ms window carrying every daemon frame of that window (chat and gateway
+// in one queue, so their order is kept), instead of one send per frame: several sessions streaming
+// was hundreds of IPC messages a second, each a renderer task and a React render. An approval frame
+// flushes at once. main's own per-frame work (presence, tray, notifications, approval handling) runs
+// at push time and never waits for a flush.
+const streamBatcher = new FrameBatcher<StreamItem>({
+  flush: (items) => broadcast(IPC.STREAM_BATCH, items),
+  urgent: isUrgent,
+  clock: { setTimeout: (cb, ms) => setTimeout(cb, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) }
+})
+
 function broadcast(channel: string, payload: unknown): void {
+  // Anything else main tells the windows goes out AFTER the daemon frames that arrived before it, as
+  // it did when each frame was its own message: flush the frame batch first (a no-op when empty).
+  if (channel !== IPC.STREAM_BATCH) streamBatcher.flushNow()
   for (const win of BrowserWindow.getAllWindows()) {
     // Skip windows whose render frame is gone (closing / mid-HMR-reload) — otherwise webContents.send
     // throws "Render frame was disposed before WebFrameMain could be accessed". The gateway-event
@@ -684,14 +725,18 @@ function bringUpConnection(gw: GatewayConfig, knownFp: string | null = null, kno
     projects.onGatewayEvent(ev as { type?: string; payload?: unknown })
     // A pairing frame names a device and an address. The watcher takes it, and it goes nowhere else: not the activity feed, not a notification.
     if (pairingWatcher.takesFrame(ev.type, ev.payload, typeof ev.ts === 'number' ? ev.ts / 1000 : undefined)) return
-    broadcast(IPC.GATEWAY_EVENT, ev)
+    streamBatcher.push({ c: 'gw', ev })
     maybeNotifyTask(ev as { type?: string; payload?: Record<string, unknown> })
     handleApprovalFrame(conn, ev as { type?: string; payload?: Record<string, unknown> })
   })
   cache = new CacheService(folder.repo, connection, { held: fp === null, onListed: (rows) => projects.setFilings(rows) })
   cache.attach()
   if (fp === null) confirmIdentity(conn, cache, gw, folder.id)
-  if (before !== null && before !== folder.id) broadcast(IPC.CACHE_FOLDER_CHANGED, null)
+  // The skin this Prometheus opens on is settled here, in its own folder: its own, or (a new one) the skin last worn, kept as its own
+  // from now on. It goes with the news, so the window wears it in the same step as the remount and never paints the old Prometheus's
+  // skin over the new one. Settled before the window reads anything, at launch too.
+  const skin = ensureInstanceSkin(folder.repo.getSetting(THEME_INSTANCE_KEY), folders!.app.getSetting(THEME_KEY), (v) => folder.repo.setSetting(THEME_INSTANCE_KEY, v))
+  if (before !== null && before !== folder.id) broadcast(IPC.CACHE_FOLDER_CHANGED, { theme: skin, dark: nativeTheme.shouldUseDarkColors })
   connection.start()
   pairingWatcher.reset() // a new connection may be a different computer, or a different kind of device
   pairingWatcher.start()
@@ -1615,6 +1660,10 @@ function createWindow(): void {
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
   })
+  // Windows drops a taskbar overlay when a hidden window's button comes back, and a recreated window starts with none:
+  // put the waiting-approval overlay back on every show (updateApprovalAmbient is cheap and idempotent).
+  win.on('show', () => updateApprovalAmbient())
+  win.on('restore', () => updateApprovalAmbient())
 
   /**
    * Load the shell — the SAME call for first paint and for a post-crash reload, so a reload cannot
@@ -1660,6 +1709,8 @@ function createWindow(): void {
   win.webContents.on('did-finish-load', () => {
     // Restore the persisted zoom (Electron resets to 100% each load otherwise). ⌘+/-/0 then stick.
     if (typeof st.zoom === 'number') win.webContents.setZoomLevel(st.zoom)
+    // A direct send skips broadcast(), so flush the queued frames first: nothing overtakes them.
+    streamBatcher.flushNow()
     if (connection) win.webContents.send(IPC.CONNECTION_STATUS_CHANGED, connection.getStatus())
   })
   // A link in the shell is an EXTERNAL link: it goes to the OS browser, never
@@ -1915,10 +1966,13 @@ function trayMenu(): Electron.Menu {
 }
 
 /** The Pulse tray glyph as a Retina nativeImage: @1x + @2x reps. macOS gets the black TEMPLATE pair
- * (system-recolored to the bar); other platforms get the sanguine pair so it stays visible. */
-function buildTrayIcon(): Electron.NativeImage {
+ * (system-recolored to the bar); other platforms get the sanguine pair so it stays visible.
+ * `attention` wears the corner dot: an approval is waiting (@shared/approval-signal). */
+function buildTrayIcon(attention = false): Electron.NativeImage {
   const mac = process.platform === 'darwin'
-  const [b16, b32] = mac ? [TRAY_TEMPLATE_16, TRAY_TEMPLATE_32] : [TRAY_SANG_16, TRAY_SANG_32]
+  const [b16, b32] = mac
+    ? attention ? [TRAY_TEMPLATE_ATTN_16, TRAY_TEMPLATE_ATTN_32] : [TRAY_TEMPLATE_16, TRAY_TEMPLATE_32]
+    : attention ? [TRAY_SANG_ATTN_16, TRAY_SANG_ATTN_32] : [TRAY_SANG_16, TRAY_SANG_32]
   const icon = nativeImage.createFromBuffer(Buffer.from(b16, 'base64'))
   icon.addRepresentation({ scaleFactor: 2, buffer: Buffer.from(b32, 'base64') })
   if (mac) icon.setTemplateImage(true)
@@ -1927,7 +1981,8 @@ function buildTrayIcon(): Electron.NativeImage {
 
 function createTray(): void {
   try {
-    tray = new Tray(buildTrayIcon())
+    tray = new Tray(buildTrayIcon(ambientApprovalSignal(pendingApprovals).attention))
+    trayAttention = ambientApprovalSignal(pendingApprovals).attention
     tray.setToolTip(TRAY_TOOLTIP[deriveTrayStatus(presence)])
     if (process.platform === 'darwin') {
       // macOS: click opens the HUD popover (harness sprint #8); the menu moves to right-click.
@@ -1951,6 +2006,31 @@ function updateTray(): void {
     if (process.platform !== 'darwin') tray.setContextMenu(trayMenu()) // darwin builds fresh on right-click
   }
   updateBadge()
+  updateApprovalAmbient()
+}
+
+/**
+ * The AMBIENT sign of a waiting approval: the tray glyph's attention dot, and on Windows (no badge
+ * API) a taskbar overlay. Rides updateTray() for the same reason the badge does — it is the one
+ * funnel every approval-count change flows through.
+ *
+ * Deliberately reads no notification preference (beacon-desktop PR 181 review): Mute everything and the Approvals
+ * switch decide what may INTERRUPT you; a pending approval is the agent stopped on its clock, and on
+ * Windows/Linux muting used to leave nothing at all to show it. smoke:approval-signal pins that this
+ * body never mentions the prefs.
+ */
+function updateApprovalAmbient(): void {
+  const sig = ambientApprovalSignal(pendingApprovals)
+  if (tray && !tray.isDestroyed() && sig.attention !== trayAttention) {
+    tray.setImage(buildTrayIcon(sig.attention))
+    trayAttention = sig.attention
+  }
+  if (process.platform === 'win32' && mainWindow && !mainWindow.isDestroyed()) {
+    // Re-set every time (cheap): a recreated window starts with no overlay.
+    const overlay = sig.attention ? nativeImage.createFromBuffer(Buffer.from(TASKBAR_OVERLAY_16, 'base64')) : null
+    if (overlay) overlay.addRepresentation({ scaleFactor: 2, buffer: Buffer.from(TASKBAR_OVERLAY_32, 'base64') })
+    mainWindow.setOverlayIcon(overlay, sig.overlayDescription ?? '')
+  }
 }
 
 /**
@@ -2122,7 +2202,9 @@ function onStatus(s: ConnectionStatus): void {
 }
 
 function onStreamFrame(f: ChatStreamFrame): void {
-  broadcast(IPC.CHAT_STREAM, f)
+  // Coalesced on its way to the windows (streamBatcher); everything below stays per frame, at push
+  // time: presence, the tray and the reply notification never wait for a flush.
+  streamBatcher.push({ c: 'chat', f })
   switch (f.kind) {
     case 'delta':
       presence = applyPresenceEvent(presence, { type: 'delta' })
@@ -2196,6 +2278,12 @@ app.whenReady().then(() => {
   // The A6 sweep of orphaned per-conversation settings runs per folder, as each is opened.
   folders = new DaemonFolders(app.getPath('userData'))
   repo = folders
+  // The skin this Beacon wore becomes each Prometheus's own, once (@shared/theme-instance).
+  try {
+    seedInstanceSkins(folders, folders.listInstances().map((i) => i.id))
+  } catch (err) {
+    console.error('[theme] could not give each Prometheus its skin:', (err as Error).message)
+  }
   // Load the two window/notification choices before anything can fire one. Reading them here (not
   // lazily at the call site) means the gate uses a settled value from the first event onward — a
   // notification that arrives before the renderer has round-tripped the preference still respects it.
@@ -2230,6 +2318,25 @@ app.whenReady().then(() => {
   registerPathAHandlers(prometheusInstaller) // path A: can Prometheus be set up on this Mac, and (once the person confirms) setting it up
   registerModelSetupHandlers({ setup: modelSetup, newSignIn: newOpenRouterSignIn, tradeOwed: () => repo?.getSetting(CREDENTIAL_KIND_KEY) === 'master' }) // O9: the cloud AI's key, and the owner trade
   registerJoinHandlers(joinSession, pairingWatcher) // path B: ask to join, wait for approval, be connected; and the owner's side
+  // Activity › Gym: read-only. THE TRANSPORT IS CHOSEN HERE (src/main/gym-transport.ts): today the gym's own status service, over
+  // Tailscale with this computer's token; later the Prometheus gateway under a read-only gym scope, by building another
+  // GymTransport on this line. The token is a key file of its own, sealed by the OS keychain like every other key Beacon
+  // keeps: never a settings row. A non-release build can show a sample file instead.
+  const gymTokenStore = new CredentialStore(join(app.getPath('userData'), 'gym-status.key'), electronSafeStorageCipher())
+  const gymService = new StatusServiceTransport({
+    address: () => repo?.getSetting(GYM_ADDRESS_KEY) || null,
+    saveAddress: (url) => repo?.setSetting(GYM_ADDRESS_KEY, url),
+    readToken: () => gymTokenStore.getToken(),
+    saveToken: (token) => {
+      try {
+        gymTokenStore.setToken(token)
+        return true
+      } catch {
+        return false // no keychain to seal it with: it is not kept any other way
+      }
+    }
+  })
+  registerGymHandlers(new GymStatusReader({ transport: gymService, sampleFile: debuggingAllowedHere() ? process.env.BEACON_GYM_STATUS_FILE || null : null }), gymService)
   registerNetworkSettingHandlers(networkSetting) // Settings → Other computers: the home-network switch, and the restart
   // "Add a phone" (@shared/phone-join): a code with no secret, for any Prometheus Beacon keeps: its address made into a name a phone
   // can reach (this Mac's tailnet, read locally), the node key pinned for it, its name; and, for the one Beacon is on, its bind.
@@ -2343,10 +2450,15 @@ app.whenReady().then(() => {
     // and the switch lands in the main window instead of being bounced back to the closed one.
     showInMain: (sessionId) => {
       showWindow()
+      streamBatcher.flushNow() // a direct send: the frames queued before it go first
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.SESSION_SWITCH, sessionId)
     }
   })
-  registerVoiceHandlers()
+  registerVoiceHandlers({
+    getConnection: () => connection,
+    getCache: () => cache,
+    getSetting: (key) => repo?.getSetting(key) ?? null
+  })
   registerHandsFreeHandlers()
   registerScreenshotHandlers((sender) => (captureWindow && fromCaptureWindow(sender) ? captureWindow.getMediaSourceId() : null))
   // Browser pane: WebContentsViews hosted in main, driven by the user only (@shared/browser-pane).
@@ -2406,14 +2518,16 @@ app.whenReady().then(() => {
   // accept it for a throwaway session id, which Prometheus only does for a folder it can see. The
   // binding is taken back and the folder removed whatever the answer. Proved once per address for
   // as long as Beacon runs; an answer that proves nothing is asked again next time.
-  const hereProof = new Map<string, 'here' | 'tunnel'>()
+  const hereProof = new Map<string, { conn: ConnectionManager; verdict: 'here' | 'tunnel' }>()
   const proveHere = async (): Promise<FolderWhere['verdict']> => {
     const apiBase = repo?.getDefaultGatewayProfile()?.apiBase
     if (!apiBase || !isThisComputer(apiBase)) return 'elsewhere'
-    const known = hereProof.get(apiBase)
-    if (known) return known
     const conn = connection
     if (!conn) return 'unknown'
+    // Good for the connection it was proved on: a new connection to the same address may be to a
+    // Prometheus that has moved (a container, a tunnel), and the proof now also lets git be read.
+    const known = hereProof.get(apiBase)
+    if (known && known.conn === conn) return known.verdict
     let marker: string
     try {
       marker = mkdtempSync(join(realpathSync(tmpdir()), 'beacon-here-'))
@@ -2433,7 +2547,7 @@ app.whenReady().then(() => {
     }
     if (verdict === 'unknown') return 'unknown'
     const kept = verdict === 'here' ? 'here' : 'tunnel'
-    hereProof.set(apiBase, kept)
+    hereProof.set(apiBase, { conn, verdict: kept })
     return kept
   }
   const realHome = (): string => {
@@ -2443,6 +2557,85 @@ app.whenReady().then(() => {
       return app.getPath('home')
     }
   }
+  // What git says about a conversation's work folder (@shared/git-state). The page names a
+  // CONVERSATION; main asks Prometheus which folder that is and reads it only when Prometheus has
+  // been proved to share this disk (the folder Prometheus names is then a path here too). The
+  // reading itself cannot start a program: see git-reader.ts.
+  /** The folder git may be read in for a conversation, with the rule for repository tops, or null:
+   *  Prometheus proved to share this disk, the folder it names for that conversation, and only a
+   *  folder Beacon would let a person choose as a work folder (not the disk, a system folder, the
+   *  whole home, or the hidden folders at its top), whatever set the binding. */
+  const gitFolderFor = async (sessionId: unknown): Promise<{ folder: string; topAllowed: (top: string) => boolean } | null> => {
+    if (typeof sessionId !== 'string' || sessionId.length === 0 || sessionId.length > 200 || sessionId === '.' || sessionId === '..') return null
+    const conn = connection
+    if (!conn) return null
+    if ((await proveHere()) !== 'here') return null
+    let folder: unknown
+    try {
+      folder = ((await conn.getDaemon(`/api/sessions/${encodeURIComponent(sessionId)}/workspace`)) as { workspace?: unknown } | null)?.workspace
+    } catch {
+      return null
+    }
+    // The connection may have been replaced while Prometheus was answering: its folder is not this one's to read.
+    if (conn !== connection || typeof folder !== 'string') return null
+    const home = realHome()
+    if (folderProblem(folder, home) !== '') return null
+    // The repository's top is held to the same rule: its settings can name a folder above this one.
+    return { folder, topAllowed: (top) => folderProblem(top, home) === '' }
+  }
+  const gitAsks = new Map<string, { conn: ConnectionManager | null; answer: Promise<GitRead> }>()
+  handleFromShell(IPC.GIT_READ, async (_e, sessionId: unknown): Promise<GitRead> => {
+    const none: GitRead = { kind: 'none' }
+    if (typeof sessionId !== 'string') return none
+    // One question per conversation at a time, however many rows and panes ask.
+    const conn = connection
+    const going = gitAsks.get(sessionId)
+    if (going && going.conn === conn) return going.answer
+    const answer = (async (): Promise<GitRead> => {
+      const at = await gitFolderFor(sessionId)
+      return at ? readGit(at.folder, process.env, at.topAllowed) : none
+    })().finally(() => {
+      if (gitAsks.get(sessionId)?.answer === answer) gitAsks.delete(sessionId)
+    })
+    gitAsks.set(sessionId, { conn, answer })
+    return answer
+  })
+  // The Git panel: the changed files and commits ahead, and one file's diff. The page names a
+  // conversation and, for a diff, a path; the path is used only if git lists it (git-reader.ts).
+  // The same question asked again while it is being answered (a held key, two windows) is one question.
+  const gitPanelAsks = new Map<string, { conn: ConnectionManager | null; answer: Promise<unknown> }>()
+  const oncePer = <T>(key: string, make: () => Promise<T>): Promise<T> => {
+    const conn = connection
+    const going = gitPanelAsks.get(key)
+    if (going && going.conn === conn) return going.answer as Promise<T>
+    const answer = make().finally(() => {
+      if (gitPanelAsks.get(key)?.answer === answer) gitPanelAsks.delete(key)
+    })
+    gitPanelAsks.set(key, { conn, answer })
+    return answer
+  }
+  // The branch's pull request, through `gh` on this computer (git-pr.ts). Answers are remembered for a minute.
+  handleFromShell(IPC.GIT_PR, async (_e, sessionId: unknown): Promise<GitPrRead> => {
+    if (typeof sessionId !== 'string') return { kind: 'none' }
+    return oncePer(`pr\n${sessionId}`, async (): Promise<GitPrRead> => {
+      const at = await gitFolderFor(sessionId)
+      return at ? readGitPr(at.folder, process.env, at.topAllowed) : { kind: 'none' }
+    })
+  })
+  handleFromShell(IPC.GIT_DETAIL, async (_e, sessionId: unknown): Promise<GitDetail> => {
+    if (typeof sessionId !== 'string') return { kind: 'none' }
+    return oncePer(`detail\n${sessionId}`, async (): Promise<GitDetail> => {
+      const at = await gitFolderFor(sessionId)
+      return at ? readGitDetail(at.folder, process.env, at.topAllowed) : { kind: 'none' }
+    })
+  })
+  handleFromShell(IPC.GIT_DIFF, async (_e, sessionId: unknown, path: unknown, mode: unknown): Promise<GitDiff> => {
+    if (typeof sessionId !== 'string' || typeof path !== 'string' || typeof mode !== 'string') return { kind: 'none' }
+    return oncePer(`diff\n${sessionId}\n${mode}\n${path}`, async (): Promise<GitDiff> => {
+      const at = await gitFolderFor(sessionId)
+      return at ? readGitDiff(at.folder, path, mode, process.env, at.topAllowed) : { kind: 'none' }
+    })
+  })
   handleFromShell(IPC.WORK_FOLDER_WHERE, async (): Promise<FolderWhere> => {
     const verdict = await proveHere()
     return { here: verdict === 'here', verdict, home: realHome() }
@@ -2703,6 +2896,7 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   isQuitting = true
+  streamBatcher.dispose() // frames still buffered go to the windows before they close
   // Terminal pane: the ptys live in main and outlive windows, so quit is the one place they die.
   const shells = killAllTerminals()
   if (shells > 0) console.log(`[terminal] killed ${shells} shell(s) on quit`)

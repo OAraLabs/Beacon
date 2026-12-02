@@ -1,0 +1,69 @@
+{
+  "daemon": "Prometheus PR 700 at 0913521 (pairing PR 4 of 5), run on a Developer-ID-signed python3.12, scratch home",
+  "placeholder_ip": "192.168.1.20",
+  "hello": {
+    "status": 200,
+    "json": {
+      "v": "0.9.6",
+      "name": "Beacon wire check",
+      "agent": "Prometheus",
+      "fp": "71315a2a5cc68f79",
+      "pair": "approve",
+      "tls": false
+    }
+  },
+  "network": {
+    "status": 200,
+    "json": {
+      "mode": "home_network",
+      "bind": "192.168.1.20",
+      "bind_source": "config",
+      "tls": {
+        "enabled": false,
+        "spki_sha256": null
+      },
+      "advertising": true,
+      "advertising_reason": null,
+      "applied": "live",
+      "warnings": [
+        {
+          "code": "plain_http_on_lan",
+          "message": "Home network mode is running over plain HTTP (no TLS): a device's token and everything it sends cross your Wi-Fi unencrypted, and anyone on that network can read them. Use it only on a network you trust. TLS is planned; until then this is an explicit choice (network.allow_plaintext_lan)."
+        }
+      ],
+      "can_change": true
+    }
+  },
+  "network_advertising": {
+    "status": 200,
+    "json": {
+      "mode": "home_network",
+      "bind": "192.168.1.20",
+      "bind_source": "config",
+      "tls": {
+        "enabled": false,
+        "spki_sha256": null
+      },
+      "advertising": true,
+      "advertising_reason": null,
+      "applied": "live",
+      "warnings": [
+        {
+          "code": "plain_http_on_lan",
+          "message": "Home network mode is running over plain HTTP (no TLS): a device's token and everything it sends cross your Wi-Fi unencrypted, and anyone on that network can read them. Use it only on a network you trust. TLS is planned; until then this is an explicit choice (network.allow_plaintext_lan)."
+        }
+      ],
+      "can_change": true
+    }
+  },
+  "zone_lines": [
+    "_prometheus._tcp                                PTR     Beacon\\032wire\\032check._prometheus._tcp",
+    "Beacon\\032wire\\032check._prometheus._tcp        SRV     0 0 62204 prometheus-71315a2a.local. ; Replace with unicast FQDN of target host",
+    "Beacon\\032wire\\032check._prometheus._tcp        TXT     \"v=0.9.6\" \"name=Beacon wire check\" \"agent=Prometheus\" \"fp=71315a2a5cc68f79\" \"pair=approve\" \"tls=0\""
+  ],
+  "browse_lines": [
+    "<time> 2  14 local.               _prometheus._tcp.    Beacon wire check"
+  ],
+  "after_stop_zone_lines": [],
+  "left_running": "none"
+}

@@ -6,6 +6,7 @@
 
 import { SAVED_PROMPTS_KEY } from './saved-prompts'
 import { UI_MODE_KEY } from './ui-mode'
+import { GYM_ADDRESS_KEY } from './gym'
 import { TODAY_SEEN_KEY } from './today'
 import { CREDENTIAL_KIND_KEY } from './model-setup'
 import { DRAFT_PREFIX } from './drafts'
@@ -19,7 +20,9 @@ import { SESSION_PROJECTS_SETTING_KEY, SESSION_UNFILED_SETTING_KEY } from './ses
 import { CHAT_PROJECTS_MIGRATED_KEY, CHAT_PROJECTS_SERVED_KEY } from './chat-projects-view'
 import { SPLIT_LAYOUT_KEY } from './split-panes'
 import { THEME_KEY } from './theme'
+import { THEME_INSTANCE_KEY, THEME_SEEDED_KEY } from './theme-instance'
 import { CLOSE_MODE_KEY, TRAY_HINT_SHOWN_KEY } from './tray-hint'
+import { VOICE_DEVICE_FALLBACK_KEY, VOICE_HANDS_FREE_KEY, VOICE_PTT_KEY } from './voice-prefs'
 
 /** hello's `fp`: the first 16 hex of the SHA-256 of the instance key, which Prometheus never regenerates. */
 export const FP_PATTERN = /^[0-9a-f]{16}$/
@@ -53,12 +56,18 @@ export const PROMETHEUS_SETTING_KEYS: readonly string[] = [
   TODAY_SEEN_KEY, // when Today was last on screen, for this Prometheus's "since you last looked"
   // The facts about that Prometheus's key (layout 3): which kind of credential it is, and the device role it last answered.
   CREDENTIAL_KIND_KEY,
-  'connection.deviceRole' // src/main/index.ts DEVICE_ROLE_KEY
+  'connection.deviceRole', // src/main/index.ts DEVICE_ROLE_KEY
+  THEME_INSTANCE_KEY, // the skin chosen on THIS Prometheus (@shared/theme-instance)
+  // The Voice panel's local choices for THIS Prometheus (@shared/voice-prefs), kept per Prometheus the way the skin is.
+  VOICE_HANDS_FREE_KEY,
+  VOICE_PTT_KEY,
+  VOICE_DEVICE_FALLBACK_KEY
 ]
 
 /** This Beacon's own, whichever Prometheus is open. */
 export const BEACON_SETTING_KEYS: readonly string[] = [
-  THEME_KEY,
+  THEME_KEY, // the skin last worn, whichever Prometheus is open: the paint before one is known, and a new one's start
+  THEME_SEEDED_KEY, // the one-time copy of that skin into each Prometheus's own
   CLOSE_MODE_KEY,
   TRAY_HINT_SHOWN_KEY,
   NOTIFY_PREFS_KEY,
@@ -73,6 +82,8 @@ export const BEACON_SETTING_KEYS: readonly string[] = [
   ONBOARDING_LAN_ASKED_KEY,
   SAVED_PROMPTS_KEY, // saved prompts are the person's, whichever Prometheus they are talking to
   UI_MODE_KEY, // everyday or full: how this person likes Beacon
+  'voice:route', // @shared/speech-route VOICE_ROUTE_KEY: which path voice takes on this Mac (the daemon's speech route, or the legacy bridge)
+  GYM_ADDRESS_KEY, // where the gym's status is: one gym, whichever Prometheus is open
   'daemons:layout', // src/main/cache/daemon-folders.ts LAYOUT_KEY: app.db's own marker that the folders are in place
   'daemons:active' // src/main/cache/daemon-folders.ts ACTIVE_KEY: which Prometheus Beacon connects to at launch
 ]

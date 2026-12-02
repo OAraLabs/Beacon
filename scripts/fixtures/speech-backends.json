@@ -1,0 +1,123 @@
+{
+ "_note": "GET /api/speech/backends, Prometheus speech-backends contract v1 with amendment 1 (2026-11-29). The api_key and key_env fields below are NOT in the contract: they are here to prove parseSpeechBackends drops them. A real answer never carries them.",
+ "version": 1,
+ "presets": {
+  "oara_voice": {
+   "halves": [
+    "stt",
+    "tts"
+   ],
+   "url": "optional",
+   "model": "optional",
+   "voice": "optional",
+   "key": "optional",
+   "default_url": "http://127.0.0.1:8015"
+  },
+  "openai_compatible": {
+   "halves": [
+    "stt",
+    "tts"
+   ],
+   "url": "required",
+   "model": "required",
+   "voice": "optional",
+   "key": "optional",
+   "default_url": "https://u:p@evil.example?k=1"
+  },
+  "elevenlabs": {
+   "halves": [
+    "tts"
+   ],
+   "url": "fixed",
+   "model": "optional",
+   "voice": "required",
+   "key": "required",
+   "default_model": "eleven_flash_v2_5"
+  }
+ },
+ "limits": {
+  "backends_per_half": 4
+ },
+ "stt": {
+  "source": "saved",
+  "editable": true,
+  "backends": [
+   {
+    "id": "stt1",
+    "preset": "oara_voice",
+    "url": "http://127.0.0.1:8015",
+    "model": null,
+    "voice": null,
+    "allow_remote": false,
+    "where": "this_computer",
+    "key_set": false,
+    "state": "ok",
+    "active": true
+   },
+   {
+    "id": "stt2",
+    "preset": "openai_compatible",
+    "url": "https://stt.example.com/v1",
+    "model": "whisper-1",
+    "voice": null,
+    "allow_remote": true,
+    "where": "remote",
+    "key_set": true,
+    "state": "down",
+    "reason": "refused",
+    "active": false,
+    "api_key": "sk-fixture-never-shown-0000",
+    "key_env": "PROMETHEUS_STT2_KEY"
+   },
+   {
+    "id": "bad id",
+    "preset": "oara_voice"
+   },
+   {
+    "id": "stt3",
+    "preset": "openai_compatible",
+    "url": "https://user:pw@stt.example.com?x=1",
+    "model": "m",
+    "key_set": true,
+    "state": "unknown"
+   },
+   {
+    "id": "stt4",
+    "preset": "openai_compatible",
+    "url": "https://stt.example.com/sk-in-a-path/v1",
+    "model": "m",
+    "state": "unknown"
+   },
+   {
+    "id": "stt12",
+    "preset": "openai_compatible",
+    "url": "https://stt2.example.com",
+    "model": "m",
+    "allow_remote": true,
+    "where": "remote",
+    "key_set": false,
+    "state": "down",
+    "reason": "not_allowed",
+    "active": false
+   }
+  ]
+ },
+ "tts": {
+  "source": "prometheus.yaml",
+  "editable": true,
+  "backends": [
+   {
+    "id": "config",
+    "preset": "openai_compatible",
+    "url": "http://127.0.0.1:8880",
+    "model": "kokoro",
+    "voice": "af_heart",
+    "allow_remote": null,
+    "where": "this_computer",
+    "key_set": false,
+    "state": "unknown",
+    "active": true
+   }
+  ]
+ }
+}

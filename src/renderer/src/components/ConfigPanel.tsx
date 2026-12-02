@@ -1,3 +1,4 @@
+import { SoulTab } from './SoulTab'
 import { configTabInMode, configTabVisible } from '@shared/ui-mode'
 import { useUiMode } from '../ui-mode-store'
 import { useCallback, useEffect, useState, type CSSProperties } from 'react'
@@ -34,6 +35,7 @@ import {
   coverageSentence,
   fmtTokens,
   parseUsage,
+  rowSegments,
   usagePath,
   windowNote,
   type BillingMode,
@@ -57,7 +59,7 @@ import { OwnerOnlyNote, useDeviceRole } from './OwnerOnlyNote'
 const CONFIG_TAB_GROUPS: string[][] = (() => {
   const groups = [
     ['models', 'connectors', 'skills', 'profiles', 'grants', 'devices'],
-    ['telemetry', 'usage', 'memory', 'sentinel'],
+    ['telemetry', 'usage', 'memory', 'soul', 'sentinel'],
     ['wiki', 'cron', 'config', 'skin']
   ]
   const placed = new Set(groups.flat())
@@ -693,8 +695,10 @@ function UsageTab({ initial }: { initial: unknown }) {
           ) : (
             u.models.map((m) => {
               const cell = costCell(m)
+              const segments = rowSegments(m)
               return (
-                <div key={m.model || '(unattributed)'} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0', borderBottom: '1px solid var(--c-line)' }}>
+                <div key={m.model || '(unattributed)'} style={{ borderBottom: '1px solid var(--c-line)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0' }}>
                   <span title={m.model || 'no model recorded on these rows'} style={{ flex: 1, minWidth: 0, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {m.model || '(unattributed)'}
                   </span>
@@ -708,7 +712,7 @@ function UsageTab({ initial }: { initial: unknown }) {
                     {fmtTokens(m.outputTokens)} out
                   </span>
                   <span
-                    title={cell.isMoney ? 'metered — billed per token' : m.billingReason}
+                    title={cell.isMoney ? (m.billing === 'mixed' ? 'the metered part only — the split below says the rest' : 'metered — billed per token') : m.billingReason}
                     style={{
                       fontFamily: cell.isMoney ? MONO : 'inherit',
                       fontSize: 11,
@@ -721,6 +725,28 @@ function UsageTab({ initial }: { initial: unknown }) {
                   >
                     {cell.text}
                   </span>
+                </div>
+                {segments.map((seg, i) => {
+                  const sc = costCell(seg)
+                  return (
+                    <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '0 0 5px 14px', fontSize: 11, color: 'var(--c-text-dim)' }}>
+                      <span style={{ flex: 1, minWidth: 0, color: 'var(--c-text-faint)' }}>
+                        └ {seg.runs.toLocaleString()} call{seg.runs === 1 ? '' : 's'}
+                      </span>
+                      <span title={seg.billingReason} style={{ fontSize: 10, padding: '1px 6px', borderRadius: 5, border: '1px solid var(--c-line)', flexShrink: 0 }}>
+                        {BILLING_LABEL[seg.billing]}
+                      </span>
+                      <span style={{ fontFamily: MONO, fontVariantNumeric: 'tabular-nums', minWidth: 64, textAlign: 'right', flexShrink: 0 }}>{fmtTokens(seg.inputTokens)} in</span>
+                      <span style={{ fontFamily: MONO, fontVariantNumeric: 'tabular-nums', minWidth: 58, textAlign: 'right', flexShrink: 0, color: 'var(--c-text-faint)' }}>{fmtTokens(seg.outputTokens)} out</span>
+                      <span
+                        title={sc.isMoney ? 'metered — billed per token' : seg.billingReason}
+                        style={{ fontFamily: sc.isMoney ? MONO : 'inherit', fontStyle: sc.isMoney ? 'normal' : 'italic', color: sc.isMoney ? 'var(--c-text)' : 'var(--c-text-faint)', minWidth: 62, textAlign: 'right', flexShrink: 0 }}
+                      >
+                        {sc.text}
+                      </span>
+                    </div>
+                  )
+                })}
                 </div>
               )
             })
@@ -736,6 +762,7 @@ function TabView({ id, data, reload }: { id: string; data: unknown; reload: () =
   // seed GET is ignored here — the panel renders exactly as it did when it was a rail view.
   if (id === 'devices') return <DevicesPanel />
   if (id === 'skin') return <SkinTab />
+  if (id === 'soul') return <SoulTab />
   switch (id) {
     case 'models':
       return <ModelKeysTab data={data} />

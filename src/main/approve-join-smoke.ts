@@ -320,7 +320,7 @@ assert(!/console\.|writeFile|appendFile|setSetting|localStorage|recordSocketEven
 const indexSrc = strip(readFileSync('src/main/index.ts', 'utf8'))
 assert(/pollMs:\s*pairingPollMs\(process\.env,\s*debuggingAllowedHere\(\)\)/.test(indexSrc), 'main: the setting that turns asking off is read with the build flavour (a release build ignores it)')
 const handler = /connection\.on\('gatewayEvent',\s*\(ev\)\s*=>\s*\{([\s\S]*?)\n  \}\)/.exec(indexSrc)?.[1] ?? ''
-assert(handler.includes('takesFrame') && handler.indexOf('takesFrame') < handler.indexOf('broadcast(IPC.GATEWAY_EVENT') && /takesFrame[^\n]*\n?[^\n]*return/.test(handler), 'main: the gateway event handler gives a pairing frame to the watcher and RETURNS before the activity feed, the notifier or the tool-approval handler can see it')
+assert(handler.includes('takesFrame') && handler.indexOf('takesFrame') < handler.indexOf("streamBatcher.push({ c: 'gw', ev })") && /takesFrame[^\n]*\n?[^\n]*return/.test(handler), 'main: the gateway event handler gives a pairing frame to the watcher and RETURNS before the activity feed, the notifier or the tool-approval handler can see it')
 
 }
 

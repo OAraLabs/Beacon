@@ -634,6 +634,9 @@ export const CONFIG_TABS: ConfigTab[] = [
   // Telemetry is tool calls (tool_calls), Usage is tokens and money (subsystem_runs).
   { id: 'usage', label: 'Usage', path: '/api/usage' },
   { id: 'memory', label: 'Memory', path: '/api/memory/current' },
+  // Soul reads its own route (src/shared/soul.ts): the daemon's statements about the file (missing, a link, too large) are the
+  // content, which a seed GET that drops its error would lose. Pathless like Skin; the tab asks for itself.
+  { id: 'soul', label: 'Soul', path: '' },
   { id: 'sentinel', label: 'Sentinel', path: '/api/sentinel' },
   { id: 'wiki', label: 'Wiki', path: '/api/wiki/stats' },
   { id: 'cron', label: 'Cron', path: '/api/cron' },
@@ -696,6 +699,15 @@ export const STORY_COLUMNS: { id: StoryStatus; label: string }[] = [
   { id: 'blocked', label: 'Blocked' },
   { id: 'done', label: 'Done' }
 ]
+
+/** The line a card shows under its title saying why the story is blocked: only for a story in the Blocked column that
+ *  gives a reason (the phone's rule, BoardRules.blockedLine). A reason left on a story that has since moved on is not
+ *  shown: it no longer describes the story. */
+export function storyBlockedLine(story: Pick<StoryDTO, 'status' | 'blocked_reason'>): string | null {
+  if (story.status !== 'blocked') return null
+  const reason = typeof story.blocked_reason === 'string' ? story.blocked_reason.trim() : ''
+  return reason ? reason : null
+}
 
 /** Bucket stories into the four board columns (caller's order preserved within each). Pure. */
 export function groupStoriesByStatus(stories: StoryDTO[]): Record<StoryStatus, StoryDTO[]> {

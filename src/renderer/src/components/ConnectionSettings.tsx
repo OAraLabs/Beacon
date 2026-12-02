@@ -3,10 +3,10 @@ import { setUiMode, useUiMode } from '../ui-mode-store'
 import { EDIT_ADDRESS_COPY } from '@shared/edit-address'
 import { thisComputer } from '@shared/this-computer'
 import { NOT_ENCRYPTED_NOTICE } from '@shared/plain-lan'
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useDialogFocus } from './useDialogFocus'
 import type { ConnectionTestResult, SaveConnectionSettingsResult, UpdaterStatus } from '@shared/ipc'
-import type { NotifyPrefs } from '@shared/notification-prefs'
+import { silencesApprovals, type NotifyPrefs } from '@shared/notification-prefs'
 import type { CloseMode } from '@shared/tray-hint'
 import { loginItemNote, type LoginItemState } from '@shared/login-item'
 import type { LegalDoc } from '@shared/legal-docs'
@@ -188,6 +188,15 @@ function AboutSection() {
  * for a save reads as broken. */
 function NotificationsSection() {
   const [prefs, setPrefs] = useState<NotifyPrefs | null>(null)
+  /** A change that would silence approval notifications, waiting on its second click: which switch asked. */
+  const [confirming, setConfirming] = useState<'muted' | 'approval' | null>(null)
+  const muteBox = useRef<HTMLInputElement>(null)
+  const approvalBox = useRef<HTMLInputElement>(null)
+  const keepBtn = useRef<HTMLButtonElement>(null)
+  // The confirm takes focus on its safe answer as it opens, so a keyboard or screen-reader user hears it.
+  useEffect(() => {
+    if (confirming) keepBtn.current?.focus()
+  }, [confirming])
   const [closeMode, setCloseMode] = useState<CloseMode | null>(null)
   useEffect(() => {
     const b = window.beacon
@@ -199,9 +208,39 @@ function NotificationsSection() {
   const toggleKind = (kind: keyof NotifyPrefs): void => {
     const b = window.beacon
     if (!b || !prefs) return
+    const next = { ...prefs, [kind]: !prefs[kind] }
+    // Silencing approval notifications (Approvals off, or Mute everything while they are on) is the
+    // one change with a cost you cannot see: the agent then waits on its clock with nothing
+    // interrupting you. One click was enough; now it takes a second (beacon-desktop PR 181 review).
+    if (silencesApprovals(prefs, next)) {
+      setConfirming(kind === 'muted' ? 'muted' : 'approval')
+      return
+    }
     // Optimistically flip, then replace with what main stored — SET parses and sanitizes, so the
     // stored value is canonical even if this local object was somehow not.
-    const next = { ...prefs, [kind]: !prefs[kind] }
+    setConfirming(null)
+    setPrefs(next)
+    void b.notifications.setPrefs(next).then(setPrefs).catch(() => undefined)
+  }
+  /** Back to the switch that asked, so focus never falls out of the dialog when the confirm goes. */
+  const refocus = (which: 'muted' | 'approval'): void => {
+    requestAnimationFrame(() => (which === 'muted' ? muteBox : approvalBox).current?.focus())
+  }
+  const cancelSilence = (): void => {
+    if (!confirming) return
+    const which = confirming
+    setConfirming(null)
+    refocus(which)
+  }
+  const confirmSilence = (): void => {
+    const b = window.beacon
+    if (!b || !confirming || !prefs) return
+    const which = confirming
+    // Worked out again from the prefs as they are NOW, not a copy taken when it asked.
+    const next = { ...prefs, [which]: !prefs[which] }
+    setConfirming(null)
+    refocus(which)
+    if (!silencesApprovals(prefs, next)) return // something else already silenced or changed it: nothing to confirm
     setPrefs(next)
     void b.notifications.setPrefs(next).then(setPrefs).catch(() => undefined)
   }
@@ -213,6 +252,40 @@ function NotificationsSection() {
   }
 
   const row: CSSProperties = { display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 12, color: 'var(--c-text)' }
+  const muting = confirming === 'muted'
+  const confirmBox = (
+    <div
+      data-confirm="silence-approvals"
+      data-esc-local
+      role="alertdialog"
+      aria-labelledby="silence-approvals-q"
+      aria-describedby="silence-approvals-why"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation()
+          cancelSilence()
+        }
+      }}
+      style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px', border: '1px solid var(--c-line)', borderRadius: 6 }}
+    >
+      <span id="silence-approvals-q" style={{ fontSize: 12, color: 'var(--c-text)' }}>
+        {muting ? 'Mute everything, approvals included?' : 'Turn off approval notifications?'}
+      </span>
+      <span id="silence-approvals-why" style={{ fontSize: 11, color: 'var(--c-text-dim)', lineHeight: 1.35 }}>
+        An approval means the agent has stopped and is waiting for you, and it gives up on its own after a few minutes.
+        You will not be interrupted. Where your desktop shows Beacon&apos;s tray icon, it still wears a dot while one is
+        waiting (and on Windows, so does the taskbar button).
+      </span>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button style={btn(true)} data-confirm-action="apply" onClick={confirmSilence}>
+          {muting ? 'Mute everything' : 'Turn off'}
+        </button>
+        <button ref={keepBtn} style={btn(false)} data-confirm-action="cancel" onClick={cancelSilence}>
+          Keep approvals on
+        </button>
+      </div>
+    </div>
+  )
   const hint: CSSProperties = { fontSize: 11, color: 'var(--c-text-dim)', lineHeight: 1.35 }
   if (!prefs || !closeMode) return null
 
@@ -226,12 +299,13 @@ function NotificationsSection() {
     <div style={{ borderTop: '1px solid var(--c-line)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--c-text-dim)' }}>Notifications</div>
       <label style={{ ...row, cursor: 'pointer' }}>
-        <input type="checkbox" checked={prefs.muted} onChange={() => toggleKind('muted')} />
+        <input ref={muteBox} type="checkbox" checked={prefs.muted} onChange={() => toggleKind('muted')} />
         <span>
           Mute everything
           <div style={hint}>Do not disturb — suppresses ALL notifications, including approvals.</div>
         </span>
       </label>
+      {confirming === 'muted' ? confirmBox : null}
       <div
         style={{
           display: 'flex',
@@ -242,13 +316,24 @@ function NotificationsSection() {
         }}
       >
         {kinds.map((k) => (
-          <label key={k.key} style={{ ...row, cursor: 'pointer' }}>
-            <input type="checkbox" checked={prefs[k.key]} onChange={() => toggleKind(k.key)} />
-            <span>
-              {k.label}
-              <div style={hint}>{k.note}</div>
-            </span>
-          </label>
+          <Fragment key={k.key}>
+            <label style={{ ...row, cursor: prefs.muted ? 'default' : 'pointer' }}>
+              {/* Disabled while muted, not just dimmed: otherwise the keyboard could turn Approvals off under the mute with no
+                  confirm (nothing audible changes then), and unmuting later would leave approvals silent for good. */}
+              <input
+                ref={k.key === 'approval' ? approvalBox : undefined}
+                type="checkbox"
+                checked={prefs[k.key]}
+                disabled={prefs.muted}
+                onChange={() => toggleKind(k.key)}
+              />
+              <span>
+                {k.label}
+                <div style={hint}>{k.note}</div>
+              </span>
+            </label>
+            {k.key === 'approval' && confirming === 'approval' ? confirmBox : null}
+          </Fragment>
         ))}
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>

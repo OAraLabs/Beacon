@@ -28,6 +28,7 @@ export interface DaemonFolder {
 export type BeaconStore = Pick<
   CacheRepo,
   | 'getSetting'
+  | 'getSettings'
   | 'setSetting'
   | 'deleteSessionSettings'
   | 'pruneSessionSettings'
@@ -402,6 +403,21 @@ export class DaemonFolders implements BeaconStore {
 
   getSetting(key: string): string | null {
     return this.storeFor(key)?.getSetting(key) ?? null
+  }
+  /** getSetting for many keys at once: each key is read where getSetting would read it (app.db or the open
+   *  Prometheus's folder), one query per store. A key with no store open is absent, as getSetting says null. */
+  getSettings(keys: readonly string[]): Record<string, string> {
+    const byStore = new Map<CacheRepo, string[]>()
+    for (const key of keys) {
+      const store = this.storeFor(key)
+      if (!store) continue
+      const list = byStore.get(store)
+      if (list) list.push(key)
+      else byStore.set(store, [key])
+    }
+    const out: Record<string, string> = {}
+    for (const [store, list] of byStore) Object.assign(out, store.getSettings(list))
+    return out
   }
   setSetting(key: string, value: string): void {
     this.storeFor(key)?.setSetting(key, value)

@@ -1,6 +1,8 @@
+import { parseFolderChange, type FolderChange } from '@shared/theme-instance'
 import type { ApprovalSurface } from '@shared/approval-critical'
 import { contextBridge, ipcRenderer } from 'electron'
 import { IPC } from '@shared/ipc'
+import { deliverBatch, type StreamItem } from '@shared/frame-batch'
 import type { DiscoveryUpdate } from '@shared/discovery'
 import type { VoiceStreamEvent } from '@shared/voice-stream'
 import type { VadClientEvent } from '@shared/hands-free'
@@ -30,6 +32,18 @@ import { BROWSER_IPC, type BrowserState, type ChromeKey, type FindRequest, type 
 
 // The ONLY bridge between the sandboxed renderer and Node. Every method maps to one
 // allowlisted channel (spec §3.5); there is no general-purpose Node exposure.
+// The daemon's frames arrive coalesced (@shared/frame-batch): one message per window holding chat
+// and gateway frames in arrival order. ONE listener walks it item by item and hands each frame to
+// its subscribers, so every subscriber sees the same frames in the same order as when each frame was
+// its own message, and the renderer folds a whole window in one task (one React render, not one per
+// frame). A Set per kind, not a listener per subscriber: two listeners would each walk the whole
+// batch and put every chat frame ahead of every gateway frame of the same window.
+const chatSubs = new Set<(f: ChatStreamFrame) => void>()
+const gwSubs = new Set<(ev: GatewayEvent) => void>()
+ipcRenderer.on(IPC.STREAM_BATCH, (_e: Electron.IpcRendererEvent, items: StreamItem[]) =>
+  deliverBatch(items, chatSubs, gwSubs, (err) => queueMicrotask(() => { throw err }))
+)
+
 const api: BeaconBridge = {
   platform: process.platform,
   connection: {
@@ -46,8 +60,8 @@ const api: BeaconBridge = {
       ipcRenderer.on(IPC.OPEN_SETTINGS, listener)
       return () => ipcRenderer.removeListener(IPC.OPEN_SETTINGS, listener)
     },
-    onFolderChanged: (cb: () => void) => {
-      const listener = (): void => cb()
+    onFolderChanged: (cb: (change: FolderChange) => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, change: unknown): void => cb(parseFolderChange(change))
       ipcRenderer.on(IPC.CACHE_FOLDER_CHANGED, listener)
       return () => ipcRenderer.removeListener(IPC.CACHE_FOLDER_CHANGED, listener)
     },
@@ -71,9 +85,8 @@ const api: BeaconBridge = {
     upload: (req: ChatUploadRequest) => ipcRenderer.invoke(IPC.CHAT_UPLOAD, req),
     interrupt: (sessionId: string) => ipcRenderer.invoke(IPC.CHAT_INTERRUPT, sessionId),
     onStream: (cb: (f: ChatStreamFrame) => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, f: ChatStreamFrame): void => cb(f)
-      ipcRenderer.on(IPC.CHAT_STREAM, listener)
-      return () => ipcRenderer.removeListener(IPC.CHAT_STREAM, listener)
+      chatSubs.add(cb)
+      return () => void chatSubs.delete(cb)
     }
   },
   computer: {
@@ -99,6 +112,7 @@ const api: BeaconBridge = {
   },
   settings: {
     get: (key: string) => ipcRenderer.invoke(IPC.SETTINGS_GET, key),
+    getMany: (keys: string[]) => ipcRenderer.invoke(IPC.SETTINGS_GET_MANY, keys),
     set: (key: string, value: string) => ipcRenderer.invoke(IPC.SETTINGS_SET, { key, value })
   },
   notifications: {
@@ -135,7 +149,10 @@ const api: BeaconBridge = {
     },
     dictate: (audioBase64: string) => ipcRenderer.invoke(IPC.VOICE_DICTATE, { audioBase64 }),
     configured: () => ipcRenderer.invoke(IPC.VOICE_CONFIGURED),
-    preflight: () => ipcRenderer.invoke(IPC.VOICE_PREFLIGHT)
+    preflight: () => ipcRenderer.invoke(IPC.VOICE_PREFLIGHT),
+    preview: () => ipcRenderer.invoke(IPC.VOICE_PREVIEW),
+    route: () => ipcRenderer.invoke(IPC.VOICE_ROUTE_GET),
+    putBackends: (args) => ipcRenderer.invoke(IPC.SPEECH_BACKENDS_PUT, args)
   },
   vad: {
     start: () => ipcRenderer.invoke(IPC.VAD_START),
@@ -150,9 +167,8 @@ const api: BeaconBridge = {
   },
   events: {
     onGateway: (cb: (ev: GatewayEvent) => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, ev: GatewayEvent): void => cb(ev)
-      ipcRenderer.on(IPC.GATEWAY_EVENT, listener)
-      return () => ipcRenderer.removeListener(IPC.GATEWAY_EVENT, listener)
+      gwSubs.add(cb)
+      return () => void gwSubs.delete(cb)
     },
     recent: (limit?: number) => ipcRenderer.invoke(IPC.EVENTS_RECENT, limit)
   },
@@ -251,6 +267,12 @@ const api: BeaconBridge = {
       return () => ipcRenderer.removeListener(IPC.PATHA_INSTALL_UPDATE, handler)
     },
     openLoginItems: () => ipcRenderer.invoke(IPC.PATHA_OPEN_LOGIN_ITEMS)
+  },
+  git: {
+    read: (sessionId: string) => ipcRenderer.invoke(IPC.GIT_READ, sessionId),
+    pr: (sessionId: string) => ipcRenderer.invoke(IPC.GIT_PR, sessionId),
+    detail: (sessionId: string) => ipcRenderer.invoke(IPC.GIT_DETAIL, sessionId),
+    diff: (sessionId: string, path: string, mode: 'staged' | 'unstaged' | 'untracked') => ipcRenderer.invoke(IPC.GIT_DIFF, sessionId, path, mode)
   },
   workFolder: {
     where: () => ipcRenderer.invoke(IPC.WORK_FOLDER_WHERE),
@@ -371,6 +393,12 @@ const api: BeaconBridge = {
   loginItem: {
     get: () => ipcRenderer.invoke(IPC.LOGIN_ITEM_GET),
     set: (openAtLogin: boolean) => ipcRenderer.invoke(IPC.LOGIN_ITEM_SET, openAtLogin)
+  },
+  gym: {
+    read: () => ipcRenderer.invoke(IPC.GYM_READ),
+    settings: () => ipcRenderer.invoke(IPC.GYM_SETTINGS_GET),
+    setAddress: (raw: string) => ipcRenderer.invoke(IPC.GYM_ADDRESS_SET, raw),
+    setToken: (raw: string) => ipcRenderer.invoke(IPC.GYM_TOKEN_SET, raw)
   },
   network: {
     get: () => ipcRenderer.invoke(IPC.NETWORK_GET),

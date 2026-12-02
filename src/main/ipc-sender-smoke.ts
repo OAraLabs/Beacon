@@ -23,7 +23,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { checkIpcSenders, lex, OPEN_CHANNELS, type Report, type SourceFile } from './ipc-sender-invariant'
 
-const EXPECTED_CHECKS = 59
+const EXPECTED_CHECKS = 61
 let checks = 0
 let failures = 0
 let reported = false
@@ -167,21 +167,22 @@ const files: SourceFile[] = walk(MAIN).map((p) => ({ path: relative(ROOT, p).spl
  *  smoke knows it read the tree the way you think it did, and a new FILE here is a new IPC surface
  *  someone should look at. */
 const REGISTRATIONS: Record<string, { helper: number; raw: number }> = {
-  'src/main/ipc.ts': { helper: 40, raw: 0 },
-  'src/main/index.ts': { helper: 32, raw: 0 },
+  'src/main/ipc.ts': { helper: 41, raw: 0 },
+  'src/main/index.ts': { helper: 36, raw: 0 },
   'src/main/integrations-ipc.ts': { helper: 6, raw: 0 },
   'src/main/loop-ipc.ts': { helper: 5, raw: 0 },
   'src/main/discovery-ipc.ts': { helper: 4, raw: 0 },
   'src/main/path-a-ipc.ts': { helper: 6, raw: 0 },
   'src/main/join-ipc.ts': { helper: 6, raw: 0 },
   'src/main/network-setting-ipc.ts': { helper: 3, raw: 0 },
+  'src/main/gym-ipc.ts': { helper: 4, raw: 0 },
   'src/main/main-model-ipc.ts': { helper: 5, raw: 0 },
   'src/main/owner-promotion-ipc.ts': { helper: 1, raw: 0 },
   'src/main/chat-projects-ipc.ts': { helper: 3, raw: 0 },
   'src/main/pair-pin-ipc.ts': { helper: 1, raw: 0 },
   'src/main/model-setup-ipc.ts': { helper: 4, raw: 0 },
   'src/main/screenshot-ipc.ts': { helper: 3, raw: 0 },
-  'src/main/voice.ts': { helper: 5, raw: 0 },
+  'src/main/voice.ts': { helper: 8, raw: 0 },
   'src/main/vad-client.ts': { helper: 4, raw: 0 },
   'src/main/session-window-ipc.ts': { helper: 4, raw: 0 },
   // raw, each handler's first call is paneHost (isShellSender + the pane's two host windows)

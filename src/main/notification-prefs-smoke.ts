@@ -12,6 +12,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { stripComments } from './browser-invariant'
 import {
   DEFAULT_NOTIFY_PREFS,
   NOTIFY_PREF_KINDS,
@@ -70,7 +71,8 @@ assert(notifyAllowed(noApproval, 'approval') === false && notifyAllowed(noApprov
 
 console.log('\n[smoke] === main wires the model at every notification site ===')
 {
-  const mainSrc = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
+  // Comments stripped: a comment that NAMES a call is not the call (beacon-desktop PR 181 review). Match code only.
+  const mainSrc = stripComments(readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8'))
   assert(mainSrc.includes(`notifyAllowed(notifyPrefs, 'task')`), 'the task-completion notify is gated')
   assert(mainSrc.includes(`notifyAllowed(notifyPrefs, 'reply')`), 'the chat-reply notify is gated')
   assert(mainSrc.includes(`notifyAllowed(notifyPrefs, 'error')`), 'the disconnection notify is gated')

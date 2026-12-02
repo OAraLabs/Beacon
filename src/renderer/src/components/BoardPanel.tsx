@@ -6,6 +6,7 @@ import {
   isAuthError,
   nextStoryPosition,
   asList,
+  storyBlockedLine,
   type ProjectDTO,
   type StoryDTO,
   type StoryStatus,
@@ -123,6 +124,11 @@ function Card({
           ) : null}
         </div>
         <div style={{ fontSize: 13, color: 'var(--c-text)', lineHeight: 1.35 }}>{story.title}</div>
+        {storyBlockedLine(story) ? (
+          <div data-testid="story-blocked-reason" title="Why it is blocked" style={{ fontSize: 12, color: 'var(--c-err)', lineHeight: 1.35, marginTop: 4, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+            {storyBlockedLine(story)}
+          </div>
+        ) : null}
         {story.labels.length ? (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 5 }}>
             {story.labels.map((l) => (

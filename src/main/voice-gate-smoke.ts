@@ -34,7 +34,7 @@ import { checkOaraBridge } from './oara-check'
 import { VadClient } from './vad-socket'
 import type { VadClientEvent } from '@shared/hands-free'
 
-const EXPECTED_CHECKS = 39
+const EXPECTED_CHECKS = 40
 let checks = 0
 let failures = 0
 function check(ok: boolean, what: string, detail = ''): void {
@@ -103,7 +103,11 @@ async function main(): Promise<void> {
   const voiceSrc = code(readFileSync(join(process.cwd(), 'src/main/voice.ts'), 'utf8'))
   const resolveBody = voiceSrc.slice(voiceSrc.indexOf('export function resolveOaraEndpoint'), voiceSrc.indexOf('export function registerVoiceHandlers'))
   check(/oaraEntry\(registry\(\)\)/.test(resolveBody) && /throw new Error\(VOICE_NOT_CONNECTED\)/.test(resolveBody), "main's refusal (resolveOaraEndpoint) decides with oaraEntry")
-  check(/handleFromShell\(IPC\.VOICE_CONFIGURED,[^\n]*oaraEntry\(registry\(\)\) !== null/.test(voiceSrc), "the renderer's visibility answer (VOICE_CONFIGURED) decides with the same oaraEntry")
+  // The visibility answer has two arms now (feat/voice-speech-route): the speech route answers
+  // from the daemon connection, the legacy bridge from the SAME oaraEntry predicate. The bridge
+  // arm must still decide with oaraEntry — one predicate, never a second copy of the id test.
+  check(/handleFromShell\(IPC\.VOICE_CONFIGURED,[^\n]*oaraEntry\(registry\(\)\) !== null/.test(voiceSrc), "the renderer's visibility answer (VOICE_CONFIGURED) decides the bridge arm with the same oaraEntry")
+  check(/voiceRoute\(deps\) === 'prometheus'/.test(voiceSrc), '…and the speech-route arm is chosen by the one route flag')
   check(!/\.id === ['"]oara['"]/.test(voiceSrc), 'main has no second copy of the id test')
 
   // ── 2a. the bridge check (HTTP), BEFORE the mic ──────────────────────────────────────────────

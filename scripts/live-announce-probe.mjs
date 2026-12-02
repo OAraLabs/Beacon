@@ -132,9 +132,10 @@ check(opened, `opened the seeded session by clicking its sidebar row (ChatShell 
 const liveText = () =>
   P.evaluate(`(() => { const r = document.querySelector('div.sr-only[aria-live="polite"][aria-atomic="true"]'); return r ? r.textContent : null })()`)
 // Push a frame over the SHIPPED channel — the same webContents.send main's broadcast() uses, so this
-// is the real path into the reducer, not a copy of it.
+// is the real path into the reducer, not a copy of it. Frames travel coalesced (@shared/frame-batch):
+// a stream:batch message carries an array of tagged items, so one frame is a batch of one.
 const pushFrame = (frame) =>
-  M.evaluate(`globalThis.__electron.BrowserWindow.getAllWindows().forEach(w => w.webContents.send('chat:stream', ${JSON.stringify(frame)})); true`)
+  M.evaluate(`globalThis.__electron.BrowserWindow.getAllWindows().forEach(w => w.webContents.send('stream:batch', [{ c: 'chat', f: ${JSON.stringify(frame)} }])); true`)
 
 section('opening a session does NOT recite its backlog')
 {

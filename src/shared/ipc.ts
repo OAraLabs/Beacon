@@ -32,6 +32,7 @@ export const IPC = {
   HISTORY_BACKFILL: 'history:backfill', // renderer -> main: re-pull a session from rowid 0 (jump-to-search-hit)
   OUTBOX_STATUS: 'outbox:status',
   SETTINGS_GET: 'settings:get',
+  SETTINGS_GET_MANY: 'settings:get-many', // keys[] -> { key: value }, absent keys omitted (@shared/settings-batch)
   SETTINGS_SET: 'settings:set',
   GATEWAY_PROFILES: 'gateway:profiles',
   SETUP_STATUS: 'setup:status', // renderer -> main: is this first-run? + current address
@@ -79,6 +80,10 @@ export const IPC = {
   WINDOW_RELOAD: 'window:reload',
   APPROVALS_NEW: 'approvals:new', // renderer -> main (send): NEW pending requests (from poll) → main decides notification. Main is the ONE notification authority (push frames feed the same path) — one dedupe set, one request gets one notification.
   CAPTURE_OPEN_MAIN: 'capture:open-main', // renderer -> main (send): quick-capture → open main on a session
+  GIT_PR: 'git:pr', // renderer -> main: the pull request for a conversation's branch, through gh on this computer
+  GIT_DETAIL: 'git:detail', // renderer -> main: the changed files and commits ahead in a conversation's work folder
+  GIT_DIFF: 'git:diff', // renderer -> main: one changed file's diff (the path is used only if git lists it)
+  GIT_READ: 'git:read', // renderer -> main: what git says about a conversation's work folder, when Prometheus shares this disk (@shared/git-state)
   WORK_FOLDER_WHERE: 'work-folder:where', // renderer -> main: is Prometheus on this computer, and this computer's home folder
   WORK_FOLDER_PICK: 'work-folder:pick', // renderer -> main: the system folder picker, offered only when Prometheus is on this computer
   // Files handed to Beacon by the system (@shared/os-entry). An offer is a list of names; nothing is
@@ -117,6 +122,9 @@ export const IPC = {
   VOICE_TURN: 'voice:turn', // renderer -> main: one spoken turn — pcm16 base64 → POST /bridge/voice via the oara integration entry (main owns base URL + bearer)
   VOICE_TURN_STREAM: 'voice:turn-stream', // renderer -> main: one spoken turn over POST /bridge/voice/stream (NDJSON) — main forwards each line as VOICE_STREAM_EVENT and resolves with the `done` envelope; falls back to /bridge/voice on 404 (older middleware)
   VOICE_STREAM_EVENT: 'voice:stream-event', // main -> renderer: one VoiceStreamEvent (transcript | segment | done | fallback) as it arrives
+  VOICE_PREVIEW: 'voice:preview', // renderer -> main: the Voice panel's preview — one sentence through POST /api/speech/speak, the joined WAV back as base64 (speech route only)
+  SPEECH_BACKENDS_PUT: 'speech:backends-put', // renderer -> main: save one half's speech engines (the whole list, in order) — a key's one path to the daemon; answers the engines (key_set only), or the refusal with every key scrubbed out
+  VOICE_ROUTE_GET: 'voice:route-get', // renderer -> main: which path voice takes ('prometheus' | 'bridge') — the retirement flag, read from the settings KV
   VAD_START: 'vad:start', // renderer -> main: open the VAD WebSocket (ws://<oara-host>:8011/vad/stream?token=…) — main holds the token
   VAD_STOP: 'vad:stop', // renderer -> main: close it
   VAD_RESET: 'vad:reset', // renderer -> main: {"type":"reset"} — drop the service's half-heard utterance (e.g. after a barge-in)
@@ -156,8 +164,11 @@ export const IPC = {
   IDENTITY_TRUST_NEW_KEY: 'identity:trust-new-key', // renderer -> main: the person confirms the connected Prometheus moved to new hardware (docs/MULTI-PROMETHEUS.md §8)
   CONNECTION_TEST: 'connection:test', // renderer -> main: GET /api/status with form values, WITHOUT saving
   // main -> renderer (webContents.send / on)
-  CHAT_STREAM: 'chat:stream',
-  GATEWAY_EVENT: 'gateway:event', // main -> renderer: every non-chat daemon frame → the panels' store
+  // main -> renderer: the daemon's frames, COALESCED (@shared/frame-batch). Each message is an array
+  // of StreamItem, chat frames and gateway frames in one queue in arrival order, one message per
+  // ~50 ms window (an approval flushes at once). The preload fans it out per item to chat.onStream
+  // (chat frames) and events.onGateway (every non-chat daemon frame → the panels' store).
+  STREAM_BATCH: 'stream:batch',
   CONNECTION_STATUS_CHANGED: 'connection:status:changed',
   SESSION_SWITCH: 'session:switch', // main -> renderer: focus + switch (notification click)
   // Session windows (@shared/session-windows): a conversation popped out into its own OS window.
@@ -189,6 +200,11 @@ export const IPC = {
   LOGIN_ITEM_SET: 'login-item:set', // renderer -> main: register/unregister, return the OS readback
   // Settings → Other computers (@shared/network-setting): the connected Prometheus's home-network switch (its GET/PUT
   // /api/network) and its restart. Main holds the credential and the address; the page only says on, off, or restart.
+  // Activity › Gym (@shared/gym): a read-only view of a fine-tuning gym's status. Main makes the request (Tailscale only) and parses it.
+  GYM_READ: 'gym:read', // renderer -> main: the gym's status, or why there is none
+  GYM_SETTINGS_GET: 'gym:settings:get', // renderer -> main: the saved address, and whether a token is kept (never the token)
+  GYM_ADDRESS_SET: 'gym:address:set', // renderer -> main: keep an address ('' forgets it); answers what was kept, or the refusal
+  GYM_TOKEN_SET: 'gym:token:set', // renderer -> main: keep this computer's token for the gym ('' forgets it); answers only whether it was kept
   NETWORK_GET: 'network:get', // renderer -> main: the setting as Prometheus reports it, or why there is no section
   NETWORK_SET: 'network:set', // renderer -> main: save on/off, return the setting read back (or the refusal)
   NETWORK_RESTART: 'network:restart', // renderer -> main: restart Prometheus and wait for it to come back as the same computer
@@ -298,6 +314,9 @@ export interface ConnectionStatus {
    *  (@shared/approval-push). `false`: it said what it does and that is not among it (an older Prometheus). Absent: it has not
    *  said yet, which lasts a few seconds at most after connecting. */
   approvalCritical?: boolean
+  /** Whether this Prometheus said, in its latest `subscribed` reply, that it reads git for a conversation's work folder (`git/1`,
+   *  @shared/git-daemon). Absent until it has said; `false` for an older Prometheus. */
+  gitStatus?: boolean
   /** Owner of this Prometheus, or an approved device that may only chat (src/shared/device-role.ts), from GET /api/devices after each
    *  connect, and remembered for this address and key from the last answer. Absent until known; Beacon then shows everything. */
   role?: import('./device-role').DeviceRole
@@ -859,7 +878,8 @@ export interface BeaconBridge {
     onOpenSettings(cb: () => void): Unsubscribe
     /** Main opened another Prometheus's cache folder (hello named a different one at this address): everything on screen came from
      *  the old one, so the app remounts. */
-    onFolderChanged(cb: () => void): Unsubscribe
+    /** Another Prometheus's folder is open now. `change` says that one's skin and whether the OS is dark (@shared/theme-instance), so the window can wear it as it remounts. */
+    onFolderChanged(cb: (change: import('./theme-instance').FolderChange) => void): Unsubscribe
     /** Manual retry: drop + redial the WS now (resets the backoff clock). No-op before setup. */
     reconnect(): Promise<void>
     /** "It moved — trust the new key": pin the node key the Prometheus just signed with under its pinned instance_id, and connect. False
@@ -926,6 +946,9 @@ export interface BeaconBridge {
   }
   settings: {
     get(key: string): Promise<string | null>
+    /** Many keys in one round trip. Keys with no stored row are OMITTED (read `?? null`, get's answer).
+     *  main throws on anything but a string[] of at most 5000. */
+    getMany(keys: string[]): Promise<Record<string, string>>
     set(key: string, value: string): Promise<void>
   }
   /** Notification preferences + the ✕-button behavior (@shared/notification-prefs, @shared/tray-hint).
@@ -977,11 +1000,25 @@ export interface BeaconBridge {
     /** DICTATION (B6): pcm16 base64 → main POSTs /bridge/transcribe. STT only — no session, no
      * turn, nothing sent. The renderer maps it via parseDictationOutcome and appends to the draft. */
     dictate(audioBase64: string): Promise<import('@shared/dictation').BridgeTranscribeResponse>
-    /** True when the oara integration is configured (present and enabled). No network: without it
-     *  the voice controls are not rendered at all. */
+    /** True when voice is available on the active route: the daemon connection on the speech
+     *  route, the oara integration (present and enabled) on the legacy bridge. No network. */
     configured(): Promise<boolean>
-    /** Checks the bridge answers; rejects with the named reason. Called before the mic, never after. */
+    /** Checks the active voice path answers; rejects with the named reason. Called before the mic, never after. */
     preflight(): Promise<boolean>
+    /** The Voice panel's preview: one sentence spoken by the daemon's CURRENT voice settings.
+     *  Speech-route only; the joined WAV comes back as base64 for an <audio> element. */
+    preview(): Promise<{ ok: true; audioBase64: string } | { ok: false; error: string }>
+    /** Which path voice takes: 'prometheus' (the speech route, default) or 'bridge' (the legacy
+     *  direct path, kept until the old voice stack is retired). Hands-free needs the oara entry
+     *  either way — its listener is the integration's. */
+    route(): Promise<import('@shared/speech-route').VoiceRoute>
+    /** Save one half's speech engines: the whole list, in fallback order (PUT /api/speech/backends). A key goes to main
+     *  once and is never handed back: the answer is the engines as the panel draws them, or the refusal in words with
+     *  every key taken out. */
+    putBackends(args: { half: import('@shared/speech-route').SpeechHalf; backends: import('@shared/speech-route').BackendEntry[] }): Promise<
+      | { ok: true; backends: import('@shared/speech-route').SpeechBackendsView | null }
+      | { ok: false; error: string; code: string | null; status: number | null }
+    >
   }
   /** Hands-free mode (item 8): main owns the VAD WebSocket (token in the URL); the renderer streams
    * 16 kHz float32 chunks and receives speech_start / speech_end{audio} events. */
@@ -1131,6 +1168,18 @@ export interface BeaconBridge {
   }
   /** A conversation's working folder, chosen on this computer (@shared/work-folder). Main decides
    *  whether Prometheus is here; the page never tells it. */
+  /** What git says about a conversation's work folder (@shared/git-state). Main finds the folder
+   *  itself, from Prometheus, and reads it only when Prometheus shares this computer's disk: the
+   *  page names a conversation, never a path. `{ kind: 'none' }` whenever there is nothing to show. */
+  git: {
+    read(sessionId: string): Promise<import('./git-state').GitRead>
+    /** The pull request for the branch, through `gh` on this computer; none without gh, a GitHub remote or a pushed branch. */
+    pr(sessionId: string): Promise<import('./git-pr').GitPrRead>
+    /** The changed files and the commits not yet upstream. */
+    detail(sessionId: string): Promise<import('./git-state').GitDetail>
+    /** One changed file's diff. `path` must be one `detail` listed; anything else is `{ kind: 'none' }`. */
+    diff(sessionId: string, path: string, mode: import('./git-state').GitDiffMode): Promise<import('./git-state').GitDiff>
+  }
   workFolder: {
     where(): Promise<import('./work-folder').FolderWhere>
     /** Opens the system folder picker. 'not-here' when Prometheus is on another computer: no picker is shown. */
@@ -1224,6 +1273,14 @@ export interface BeaconBridge {
   /** Launch at login (@shared/login-item). GET reads live from the OS; SET returns the OS readback.
    *  `supported:false` (Linux, or an unpackaged build) means the switch cannot be honoured and
    *  `reason` says why — the UI renders it disabled rather than as a control that silently no-ops. */
+  /** Activity › Gym (@shared/gym). Read-only: nothing here changes anything on the gym. */
+  gym: {
+    read(): Promise<import('./gym').GymRead>
+    settings(): Promise<import('./gym').GymSettings>
+    setAddress(raw: string): Promise<{ ok: true; url: string; host: string } | { ok: false; reason: string }>
+    /** One way: the token can be given, never read back. */
+    setToken(raw: string): Promise<{ ok: true } | { ok: false; reason: string }>
+  }
   loginItem: {
     get(): Promise<import('./login-item').LoginItemState>
     set(openAtLogin: boolean): Promise<import('./login-item').LoginItemState>

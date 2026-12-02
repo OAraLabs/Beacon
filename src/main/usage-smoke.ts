@@ -19,7 +19,8 @@ import {
   coverageSentence,
   fmtTokens,
   fmtUsd,
-  parseUsage
+  parseUsage,
+  rowSegments
 } from '@shared/usage'
 import { CONFIG_TABS, isAllowedDaemonPath } from '@shared/daemon-api'
 
@@ -151,6 +152,34 @@ const tab = CONFIG_TABS.find((t) => t.id === 'usage')
 assert(tab !== undefined, 'usage is a Config tab')
 assert(tab?.path === '/api/usage', `pointed at the right endpoint (${tab?.path})`)
 assert(CONFIG_TABS.filter((t) => t.id === 'usage').length === 1, 'registered exactly once')
+
+console.log('[smoke] === 9. a model paid for two ways (billing: mixed + billing_breakdown) ===')
+// Shape from Prometheus main's /api/usage (server.py: one row per model; a model whose tokens were
+// not all paid the same way says "mixed" and carries the split; the row's cost is the metered part).
+const MIXED = parseUsage({
+  totals: { runs: 30, input_tokens: 3_000_000, output_tokens: 30_000, cost_usd: 1.2, cost_covers_input_tokens: 1_000_000, cost_covers_share: 0.333 },
+  coverage: { subscription: { models: 1, input_tokens: 2_000_000, output_tokens: 20_000 }, metered: { models: 1, input_tokens: 1_000_000, output_tokens: 10_000 } },
+  models: [
+    { model: 'glm-4.6', billing: 'mixed', billing_reason: '2 billing periods: metered, subscription', runs: 30, input_tokens: 3_000_000, output_tokens: 30_000, cached_input_tokens: null, cost_usd: 1.2,
+      billing_breakdown: [
+        { billing: 'subscription', billing_source: 'recorded', billing_reason: 'flat plan', runs: 20, input_tokens: 2_000_000, output_tokens: 20_000, cost_usd: null },
+        { billing: 'metered', billing_source: 'recorded', billing_reason: 'priced per token', runs: 10, input_tokens: 1_000_000, output_tokens: 10_000, cost_usd: 1.2 }
+      ] },
+    { model: 'qwen3.8-max', billing: 'subscription', billing_reason: 'flat plan', runs: 1, input_tokens: 10, output_tokens: 1, cost_usd: null,
+      billing_breakdown: [{ billing: 'subscription', billing_reason: 'flat plan', runs: 1, input_tokens: 10, output_tokens: 1, cost_usd: null }] }
+  ]
+})
+const glm = MIXED.models[0]
+assert(glm.billing === 'mixed' && BILLING_LABEL.mixed === 'mixed', 'a mixed row reads as mixed, not unknown')
+assert(rowSegments(glm).length === 2 && rowSegments(glm).map((x) => x.billing).join() === 'subscription,metered', 'its split comes through, in the daemon\'s order')
+assert(rowSegments(glm)[0].costUsd === null && costCell(rowSegments(glm)[0]).text === 'on a plan', 'the plan period keeps null — "on a plan", never $0.00')
+assert(costCell(rowSegments(glm)[1]).text === '$1.20', 'the metered period shows its money')
+assert(rowSegments(MIXED.models[1]).length === 0, 'a single-mode row shows no split (its one segment repeats the row)')
+assert(costCell({ costUsd: null, billing: 'mixed', breakdown: rowSegments(glm) }).text === 'see the split', 'a mixed row with no metered part points at its split')
+assert(parseUsage(WIRE).models.every((m) => m.breakdown.length === 0), 'a pre-breakdown daemon: every row has an empty split, rows as before')
+const bare = parseUsage({ models: [{ model: 'x', billing: 'mixed', cost_usd: null, billing_breakdown: 'junk' }, { model: 'y', billing: 'mixed', cost_usd: null, billing_breakdown: [{ billing: 'mixed', runs: 1, cost_usd: null }] }] })
+assert(rowSegments(bare.models[0]).length === 0 && costCell(bare.models[0]).text === 'unpriced', 'a mixed row with no usable split says "unpriced", never points at nothing')
+assert(bare.models[1].breakdown[0].billing === 'unknown', 'a period that claims "mixed" reads as unknown')
 
 console.log('')
 console.log('[smoke] ===================== RESULT =====================')

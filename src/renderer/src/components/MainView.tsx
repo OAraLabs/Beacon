@@ -1,7 +1,7 @@
 import { approveTooSoon, refusalWords, type ApprovalSurface } from '@shared/approval-critical'
 import { HOME_TARGET, type FileOffer } from '@shared/os-entry'
 import { OfferedFilesDialog } from './OfferedFilesDialog'
-import { useCallback, useEffect, useMemo, useRef, useState, useLayoutEffect } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useLayoutEffect, type CSSProperties } from 'react'
 import type { ApprovalDecision, ApprovalRequest, SessionSummary } from '@shared/ipc'
 import {
   VOICE_SESSION_ID,
@@ -20,6 +20,25 @@ import { handsFreeLabel, handsFreeReduce, initialHandsFree, speechEndToPcm16Base
 import { initialPlayback, outcomeFromDone, partialSpeechNotice, playbackIdle, playbackReduce, playbackStart, type PlaybackState, type VoiceStreamEvent } from '@shared/voice-stream'
 import { wavBase64ToBlobUrl } from '@shared/voice'
 import { VOICE_CHECKING_NOTICE, ipcErrorMessage } from '@shared/voice-gate'
+import {
+  DEVICE_VOICE_LATE_NOTICE,
+  DEVICE_VOICE_NOTICE,
+  DEVICE_VOICE_WAIT_MS,
+  PTT_MIN_MS,
+  VOICE_DEVICE_FALLBACK_KEY,
+  VOICE_HANDS_FREE_KEY,
+  VOICE_PTT_KEY,
+  parseDeviceFallback,
+  parseHandsFree,
+  parsePttKey,
+  pttKeyLabel,
+  pttOpenDelayMs,
+  pttReduce,
+  pressModifiers,
+  shouldUseDeviceVoice,
+  type PttPhase
+} from '@shared/voice-prefs'
+import { speakable, speechText } from '@shared/speech-text'
 import { needsPinMigration, pinBody, pinFailureNotice } from '@shared/session-pins'
 import {
   dictationLanded,
@@ -38,6 +57,7 @@ import { ArtifactsPanel } from './ArtifactsPanel'
 import { WikiPanel } from './WikiPanel'
 import { Sidebar } from './Sidebar'
 import { ChatShell } from './ChatShell'
+import { openMakeOwner } from './OwnerOnlyNote'
 import { ExecApprovalCard } from './ExecApprovalCard'
 import { HomeApprovalCard } from './HomeApprovalCard'
 import { HomeResultCard } from './HomeResultCard'
@@ -45,12 +65,13 @@ import { HomeAnsweredCard } from './HomeAnsweredCard'
 import { useHomeCapability, refreshHomeCapability } from '../home-capability-store'
 import { showHomeCard } from '@shared/home-capability'
 import { coerceResolved, droppedHomeApprovals, type Resolution } from '@shared/home-answered'
-import { cannotApproveLine } from '@shared/approval-refusal'
+import { cannotApproveLine, endedLine, notResolvedLine } from '@shared/approval-refusal'
 import { NavRail } from './NavRail'
 import { StubPanel } from './StubPanel'
 import { ToolCallFeed } from './ToolCallFeed'
 import { ActivityFeed } from './ActivityFeed'
 import { StatusPanel } from './StatusPanel'
+import { GymPanel } from './GymPanel'
 import { SessionsPanel } from './SessionsPanel'
 import { ConfigPanel } from './ConfigPanel'
 import { FilesPanel } from './FilesPanel'
@@ -113,6 +134,9 @@ import { setUiMode, useUiMode } from '../ui-mode-store'
 import { TodayHome } from './TodayHome'
 import { ErrorBoundary } from './ErrorBoundary'
 import { HOME, LAST_SESSION_KEY, beginFromHome, resolveLaunchTarget, type ChatTarget } from '@shared/chat-home'
+import { keptToRender, nextKept } from '@shared/kept-panes'
+import { TitleRefreshTimers } from '@shared/title-refresh'
+import { readSessionSettings, readSettingsChunked, sessionSettingsBatch } from '@shared/settings-batch'
 import {
   closePane,
   evenWidths,
@@ -151,6 +175,12 @@ function inEditable(e: KeyboardEvent): boolean {
 /** The view on screen, kept across a remount (a switch to another Prometheus, a saved connection): switching from the list in the
  *  Chats sidebar leaves you in Chats. A launch, or a reload, opens on DEFAULT_VIEW as before. */
 let keptView: ViewId | null = null
+
+/** The badge a put-away approval leaves behind: one line at the top centre, small enough to leave the app usable, and amber so it is not missed. */
+const approvalBadge: CSSProperties = { alignSelf: 'center', fontSize: 12, padding: '4px 12px', borderRadius: 999, border: '1px solid var(--c-warn)', background: 'var(--c-raise)', color: 'var(--c-text)', cursor: 'pointer' }
+
+/** How long a card stays up after Prometheus said its request had already ended, so the words saying how are seen. */
+const ENDED_HOLD_MS = 6_000
 
 export function MainView() {
   const [sessions, setSessions] = useState<SessionSummary[]>([])
@@ -218,6 +248,27 @@ export function MainView() {
   const [homeAnswered, setHomeAnswered] = useState<{ approval: ApprovalRequest; resolution: Resolution | null; answeredOn: string | null }[]>([])
   // Does the Prometheus Beacon is on advertise Home? The Home card shows only then; any other approval is the generic card.
   const homeCapable = useHomeCapability()
+  /** requestId → the line a request shows once Prometheus said it had nothing waiting to answer (a 200 with ok:false): the card is kept, with why, and Approve goes. */
+  const [notWaiting, setNotWaiting] = useState<Record<string, string>>({})
+  /** Cards whose request ended before the answer reached it (a 410), kept on screen until `until` so their line is read: the next poll
+   *  or frame would otherwise take them down at once (Prometheus no longer lists an ended request). */
+  const endedHold = useRef(new Map<string, { approval: ApprovalRequest; index: number; until: number }>())
+  const withEndedHeld = useCallback((list: ApprovalRequest[]): ApprovalRequest[] => {
+    const now = Date.now()
+    let out = list
+    for (const [id, h] of [...endedHold.current]) {
+      if (h.until <= now) {
+        endedHold.current.delete(id)
+        continue
+      }
+      if (!out.some((a) => a.requestId === id)) out = [...out.slice(0, h.index), h.approval, ...out.slice(h.index)]
+    }
+    return out
+  }, [])
+  /** Requests put away to the badge. They are still pending, and still in `approvals`; only the card is hidden. A request that arrives later is not in it, so it is shown. */
+  const [minimized, setMinimized] = useState<ReadonlySet<string>>(() => new Set())
+  const minimizedRef = useRef(minimized)
+  minimizedRef.current = minimized
   /** The approvals as last rendered, for resolveApproval (a stable callback) to read the request it is answering. */
   const approvalsRef = useRef<ApprovalRequest[]>([])
   approvalsRef.current = approvals
@@ -229,6 +280,8 @@ export function MainView() {
    *  just appeared or moved is protected, so a change elsewhere in the stack costs nothing. */
   const approvalPlaces = useRef(new Map<string, { index: number; at: number }>())
   const approvalIds = approvals.map((a) => a.requestId).join('\n')
+  /** What the short rows (Today, Mission, the desktop prompts) offer: a request Prometheus said nothing is waiting for is not one. */
+  const rowApprovals = useMemo(() => approvals.filter((a) => !notWaiting[a.requestId]), [approvals, notWaiting])
   // A layout effect: recorded before the new stack is painted, so no click on what is now shown
   // can be judged against where things were.
   useLayoutEffect(() => {
@@ -240,6 +293,31 @@ export function MainView() {
       if (places.get(id)?.index !== index) places.set(id, { index, at: now })
     })
   }, [approvalIds])
+  // A request that is answered or expires leaves the queue; its place in the put-away set goes with it.
+  useEffect(() => {
+    // Its refusal and "nothing is waiting" lines go with it: the same id listed again later is a new question.
+    const live0 = new Set(approvals.map((a) => a.requestId))
+    const keep = (m: Record<string, string>): Record<string, string> => {
+      const ids = Object.keys(m)
+      return ids.every((id) => live0.has(id)) ? m : Object.fromEntries(ids.filter((id) => live0.has(id)).map((id) => [id, m[id]]))
+    }
+    setCannotApprove(keep)
+    setNotWaiting(keep)
+    setMinimized((s) => {
+      const live = new Set(approvals.map((a) => a.requestId))
+      const kept = [...s].filter((id) => live.has(id))
+      return kept.length === s.size ? s : new Set(kept)
+    })
+  }, [approvalIds])
+  /** Bring every put-away request back. Its card has just appeared under the pointer, so the settle guard starts again for each. */
+  const restoreApprovals = useCallback((): void => {
+    const now = Date.now()
+    for (const id of minimized) {
+      const place = approvalPlaces.current.get(id)
+      if (place) approvalPlaces.current.set(id, { ...place, at: now })
+    }
+    setMinimized(new Set())
+  }, [minimized])
   // Which requests may be approved only from their full card (Prometheus marked them critical).
   const criticalAdvertised = useApprovalCriticalAdvertised()
   const approvalCardOnly = useCallback((id: string) => isCardOnly(id, approvals, criticalAdvertised), [approvals, criticalAdvertised])
@@ -249,11 +327,24 @@ export function MainView() {
   const approvalsArea = useRef<HTMLDivElement | null>(null)
   /** From a row that cannot answer a request itself: put focus on THAT request's card, in view. */
   const showApproval = useCallback((id: string) => {
-    for (const el of approvalsArea.current?.querySelectorAll<HTMLElement>('[data-approval-id]') ?? []) {
-      if (el.dataset.approvalId !== id) continue
-      el.scrollIntoView({ block: 'nearest' })
-      el.focus()
+    const focus = (): void => {
+      for (const el of approvalsArea.current?.querySelectorAll<HTMLElement>('[data-approval-id]') ?? []) {
+        if (el.dataset.approvalId !== id) continue
+        el.scrollIntoView({ block: 'nearest' })
+        el.focus()
+      }
     }
+    // A request that was put away comes back first: a row asking to see it must find its card. The settle guard starts again for it.
+    const place = approvalPlaces.current.get(id)
+    if (place && minimizedRef.current.has(id)) approvalPlaces.current.set(id, { ...place, at: Date.now() })
+    setMinimized((m) => {
+      if (!m.has(id)) return m
+      const n = new Set(m)
+      n.delete(id)
+      return n
+    })
+    focus()
+    requestAnimationFrame(focus)
   }, [])
   /** The approval ids STILL in the daemon's queue, as a set. The progress pane's desktop log joins
    *  a step's `approvalRequestId` against this to decide whether to render an approve/deny control
@@ -261,8 +352,8 @@ export function MainView() {
    *  Derived here, where the push and poll paths both land, rather than re-derived in the pane:
    *  one source of "is this still actionable", so the two cannot disagree. */
   const pendingApprovalIds = useMemo(
-    () => new Set(approvals.map((a) => a.requestId)),
-    [approvals]
+    () => new Set(rowApprovals.map((a) => a.requestId)),
+    [rowApprovals]
   )
 
   // ── Voice turns (feat/voice-turns) ─────────────────────────────────────────
@@ -301,6 +392,10 @@ export function MainView() {
     }
   }, [])
 
+  /** The Voice panel's Fallback (@shared/voice-prefs): read the reply with this computer's own voice when the voice
+   *  box is down. A ref, because speakTurn reads it mid-turn; refreshed with the other voice choices below. */
+  const deviceFallbackRef = useRef(false)
+
   /** One spoken turn over the stream route, phrases playing as they arrive (shared by PTT and
    *  hands-free). Resolves when the bridge's `done` (or the fallback's joined WAV) has been handled;
    *  returns whether any audio was queued — hands-free uses that to decide 'speaking' vs 'listening'. */
@@ -315,7 +410,10 @@ export function MainView() {
       let fellBack = false
       let spoke = false
       let doneEv: Extract<VoiceStreamEvent, { type: 'done' }> | null = null
+      /** Set by THIS turn's transcript; the chat listener below reads nothing before it. */
+      let armed = false
       const unsub = b.voice.onStreamEvent((ev) => {
+        if (ev.type === 'transcript') armed = true
         if (ev.type === 'segment') {
           if (discardSegmentsRef.current) return // barge-in: the interrupted reply's tail is dropped
           spoke = true
@@ -325,32 +423,84 @@ export function MainView() {
           dispatchPlayback({ kind: 'done' })
         } else if (ev.type === 'fallback') fellBack = true
       })
-      let res: Awaited<ReturnType<typeof b.voice.turnStream>>
-      try {
-        res = await b.voice.turnStream(b64)
-      } finally {
-        unsub()
-      }
-      if (fellBack || !doneEv) {
-        // Older middleware (no stream route): the joined WAV came back in the response, as before.
-        const outcome: VoiceOutcome = parseVoiceOutcome(res)
-        setVoiceNotice(outcome.kind === 'spoken' ? '' : outcome.notice)
-        // The overlay's transcript is the bridge's own, never a local guess: STT runs there,
-        // after the utterance ends, so there is nothing to show until the turn comes back.
-        setVoiceTranscript(outcome.kind === 'spoken' ? outcome.transcript : '')
-        if (outcome.kind === 'spoken' && outcome.audioUrl && !discardSegmentsRef.current) {
-          dispatchPlayback({ kind: 'segment', seq: 0, url: outcome.audioUrl })
-          dispatchPlayback({ kind: 'done' })
-          spoke = true
+      // The reply's words, for the device's own voice: the last assistant message of the voice session, settled by
+      // that session's `done` frame (an agent may write before and after a tool call; the last one is the answer).
+      // Armed by THIS turn's transcript (main emits it just before it sends the words), so a late frame of an earlier
+      // turn is never read out as this one's answer.
+      let lastReply = ''
+      let replySettled = false
+      let replyMessageId: string | null = null
+      let onSettled: (() => void) | null = null
+      // The reply streams as deltas and ends with `done` (an `error` ends it too, with nothing to read).
+      const unsubChat = b.chat.onStream((f) => {
+        if (!armed || !('sessionId' in f) || f.sessionId !== VOICE_SESSION_ID || replySettled) return
+        if (f.kind === 'delta') {
+          // A new message (the answer after a tool call) starts the words over: only the last one is read.
+          if (f.messageId !== replyMessageId) {
+            replyMessageId = f.messageId
+            lastReply = ''
+          }
+          lastReply += f.content
         }
-      } else {
-        const d = doneEv as Extract<VoiceStreamEvent, { type: 'done' }>
-        const outcome: VoiceOutcome = outcomeFromDone(d)
-        setVoiceTranscript(outcome.kind === 'spoken' ? outcome.transcript : '')
-        // A partly spoken reply is SAID (the bridge's own words), never just an early stop.
-        setVoiceNotice(outcome.kind === 'spoken' ? partialSpeechNotice(d) : outcome.notice)
+        else if (f.kind === 'message' && f.role === 'assistant' && f.content.trim()) lastReply = f.content
+        else if (f.kind === 'done' || f.kind === 'error') {
+          replySettled = true
+          onSettled?.()
+        }
+      })
+      try {
+        let res: Awaited<ReturnType<typeof b.voice.turnStream>>
+        try {
+          res = await b.voice.turnStream(b64)
+        } finally {
+          unsub()
+        }
+        if (fellBack || !doneEv) {
+          // Older middleware (no stream route): the joined WAV came back in the response, as before.
+          const outcome: VoiceOutcome = parseVoiceOutcome(res)
+          setVoiceNotice(outcome.kind === 'spoken' ? '' : outcome.notice)
+          // The overlay's transcript is the bridge's own, never a local guess: STT runs there,
+          // after the utterance ends, so there is nothing to show until the turn comes back.
+          setVoiceTranscript(outcome.kind === 'spoken' ? outcome.transcript : '')
+          if (outcome.kind === 'spoken' && outcome.audioUrl && !discardSegmentsRef.current) {
+            dispatchPlayback({ kind: 'segment', seq: 0, url: outcome.audioUrl })
+            dispatchPlayback({ kind: 'done' })
+            spoke = true
+          }
+        } else {
+          const d = doneEv as Extract<VoiceStreamEvent, { type: 'done' }>
+          const outcome: VoiceOutcome = outcomeFromDone(d)
+          setVoiceTranscript(outcome.kind === 'spoken' ? outcome.transcript : '')
+          // A partly spoken reply is SAID (the bridge's own words), never just an early stop.
+          setVoiceNotice(outcome.kind === 'spoken' ? partialSpeechNotice(d) : outcome.notice)
+          const synth = typeof window !== 'undefined' && 'speechSynthesis' in window ? window.speechSynthesis : null
+          if (shouldUseDeviceVoice({ fallbackOn: deviceFallbackRef.current, synthAvailable: !!synth, ttsUnavailable: d.tts_unavailable === true })) {
+            // Wait (bounded) for the reply to settle, then say it with this computer's voice. Hands-free waits for the
+            // utterance like it waits for the box's audio: the mic must not hear the computer reading the reply.
+            if (!replySettled) {
+              await new Promise<void>((resolve) => {
+                const t = setTimeout(resolve, DEVICE_VOICE_WAIT_MS)
+                onSettled = () => { clearTimeout(t); resolve() }
+              })
+            }
+            if (synth && replySettled && speakable(lastReply) && !discardSegmentsRef.current) {
+              const u = new SpeechSynthesisUtterance(speechText(lastReply))
+              const finished = (): void => onPlaybackIdleRef.current?.()
+              u.onend = finished
+              u.onerror = finished
+              synth.cancel()
+              synth.speak(u)
+              spoke = true
+              setVoiceNotice(DEVICE_VOICE_NOTICE)
+            } else if (!replySettled && !discardSegmentsRef.current) {
+              setVoiceNotice(DEVICE_VOICE_LATE_NOTICE)
+            }
+          }
+        }
+        return { spoke }
+      } finally {
+        unsubChat()
       }
-      return { spoke }
     },
     [dispatchPlayback]
   )
@@ -395,11 +545,13 @@ export function MainView() {
         if (fx.kind === 'stop_playback') {
           discardSegmentsRef.current = true
           voiceAudioRef.current?.pause()
+          if ('speechSynthesis' in window) window.speechSynthesis.cancel() // the device's own voice, when it was reading
           dispatchPlayback({ kind: 'reset' })
           void window.beacon?.vad.reset().catch(() => undefined)
         } else if (fx.kind === 'skip_playback') {
           discardSegmentsRef.current = true
           voiceAudioRef.current?.pause()
+          if ('speechSynthesis' in window) window.speechSynthesis.cancel()
           dispatchPlayback({ kind: 'reset' })
         } else if (fx.kind === 'close_vad' || fx.kind === 'auto_off') {
           if (fx.kind === 'close_vad') stopHandsFreeIo()
@@ -646,6 +798,13 @@ export function MainView() {
    * Integrations takes effect without a restart. A failed read counts as not configured.
    */
   const [voiceConfigured, setVoiceConfigured] = useState(false)
+  /** Hands-free's listener is the oara integration's VAD socket on BOTH routes (detecting speech
+   *  stays device-side per the speech-route design), so the Voice segment additionally needs that
+   *  entry when turns go through Prometheus. Dictation does not — it is STT only. */
+  const [handsFreeReady, setHandsFreeReady] = useState(false)
+  /** Voice panel → Listening: hands-free may be turned off for this Prometheus, and a push-to-talk key chosen. */
+  const [handsFreeAllowed, setHandsFreeAllowed] = useState(true)
+  const [pttKey, setPttKey] = useState('')
   useEffect(() => {
     const b = window.beacon
     if (!b) return
@@ -655,6 +814,29 @@ export function MainView() {
         (yes) => live && setVoiceConfigured(yes === true),
         () => live && setVoiceConfigured(false)
       )
+      void Promise.all([
+        b.voice.route().catch(() => 'prometheus' as const),
+        b.integrations.status().catch(() => []),
+        b.voice.configured().catch(() => false)
+      ]).then(([route, statuses, configured]) => {
+        if (!live) return
+        const oara = statuses.some((s) => s.entry.id === 'oara' && s.entry.enabled)
+        // bridge: the oara entry IS the voice path. prometheus: turns need the daemon connection
+        // (configured), hands-free needs the entry's listener on top.
+        setHandsFreeReady(route === 'bridge' ? oara : oara && configured === true)
+      })
+      // The Voice panel's choices for this Prometheus (@shared/voice-prefs), re-read with the rest so a change there
+      // takes effect when this window comes back to the front.
+      void Promise.all([
+        b.settings.get(VOICE_HANDS_FREE_KEY).catch(() => null),
+        b.settings.get(VOICE_PTT_KEY).catch(() => null),
+        b.settings.get(VOICE_DEVICE_FALLBACK_KEY).catch(() => null)
+      ]).then(([hf, ptt, fb]) => {
+        if (!live) return
+        setHandsFreeAllowed(parseHandsFree(hf))
+        setPttKey(parsePttKey(ptt))
+        deviceFallbackRef.current = parseDeviceFallback(fb)
+      })
     }
     read()
     window.addEventListener('focus', read)
@@ -678,6 +860,9 @@ export function MainView() {
    * the swap. The nonce makes a repeat jump to the same row fire again instead of no-op'ing.
    */
   const [jump, setJump] = useState<{ sessionId: string; messageId: string; nonce: number } | null>(null)
+  // A jump is consumed once: the pane that lands it clears it. Passed through as the SAME object (not a
+  // fresh literal per render), so a kept pane's jump effect cannot re-run on every MainView render.
+  const onJumpHandled = useCallback(() => setJump(null), [])
   const [sheetOpen, setSheetOpen] = useState(false)
   sheetOpenRef.current = sheetOpen
   // The side panel (@shared/side-panel): the chat view's right-hand companion, hosting the
@@ -933,7 +1118,9 @@ export function MainView() {
       setActive((cur) => removeSession(cur, id))
       setPopping(id)
     } else if (id === activeRef.current) setPopping(id) // the lone pane: placeholder, then open
-    else void window.beacon?.sessionWindows.open(id)
+    // Not on screen: it may still be a kept pane holding a draft. Popping first unmounts it (that
+    // writes the draft); the effect below opens the window after that commit, as for a pane.
+    else setPopping(id)
   }, [])
   useEffect(() => {
     if (!popping) return
@@ -1025,6 +1212,15 @@ export function MainView() {
     [setActive]
   )
   const onScreenSet = useMemo(() => new Set(onScreenKey ? onScreenKey.split('\n') : []), [onScreenKey])
+  // Conversations kept mounted off screen (@shared/kept-panes): the few you left most recently stay
+  // in the panes' keyed list, hidden, so switching back keeps their transcript, scroll, draft and
+  // live stream instead of rebuilding them, and text streamed while away is still there. Updated
+  // DURING render (React's derived-state pattern), not in an effect: an effect would commit one
+  // frame without the session you just left, unmounting exactly what this exists to keep.
+  const [keep, setKeep] = useState<{ panes: readonly ChatTarget[]; kept: string[] }>(() => ({ panes: layout.panes, kept: [] }))
+  if (keep.panes !== layout.panes) setKeep({ panes: layout.panes, kept: nextKept(keep.kept, keep.panes, layout.panes) })
+  const knownIds = useMemo(() => new Set(sessions.map((s) => s.id)), [sessions])
+  const keptPanes = keptToRender(keep.kept, knownIds, popped, layout.panes, popping)
 
   // A sidebar session row being dragged: the panes show their drop zones. Read off the drag's own
   // payload type, so no other drag (a file, a link) lights them up.
@@ -1076,10 +1272,14 @@ export function MainView() {
     if (!b) return []
     const list = await b.sessions.list().catch(() => [] as SessionSummary[])
     setSessions(list)
+    // ONE settings read for every row (@shared/settings-batch), not three IPC round trips per session.
+    // A failed batch reads as "no local rows", as each per-key `.catch(() => null)` did.
+    const settings = await readSettingsChunked(sessionSettingsBatch(list.map((s) => s.id)), (keys) => b.settings.getMany(keys)).catch(
+      () => ({}) as Record<string, string>
+    )
     const entries = await Promise.all(
       list.map(async (s) => {
-        const lv = Number((await b.settings.get(`viewed:${s.id}`).catch(() => null)) ?? 0)
-        const title = await b.settings.get(`title:${s.id}`).catch(() => null)
+        const { viewed: lv, title, pinnedLocal: local } = readSessionSettings(settings, s.id)
         // MIGRATION (B5, Prometheus 341): the daemon owns titles now (durable session_titles
         // table, a set title outranks auto-titling). A leftover LOCAL override is pushed up once
         // and cleared on success; until then it still paints, so nothing flickers. Idempotent —
@@ -1094,7 +1294,6 @@ export function MainView() {
         // Pins are the daemon's now. A local `pinned:<id>` row is a leftover from when they were
         // not: push it up once, then clear it. Without this, switching the read to the daemon
         // silently unpins everything the user pinned before today.
-        const local = await b.settings.get(`pinned:${s.id}`).catch(() => null)
         if (needsPinMigration(s.pinned, local)) {
           const ok = await b.daemon
             .write(`/api/sessions/${encodeURIComponent(s.id)}/pin`, pinBody(true), 'PUT')
@@ -1313,6 +1512,136 @@ export function MainView() {
     []
   )
 
+  // ── Push-to-talk (Voice panel → Listening) ──────────────────────────────────────────────
+  // Hold the chosen key while Beacon is in front: the mic opens, and releasing sends one spoken turn to the voice
+  // session, the same turn hands-free sends. The rules of a press are @shared/voice-prefs pttReduce: auto-repeat is
+  // ignored, another key while it is held is a chord (Right Option + a letter types a character) and throws the
+  // recording away, and losing focus cancels, because the keyup then goes to another app.
+  const pttPhaseRef = useRef<PttPhase>('idle')
+  const pttCaptureRef = useRef<Promise<VoiceCapture | null> | null>(null)
+  /** Stops a capture that is still waiting to open (the delay, the voice check, the mic prompt). */
+  const pttAbortRef = useRef<(() => void) | null>(null)
+  /** When the mic actually opened for this press (0 until it has): a release before that recorded nothing. */
+  const pttOpenedRef = useRef(0)
+  /** A push-to-talk turn is still being answered: the next press waits for it, like the Voice control does. */
+  const pttTurnRef = useRef(false)
+  const pttLiveRef = useRef({ voiceConfigured, dictateState, active, speakTurn, select })
+  pttLiveRef.current = { voiceConfigured, dictateState, active, speakTurn, select }
+  useEffect(() => {
+    const b = window.beacon
+    if (!b || !pttKey) return
+    const label = pttKeyLabel(pttKey)
+    const release = async (send: boolean): Promise<void> => {
+      const pending = pttCaptureRef.current
+      pttCaptureRef.current = null
+      if (!pending) return
+      // Timed from when the mic OPENED, not from the keydown (the open delay and the voice check come first): a release
+      // before it opened, or soon after, recorded nothing worth sending.
+      const opened = pttOpenedRef.current
+      const tooShort = send && (opened === 0 || Date.now() - opened < PTT_MIN_MS)
+      // Busy from the release on, not from when the turn starts: a press while the capture is still closing must not
+      // open a second one (two turns would share one reply stream's events).
+      if (send && !tooShort) pttTurnRef.current = true
+      // Not sending (or a tap): whatever has not opened yet never does, and what has is closed unread.
+      if (!send || tooShort) pttAbortRef.current?.()
+      pttAbortRef.current = null
+      const cap = await pending
+      if (!send || tooShort) {
+        cap?.cancel()
+        setVoiceNotice(tooShort ? `Hold ${label} while you speak, then let go` : '')
+        return
+      }
+      if (!cap) {
+        pttTurnRef.current = false
+        return
+      }
+      let samples: Float32Array
+      let contextRate: number
+      try {
+        ;({ samples, contextRate } = await cap.stop())
+      } catch (err) {
+        pttTurnRef.current = false
+        setVoiceNotice(ipcErrorMessage(err, 'the recording could not be read'))
+        return
+      }
+      const live = pttLiveRef.current
+      setVoiceNotice('')
+      if (live.active !== VOICE_SESSION_ID) void live.select(VOICE_SESSION_ID)
+      try {
+        await live.speakTurn(pcm16ToBase64(float32ToPcm16At16k(samples, contextRate)))
+      } catch (err) {
+        setVoiceNotice(ipcErrorMessage(err, 'voice turn failed'))
+      } finally {
+        pttTurnRef.current = false
+      }
+    }
+    const perform = (effect: ReturnType<typeof pttReduce>['effect']): void => {
+      if (effect === 'start') {
+        const live = pttLiveRef.current
+        // Push-to-talk does not cut across another voice action, and needs the voice path like every voice control.
+        if (!live.voiceConfigured || live.dictateState !== 'idle' || handsFreeRef.current.phase !== 'off' || pttCaptureRef.current || pttTurnRef.current) {
+          pttPhaseRef.current = 'idle'
+          if (!live.voiceConfigured) setVoiceNotice('Voice isn’t set up for this Prometheus, so push-to-talk has nothing to send to')
+          else if (pttTurnRef.current) setVoiceNotice('The last spoken turn is still being answered')
+          return
+        }
+        pttOpenedRef.current = 0
+        let aborted = false
+        pttAbortRef.current = () => { aborted = true }
+        const delay = pttOpenDelayMs(pttKey)
+        pttCaptureRef.current = (async () => {
+          try {
+            if (delay) await new Promise((r) => setTimeout(r, delay))
+            if (aborted) return null
+            setVoiceNotice(`Listening — let go of ${label} to send`)
+            await b.voice.preflight() // the voice path first, the microphone last (@shared/voice-gate)
+            if (aborted) return null
+            const cap = await startVoiceCapture()
+            pttOpenedRef.current = Date.now()
+            if (aborted) {
+              cap.cancel()
+              return null
+            }
+            return cap
+          } catch (err) {
+            pttPhaseRef.current = 'idle'
+            if (!aborted) setVoiceNotice(ipcErrorMessage(err, 'Microphone unavailable — check permissions'))
+            return null
+          }
+        })()
+      } else if (effect === 'send' || effect === 'cancel') {
+        void release(effect === 'send')
+      }
+    }
+    const onDown = (e: KeyboardEvent): void => {
+      const { phase, effect } = pttReduce(pttPhaseRef.current, pttKey, { kind: 'down', code: e.code, repeat: e.repeat, mods: e.code === pttKey && pressModifiers(e) })
+      pttPhaseRef.current = phase
+      if (e.code === pttKey && pttKey.startsWith('F')) e.preventDefault() // a function key has no meaning in a field
+      perform(effect)
+    }
+    const onUp = (e: KeyboardEvent): void => {
+      const { phase, effect } = pttReduce(pttPhaseRef.current, pttKey, { kind: 'up', code: e.code })
+      pttPhaseRef.current = phase
+      perform(effect)
+    }
+    const onBlur = (): void => {
+      const { phase, effect } = pttReduce(pttPhaseRef.current, pttKey, { kind: 'blur' })
+      pttPhaseRef.current = phase
+      perform(effect)
+    }
+    window.addEventListener('keydown', onDown, true)
+    window.addEventListener('keyup', onUp, true)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onDown, true)
+      window.removeEventListener('keyup', onUp, true)
+      window.removeEventListener('blur', onBlur)
+      // The key changed or the view went away mid-press: nothing half-recorded is sent.
+      pttPhaseRef.current = 'idle'
+      void release(false)
+    }
+  }, [pttKey])
+
   const forget = useCallback(
     async (id: string) => {
       const b = window.beacon
@@ -1384,6 +1713,12 @@ export function MainView() {
         void refreshSessions()
       }, 1500)
     }
+    // One more refresh ~12 s after each finished turn, per session (@shared/title-refresh): the title is
+    // written daemon-side after `done`, and a single shared timer missed the second session's.
+    const titleRefresh = new TitleRefreshTimers(
+      { setTimeout: (cb, ms) => setTimeout(cb, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
+      () => void refreshSessions()
+    )
 
     const offStream = b.chat.onStream((f) => {
       // DAEMON LIVENESS, and it belongs HERE rather than in ChatShell. A frame
@@ -1399,9 +1734,17 @@ export function MainView() {
       daemonLastSeen.current = Date.now()
       const sid = 'sessionId' in f ? f.sessionId : undefined
       if (sid && sid !== activeRef.current && !poppedRef.current.has(sid) && !onScreenRef.current.has(sid) && (f.kind === 'done' || f.kind === 'message' || f.kind === 'delta')) {
-        setUnread((prev) => ({ ...prev, [sid]: true }))
+        // Idempotent: a delta arrives ~30 times a second per streaming session, and a fresh object
+        // when the flag is already set re-renders MainView and the whole sidebar for nothing.
+        // Returning `prev` lets React skip the commit; the dot is already on.
+        setUnread((prev) => (prev[sid] ? prev : { ...prev, [sid]: true }))
       }
-      scheduleRefresh()
+      // Re-read the session list only on frames that can change what a row shows (a new message, a
+      // finished turn or command, a turn that died), never per delta: refreshSessions costs one
+      // list fetch plus settings reads per row. Deltas still paint live in ChatShell, which has its
+      // own subscription.
+      if (f.kind === 'done' || f.kind === 'message' || f.kind === 'command_done' || f.kind === 'error') scheduleRefresh()
+      if (f.kind === 'done') titleRefresh.arm(f.sessionId)
     })
     // SESSION_SWITCH means "take me to this conversation" — from a notification click or a
     // beacon://open deep link — and both can land while another view is up. select() alone
@@ -1429,6 +1772,7 @@ export function MainView() {
       offPlacement()
       window.removeEventListener('beacon:open-session', onOpenSession)
       if (pending) clearTimeout(pending)
+      titleRefresh.dispose()
     }
   }, [refreshSessions, select, syncActive, showPane])
 
@@ -1470,7 +1814,7 @@ export function MainView() {
         const r = coerceResolved(ev.payload)
         if (r) resolvedInfo.current.set(r.requestId, r)
       }
-      setApprovals((prev) => applyApprovalFrame(prev, { type: ev.type, payload: ev.payload }))
+      setApprovals((prev) => withEndedHeld(applyApprovalFrame(prev, { type: ev.type, payload: ev.payload })))
     })
     return () => {
       offGateway()
@@ -1485,7 +1829,7 @@ export function MainView() {
         .list()
         .then((l) => {
           if (!alive) return
-          setApprovals(l) // wholesale replace — the reconciler clears ghosts
+          setApprovals(withEndedHeld(l)) // wholesale replace — the reconciler clears ghosts (a card held to show how its request ended stays its few seconds)
           b.approvals.notifyCount(l.length)
           const fresh = l.filter((a) => !seenApprovals.current.has(a.requestId))
           for (const a of fresh) seenApprovals.current.add(a.requestId)
@@ -1572,6 +1916,23 @@ export function MainView() {
       const line = approval ? cannotApproveLine(approval, err) : null
       if (line) {
         setCannotApprove((m) => ({ ...m, [requestId]: line }))
+        return
+      }
+      // The request ended before this answer reached it (410): say how, in words, in place of Approve. The card is put back so the words
+      // are seen; the next poll no longer lists the request, and it goes.
+      const ended = endedLine(err)
+      if (ended) {
+        // Held on screen a few seconds whatever the poll or a frame says, so the words are read before the card goes.
+        if (approval) endedHold.current.set(requestId, { approval, index: Math.max(0, at), until: Date.now() + ENDED_HOLD_MS })
+        if (!waits && approval) setApprovals((p) => (p.some((a) => a.requestId === requestId) ? p : [...p.slice(0, Math.max(0, at)), approval, ...p.slice(Math.max(0, at))]))
+        setNotWaiting((m) => ({ ...m, [requestId]: ended }))
+        return
+      }
+      // Prometheus took the call and found nothing to answer: say so on the card, once, in place of Approve. The card stays (and can be put away).
+      const none = notResolvedLine(err)
+      if (none) {
+        // Not put back here: Prometheus has just said it is not waiting for this. A card that is still listed comes back with the next poll, carrying this line.
+        setNotWaiting((m) => ({ ...m, [requestId]: none }))
         return
       }
       // SPRINT-CONSENT: a rejected resolve is SHOWN, never swallowed. Beacon holds no verb list —
@@ -1713,10 +2074,11 @@ export function MainView() {
     }))
   ]
 
-  // The voice controls exist only when OAra Voice is configured, or while one is running, so a
+  // The voice controls exist only when voice is configured, or while one is running, so a
   // recording or a hands-free session can always be stopped from the control that started it.
   // An absent handler is what hides a control (AgentChatToggle, ChatHome and ChatShell all read it).
-  const voiceOffered = voiceConfigured || handsFreePhase !== 'off'
+  // Hands-free additionally needs the oara entry's VAD listener (handsFreeReady above).
+  const voiceOffered = (handsFreeReady && handsFreeAllowed) || handsFreePhase !== 'off'
   const dictationOffered = voiceConfigured || dictateState !== 'idle'
 
   return (
@@ -1738,14 +2100,19 @@ export function MainView() {
           ref={approvalsArea}
           data-approvals-area=""
         >
-          {approvals.map((a) =>
+          {minimized.size > 0 ? (
+            <button className="approval-badge" onClick={restoreApprovals} data-testid="approval-badge" aria-label={`${minimized.size} approval request${minimized.size === 1 ? '' : 's'} waiting. Show ${minimized.size === 1 ? 'it' : 'them'}.`} style={approvalBadge}>
+              {minimized.size} request{minimized.size === 1 ? '' : 's'} waiting for you · Show
+            </button>
+          ) : null}
+          {approvals.filter((a) => !minimized.has(a.requestId)).map((a) =>
             showHomeCard(a, homeCapable) ? (
               <HomeApprovalCard
                 key={a.requestId}
                 approval={a}
                 critical={approvalCardOnly(a.requestId)}
                 error={approvalErrors[a.requestId] || null}
-                cannotApprove={cannotApprove[a.requestId] ?? null}
+                cannotApprove={cannotApprove[a.requestId] ?? notWaiting[a.requestId] ?? null}
                 disclosureOpen={isDisclosureOpen(disclosedFor, a.requestId)}
                 onToggleDisclosure={() => setDisclosedFor((s) => toggleDisclosure(s, a.requestId))}
                 onResolve={(d, from) => void resolveApproval(a.requestId, d, from)}
@@ -1757,10 +2124,12 @@ export function MainView() {
                 critical={approvalCardOnly(a.requestId)}
                 activeSessionId={view === 'chat' ? active : null}
                 error={approvalErrors[a.requestId] || null}
-                cannotApprove={cannotApprove[a.requestId] ?? null}
+                cannotApprove={cannotApprove[a.requestId] ?? notWaiting[a.requestId] ?? null}
                 disclosureOpen={isDisclosureOpen(disclosedFor, a.requestId)}
                 onToggleDisclosure={() => setDisclosedFor((s) => toggleDisclosure(s, a.requestId))}
                 onResolve={(d, from) => void resolveApproval(a.requestId, d, from)}
+                onMinimize={() => setMinimized((s) => new Set(s).add(a.requestId))}
+                onMakeOwner={cannotApprove[a.requestId] ? openMakeOwner : undefined}
               />
             )
           )}
@@ -1824,9 +2193,15 @@ export function MainView() {
                   costs that pane, never the window (the Sidebar, outside, is the way out). The single
                   `.panes` element is also what the dock measures its room from (SidePanel). */}
               <div ref={panesRef} className={`panes${sessionDrag ? ' is-dragging-session' : ''}`} data-pane-count={layout.panes.length}>
-              {layout.panes.map((target, i) => {
-                const focused = i === layout.focus
-                const multi = layout.panes.length > 1
+              {[
+                ...layout.panes.map((target, i) => ({ target, i, kept: false })),
+                ...keptPanes.map((target) => ({ target: target as ChatTarget, i: -1, kept: true }))
+              ].flatMap(({ target, i, kept }) => {
+                // ONE flat keyed list, visible panes then kept ones, so a session moving between the
+                // two keeps its component (a nested array per pane would key by position instead).
+                // A kept pane is hidden and inert, never focused, never a drop target.
+                const focused = !kept && i === layout.focus
+                const multi = !kept && layout.panes.length > 1
                 return [
                   i > 0 ? (
                     <PaneDivider key={`divider:${layout.panes[i - 1] ?? 'home'}|${target ?? 'home'}`} index={i - 1} container={panesRef} onCommit={commitPaneWidths} onReset={evenPaneWidths} />
@@ -1834,11 +2209,13 @@ export function MainView() {
                   <section
                     key={target ?? 'home'}
                     style={multi ? { flexGrow: weights[i] } : undefined}
-                    className={`pane${focused ? ' is-focused' : ''}${multi ? ' is-split' : ''}`}
-                    data-pane-index={i}
+                    className={kept ? 'pane is-kept' : `pane${focused ? ' is-focused' : ''}${multi ? ' is-split' : ''}`}
+                    data-pane-index={kept ? undefined : i}
                     data-session={target ?? ''}
-                    onMouseDownCapture={() => focusPaneAt(i)}
-                    onFocusCapture={() => focusPaneAt(i)}
+                    inert={kept}
+                    aria-hidden={kept || undefined}
+                    onMouseDownCapture={kept ? undefined : () => focusPaneAt(i)}
+                    onFocusCapture={kept ? undefined : () => focusPaneAt(i)}
                   >
               <ErrorBoundary
                 key={target ?? 'home'}
@@ -1887,6 +2264,7 @@ export function MainView() {
                 <ChatShell
                   key={target}
                   sessionId={target}
+                  shown={!kept}
                   onPopOut={() => popOut(target)}
                   onClosePane={multi ? () => closePaneAt(i) : undefined}
                   initialMessage={pendingInitial?.id === target ? pendingInitial.text : undefined}
@@ -1908,7 +2286,8 @@ export function MainView() {
                   onFileInsertConsumed={onFileInsertConsumed}
                   handsFreePhase={focused ? handsFreePhase : undefined}
                   onHandsFreeToggle={focused && voiceOffered ? () => void onHandsFreeToggle() : undefined}
-                  jumpTo={jump && jump.sessionId === target ? { messageId: jump.messageId, nonce: jump.nonce } : null}
+                  jumpTo={jump && jump.sessionId === target ? jump : null}
+                  onJumpHandled={onJumpHandled}
                   sessionTitle={titles[target] ?? sessions.find((s) => s.id === target)?.title}
                   onForked={openForked}
                   dockPane={focused && panelShowing ? panel.pane : null}
@@ -1920,7 +2299,7 @@ export function MainView() {
                 />
               )}
               </ErrorBoundary>
-                    {sessionDrag ? (
+                    {sessionDrag && !kept ? (
                       <PaneDropZones
                         index={i}
                         canSplit={layout.panes.length < maxPanes && target !== null}
@@ -1982,7 +2361,7 @@ export function MainView() {
             ownerGate === 'note' ? <OwnerOnlyNote area={view} /> : null
           ) : view === 'mission' && uiMode === 'everyday' ? (
             <TodayHome
-              approvals={approvals}
+              approvals={rowApprovals}
               approvalCardOnly={approvalRowCardOnly}
               onShowApproval={showApproval}
               onResolveApproval={(id, d) => void resolveApproval(id, d, 'row')}
@@ -1996,7 +2375,7 @@ export function MainView() {
             />
           ) : view === 'mission' ? (
             <MissionHome
-              approvals={approvals}
+              approvals={rowApprovals}
               approvalCardOnly={approvalRowCardOnly}
               onShowApproval={showApproval}
               onResolveApproval={(id, d) => void resolveApproval(id, d, 'row')}
@@ -2009,6 +2388,8 @@ export function MainView() {
             <ActivityFeed />
           ) : view === 'status' ? (
             <StatusPanel sessionId={active ?? ''} />
+          ) : view === 'gym' ? (
+            <GymPanel />
           ) : view === 'sessions' ? (
             <SessionsPanel
               sessions={sessions}

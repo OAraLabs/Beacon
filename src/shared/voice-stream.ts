@@ -17,7 +17,7 @@ import { parseVoiceOutcome, type BridgeVoiceResponse, type VoiceOutcome } from '
 export type VoiceStreamEvent =
   | { type: 'transcript'; task_id?: string | null; transcript: string; stt_ms?: number; level_rms?: number }
   | { type: 'segment'; seq: number; text: string; audio_base64: string; synth_ms?: number; t_ms?: number }
-  | { type: 'done'; status: string; transcript?: string; speak?: string; full?: string; segments?: number; audio_error?: string | null; stage_ms?: Record<string, number | null> }
+  | { type: 'done'; status: string; transcript?: string; speak?: string; full?: string; segments?: number; audio_error?: string | null; stage_ms?: Record<string, number | null>; tts_unavailable?: boolean }
   /** Main → renderer only: the bridge has no /voice/stream (older middleware) — main fell back to
    *  /bridge/voice and the joined WAV arrives in the final response instead of as segments. */
   | { type: 'fallback'; reason: string }

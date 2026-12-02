@@ -1,4 +1,6 @@
+import { NOT_RESOLVED_CODE, NO_LONGER_ACTIVE, endingOf, readNotResolved } from '@shared/approval-refusal'
 import { MCP_SERVERS_PATH } from '@shared/connectors'
+import { isSlowSpeechPath } from '@shared/speech-route'
 import { originOf, sameOrigin } from '@shared/key-origin'
 import { pinnedFromWire } from '@shared/session-pins'
 import { isTrustedFromWire } from '@shared/provenance'
@@ -402,8 +404,13 @@ export class RestClient {
     if (!res.ok) {
       const text = await fullText(res)
       const code = refusalCode(text)
-      throw new Error(`HTTP ${res.status}${code ? ` [${code}]` : ''}: POST /api/approvals/${requestId}/${verb} — ${text.slice(0, 200)}`)
+      // A request that ended first: how it ended rides with the code, read from the whole body (the 200-character cut can lose it).
+      const tag = code === NO_LONGER_ACTIVE ? `${code}:${endingOf(text)}` : code
+      throw new Error(`HTTP ${res.status}${tag ? ` [${tag}]` : ''}: POST /api/approvals/${requestId}/${verb} — ${text.slice(0, 200)}`)
     }
+    // A 200 can still say nothing was answered ({ok:false, message}); that is an error to show, not a success (@shared/approval-refusal).
+    const notResolved = readNotResolved(await fullText(res))
+    if (notResolved !== null) throw new Error(`HTTP 200 [${NOT_RESOLVED_CODE}]: POST /api/approvals/${requestId}/${verb} — ${notResolved}`)
   }
 
   /** DELETE /api/sessions/{id} — "forget": the daemon drops the in-memory session so it stops
@@ -430,7 +437,9 @@ export class RestClient {
   /** Scoped generic read: GET any same-origin /api/ path for the read-only panels. Path-guarded. */
   async getDaemon(path: string): Promise<unknown> {
     if (!isAllowedDaemonPath(path)) throw new Error(`blocked daemon path: ${path}`)
-    const res = await this.send(`${this.apiBase}${path}`, { headers: this.headers(), signal: AbortSignal.timeout(8_000) })
+    // The voice settings and engines reads ask the voice box three things in turn (up to 4 s each) before they answer.
+    const ms = isSlowSpeechPath(path) ? 30_000 : 8_000
+    const res = await this.send(`${this.apiBase}${path}`, { headers: this.headers(), signal: AbortSignal.timeout(ms) })
     if (!res.ok) throw new Error(`HTTP ${res.status}: GET ${path} — ${await safeText(res)}`)
     return res.json()
   }
@@ -486,7 +495,8 @@ export class RestClient {
       ...(hasBody ? { body: JSON.stringify(body) } : {}),
       // Defining a tool server makes Prometheus CONNECT to it before it answers, and it gives that
       // up to 30 seconds. Giving up at 8 would report a failure for a server that was then added.
-      signal: AbortSignal.timeout(path.startsWith(MCP_SERVERS_PATH) ? 40_000 : 8_000)
+      // A voice settings or engine change asks the voice box what it offers and pushes the change to it (an engine test too).
+      signal: AbortSignal.timeout(path.startsWith(MCP_SERVERS_PATH) ? 40_000 : isSlowSpeechPath(path) ? 30_000 : 8_000)
     })
     if (!res.ok) throw new Error(`HTTP ${res.status}: ${method} ${path} — ${await safeText(res)}`)
     if (res.status === 204) return null
@@ -550,6 +560,43 @@ export class RestClient {
       return buf ? { status: 200, body: null, bytes: buf, contentType } : { status: 413, body: null, bytes: null, contentType }
     }
     return { status: res.status, body: await readJsonCapped(res), bytes: null, contentType }
+  }
+
+  // ── the speech route (feat/voice-speech-route; Prometheus docs/design/speech-route.md) ──────
+  // Voice through the DAEMON, never the voice box directly. These carry the daemon bearer like
+  // every other route; the box's own key stays on the daemon. Errors keep the `HTTP <status>:`
+  // prefix so the 401-everywhere classification works unchanged.
+
+  /** POST /api/speech/transcribe — WAV bytes in, {text} out. The daemon checks the declared type
+   *  against gateway.media's audio allowlist and the bytes' own signature; a refusal's body is
+   *  carried into the error so the person sees WHY (too_large / bad_audio / speech_unavailable). */
+  async speechTranscribe(wav: Uint8Array, timeoutMs = 60_000): Promise<{ text: string }> {
+    const res = await this.send(`${this.apiBase}/api/speech/transcribe`, {
+      method: 'POST',
+      headers: this.headers({ 'Content-Type': 'audio/wav' }),
+      body: Buffer.from(wav.buffer, wav.byteOffset, wav.byteLength),
+      signal: AbortSignal.timeout(timeoutMs)
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status}: POST /api/speech/transcribe — ${await safeText(res)}`)
+    const data = (await res.json()) as { text?: string }
+    return { text: typeof data.text === 'string' ? data.text : '' }
+  }
+
+  /** Open a speech stream (NDJSON). `path` is the reply route (/api/sessions/{id}/speech?…) or
+   *  /api/speech/speak. Returns the live Response so the caller reads lines as they arrive;
+   *  closing `signal` is how a client stops the speech without stopping the turn. */
+  async openSpeechStream(path: string, opts: { method?: 'GET' | 'POST'; body?: unknown; signal?: AbortSignal } = {}): Promise<Response> {
+    const res = await this.send(`${this.apiBase}${path}`, {
+      method: opts.method ?? 'GET',
+      headers: this.headers(opts.body !== undefined ? { 'Content-Type': 'application/json' } : undefined),
+      ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
+      ...(opts.signal ? { signal: opts.signal } : {})
+    })
+    if (!res.ok || !res.body) {
+      const body = await safeText(res)
+      throw new Error(`HTTP ${res.status}: ${opts.method ?? 'GET'} ${path}${body ? ` — ${body}` : ''}`)
+    }
+    return res
   }
 
   /** GET /api/pair/requests: who is waiting for this Prometheus's owner to say yes. Owner only; a device that was itself approved is told 403. */

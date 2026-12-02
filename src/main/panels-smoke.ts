@@ -23,7 +23,7 @@ import {
 } from '@shared/gateway-events'
 import { RestClient } from './connection/rest'
 import { resolveView, NAV_VIEWS, DEFAULT_VIEW } from '@shared/views'
-import { isAllowedDaemonPath, fmtUptime, tokenPct, CONFIG_TABS, asList, joinFilePath, parentFilePath, breadcrumbs, fmtBytes, mergeSkillPins, cronFormReady, cronJobStatus, groupStoriesByStatus, nextStoryPosition, STORY_COLUMNS, httpStatusFromError, isAuthError, nextToken, connectionTestLabel, type StoryDTO, successPct, ratePct, rateColor } from '@shared/daemon-api'
+import { isAllowedDaemonPath, fmtUptime, tokenPct, CONFIG_TABS, asList, joinFilePath, parentFilePath, breadcrumbs, fmtBytes, mergeSkillPins, cronFormReady, cronJobStatus, groupStoriesByStatus, nextStoryPosition, storyBlockedLine, STORY_COLUMNS, httpStatusFromError, isAuthError, nextToken, connectionTestLabel, type StoryDTO, successPct, ratePct, rateColor } from '@shared/daemon-api'
 import { previewTitle } from '@shared/preview'
 import { buildSessionTree, isSubagent, parentKeyOf, sessionDisplayTitle, snippetTitle } from '@shared/session-tree'
 
@@ -206,7 +206,7 @@ async function main(): Promise<void> {
   // ── 6. nav-shell view registry + resolveView (switch logic) ─────────────────
   console.log('\n[smoke] === 6. nav views ===')
   assert(NAV_VIEWS[0].id === 'chat' && DEFAULT_VIEW === 'mission', 'chat is first in the registry; Mission is the default landing')
-  assert(NAV_VIEWS.length === 17, 'seventeen views registered (Terminal is a dock pane; Devices is a Config tab)')
+  assert(NAV_VIEWS.length === 18, 'eighteen views registered (Terminal is a dock pane; Devices is a Config tab)')
   assert(NAV_VIEWS[1].id === 'mission', 'mission control slots second (chat contract intact)')
   assert(NAV_VIEWS.some((v) => v.id === 'coding'), 'coding view registered (Phase C)')
   assert(NAV_VIEWS.some((v) => v.id === 'loop-manager') && resolveView('loop-manager') === 'loop-manager', 'loop-manager view registered + resolves')
@@ -282,7 +282,7 @@ async function main(): Promise<void> {
 
   // ── 9. config tabs: every tab path is an allowed daemon path ────────────────
   console.log('\n[smoke] === 9. config tabs ===')
-  assert(CONFIG_TABS.length === 14, 'fourteen config tabs (+ Devices, + Skin — the plate belongs where you change it, not in every session header)')
+  assert(CONFIG_TABS.length === 15, 'fifteen config tabs (+ Devices, + Skin — the plate belongs where you change it, not in every session header; + Soul)')
   // A tab is either daemon-backed (its path must be allowed) or LOCAL-ONLY (path ''). Skin is the
   // second kind: the plate is a renderer setting, so fetching anything would only invent a way to
   // fail. The check keeps its teeth — a non-empty path that is not allowed still fails.
@@ -290,7 +290,7 @@ async function main(): Promise<void> {
     CONFIG_TABS.every((t) => t.path === '' || isAllowedDaemonPath(t.path)),
     'every daemon-backed config tab path is allowed; a local-only tab declares no path'
   )
-  assert(CONFIG_TABS.filter((t) => t.path === '').length === 1 && CONFIG_TABS.find((t) => t.path === '')?.id === 'skin', 'exactly one local-only tab, and it is Skin (a pathless tab is a deliberate exception, not a typo)')
+  assert(CONFIG_TABS.filter((t) => t.path === '').map((t) => t.id).join() === 'soul,skin' && isAllowedDaemonPath('/api/soul'), 'exactly two pathless tabs: Skin (local-only) and Soul (reads /api/soul itself, an allowed path, so the daemon\'s statements about the file reach it)')
   assert(new Set(CONFIG_TABS.map((t) => t.id)).size === CONFIG_TABS.length, 'config tab ids are unique')
   assert(
     CONFIG_TABS.find((t) => t.id === 'grants')?.path === '/api/approvals/grants',
@@ -477,6 +477,9 @@ console.log('\n[smoke] === 12. write bridge ===')
   ]
   const grouped = groupStoriesByStatus(kStories)
   assert(grouped.todo.length === 2 && grouped.done.length === 1 && grouped.blocked.length === 0, 'groupStoriesByStatus buckets by status')
+  assert(storyBlockedLine({ status: 'blocked', blocked_reason: '  waiting on the API key  ' }) === 'waiting on the API key', 'a blocked story shows its reason, trimmed')
+  assert(storyBlockedLine({ status: 'blocked', blocked_reason: '   ' }) === null && storyBlockedLine({ status: 'blocked', blocked_reason: null }) === null && storyBlockedLine({ status: 'blocked' }) === null, 'no reason (blank, null, absent): no line')
+  assert(storyBlockedLine({ status: 'in_progress', blocked_reason: 'old reason' }) === null, 'a reason left on a story that moved on is not shown')
   assert(STORY_COLUMNS.length === 4 && STORY_COLUMNS[0].id === 'todo' && STORY_COLUMNS[3].id === 'done', 'STORY_COLUMNS = the 4 board columns in order')
   assert(
     nextStoryPosition(kStories, 'todo') === 2 && nextStoryPosition(kStories, 'done') === 1 && nextStoryPosition(kStories, 'blocked') === 0,

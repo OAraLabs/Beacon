@@ -58,7 +58,7 @@ function assert(cond: boolean, label: string, detail?: string): void {
   console.log(`[discovery-smoke] ${cond ? 'PASS' : 'FAIL'}  ${label}${!cond && detail ? `  — ${detail}` : ''}`)
   if (!cond) failures++
 }
-const EXPECTED = 70
+const EXPECTED = 72
 
 const FP_A = '0123456789abcdef'
 const FP_B = 'fedcba9876543210'
@@ -132,6 +132,22 @@ const same = [1, 2, 3, 7, 50, 333].every((n) => JSON.stringify(feed(ZONE, n).ins
 assert(same, 'zone: the result is the same however the stream is chopped (1, 2, 3, 7, 50, 333 bytes at a time)')
 const noTxt = feed(String.raw`Only\032SRV._prometheus._tcp  SRV 0 0 8005 box.local. ; x` + '\n').instances()
 assert(noTxt.length === 1 && Object.keys(noTxt[0].txt).length === 0 && sightingFromInstance(noTxt[0]) !== null, 'zone: an instance with no TXT still has its name as a fallback')
+// The REAL announcement of Prometheus PR 700 (pairing PR 4 of 5): recorded once on a home network with the owner's OK, by the same
+// dns-sd -Z this engine runs (scripts/record-mdns-700.mjs → src/main/fixtures/mdns_700.json, the LAN address replaced).
+const M700 = JSON.parse(readFileSync('src/main/fixtures/mdns_700.json', 'utf8')) as { zone_lines: string[]; hello: { json: Record<string, unknown> }; after_stop_zone_lines: string[] }
+const z700 = feed(M700.zone_lines.join('\n') + '\n').instances()
+const s700 = z700[0] ? sightingFromInstance(z700[0]) : null
+const h700 = M700.hello.json
+assert(
+  z700.length === 1 && z700[0].instance === 'Beacon wire check' && z700[0].host === `prometheus-${String(h700.fp).slice(0, 8)}.local` && z700[0].port > 0 && JSON.stringify(Object.keys(z700[0].txt)) === JSON.stringify(['v', 'name', 'agent', 'fp', 'pair', 'tls']) && z700[0].txt.tls === '0',
+  'zone (recorded from Prometheus PR 700): one instance, on prometheus-<first 8 of its fp>.local, with exactly the six TXT keys and tls=0',
+  JSON.stringify(z700)
+)
+assert(
+  !!s700 && s700.hello.name === h700.name && s700.hello.agent === h700.agent && s700.hello.fp === h700.fp && s700.hello.pair === h700.pair && s700.hello.version === h700.v && s700.hello.tls === (h700.tls === true) && M700.after_stop_zone_lines.length === 0,
+  'zone (recorded): what the announcement says is what the daemon\'s own hello says; once it stopped, nothing is announced',
+  JSON.stringify({ s700, h700 })
+)
 const flood = Array.from({ length: MAX_INSTANCES + 40 }, (_v, i) => `Host${i}._prometheus._tcp SRV 0 0 8005 h${i}.local.\nHost${i}._prometheus._tcp TXT "name=Host${i}"\n`).join('')
 assert(feed(flood).instances().length === MAX_INSTANCES, `zone: a flood of advertisements is capped (${MAX_INSTANCES} kept of ${MAX_INSTANCES + 40})`)
 const hostile = [
