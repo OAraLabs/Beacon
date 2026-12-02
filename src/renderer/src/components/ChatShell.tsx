@@ -659,6 +659,8 @@ export function ChatShell({
   /** Export popover + its one-line outcome. Never silent: a write to disk the user cannot see
    * needs to say where it went. */
   const [exportOpen, setExportOpen] = useState(false)
+  /** The Tools panel, opened from its chip or from the ⋯ menu (the chip hides when nothing is held back). */
+  const [toolsOpen, setToolsOpen] = useState(false)
   /** Rename draft, or null when not renaming. A separate row rather than an inline edit on the
    *  title: the title is 21px display type and editing in place fights the header's layout. */
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -1982,7 +1984,14 @@ export function ChatShell({
           {/* Which groups of tools this chat's next run is offered (Prometheus PR 988). Asked for this device's own
               chats too: the route answers a scoped device for its own sessions. Read again when a turn ends or the
               profile changes, since either can change what the next run gets. */}
-          {!roleHeard ? null : <ToolsetsChip sessionId={sessionId} refreshKey={profileState.effective === null ? `${turnsEnded}` : `${turnsEnded}:${profileState.effective}`} />}
+          {!roleHeard ? null : (
+            <ToolsetsChip
+              sessionId={sessionId}
+              refreshKey={profileState.effective === null ? `${turnsEnded}` : `${turnsEnded}:${profileState.effective}`}
+              open={toolsOpen}
+              onOpenChange={setToolsOpen}
+            />
+          )}
           {/* The folder this conversation is working in, always shown where the conversation is
               (@shared/work-folder). Not for an approved device, and not before main has said
               which this is: the workspace routes are the owner's, and nothing is asked that
@@ -2077,6 +2086,20 @@ export function ChatShell({
                     }}
                   >
                     {onPopIn ? 'Return to main window' : 'Open in its own window'}
+                  </button>
+                ) : null}
+                {/* The Tools chip shows only when something is held back; this row always opens its panel. */}
+                {roleHeard ? (
+                  <button
+                    className="export-choice"
+                    role="menuitem"
+                    data-testid="menu-tools"
+                    onClick={() => {
+                      setExportOpen(false)
+                      setToolsOpen(true)
+                    }}
+                  >
+                    Tools this chat can use
                   </button>
                 ) : null}
                 <button className="export-choice" role="menuitem" onClick={() => runExport('markdown')}>

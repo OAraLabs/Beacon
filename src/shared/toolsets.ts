@@ -129,3 +129,62 @@ export function groupLine(g: ToolsetGroup): string {
   const n = g.tools.length
   return on === n ? `${n} tool${n === 1 ? '' : 's'}` : `${on} of ${n} tools`
 }
+
+export interface ToolsetsSummary {
+  groupsOff: number
+  groupsTotal: number
+  /** Tools the next run is offered: the ones on, in groups that are on. */
+  toolsOn: number
+  /** Every tool listed, in every group. */
+  toolsTotal: number
+  /** Something is held back: a group is off, or a tool inside a group that is on. */
+  restricted: boolean
+}
+
+export function toolsetsSummary(t: Toolsets): ToolsetsSummary {
+  let groupsOff = 0
+  let toolsOn = 0
+  let toolsTotal = 0
+  for (const g of t.groups) {
+    if (!g.enabled) groupsOff++
+    toolsTotal += g.tools.length
+    if (g.enabled) toolsOn += g.tools.filter((x) => x.enabled).length
+  }
+  return { groupsOff, groupsTotal: t.groups.length, toolsOn, toolsTotal, restricted: groupsOff > 0 || toolsOn < toolsTotal }
+}
+
+/** Whether the chip shows itself: only when the daemon listed groups and something is held back. A chat with
+ *  everything on, an older Prometheus, or a failed read leaves it hidden (the chat's ⋯ menu still opens the panel). */
+export function toolsetsRestricted(a: ToolsetsAnswer | null): boolean {
+  return a?.kind === 'toolsets' && toolsetsSummary(a.toolsets).restricted
+}
+
+/** The chip's words, in groups AND tools, so "15" is never read as fifteen tools:
+ *  "Tools: 3 groups off · 38 of 52 available", or "Tools: 38 of 52 available" when only single tools are off. */
+export function toolsetsChipLabel(t: Toolsets): string {
+  const s = toolsetsSummary(t)
+  // A group that is off often lists no tools (an MCP server that failed to connect never said what it has), so all
+  // the tools listed can be available with groups still off: then the count is just how many, not "52 of 52".
+  const avail = s.toolsOn < s.toolsTotal ? `${s.toolsOn} of ${s.toolsTotal} available` : `${s.toolsOn} available`
+  if (s.groupsOff === 0) return `Tools: ${avail}`
+  return `Tools: ${s.groupsOff} group${s.groupsOff === 1 ? '' : 's'} off · ${avail}`
+}
+
+/** The chip's tooltip: each group that is off, with the daemon's reason, one per line. */
+export function toolsetsOffReasons(t: Toolsets): string {
+  return t.groups
+    .filter((g) => !g.enabled)
+    .map((g) => `${g.label}: ${g.reason ?? 'off'}`)
+    .join('\n')
+}
+
+/** A group's tool count, beside its name in the panel: "6 tools", or "4 of 6 tools" when some are off. Empty for a
+ *  group that is off and lists none: an MCP server that failed to connect never said how many it has, and "0 tools"
+ *  would claim it has none. */
+export function groupCount(g: ToolsetGroup): string {
+  const n = g.tools.length
+  if (n === 0 && !g.enabled) return ''
+  const on = g.tools.filter((t) => t.enabled).length
+  const noun = `tool${n === 1 ? '' : 's'}`
+  return g.enabled && on < n ? `${on} of ${n} ${noun}` : `${n} ${noun}`
+}

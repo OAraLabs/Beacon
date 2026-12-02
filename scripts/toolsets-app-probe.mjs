@@ -44,6 +44,10 @@ const rest = createServer((req, res) => {
       if (state.mode === 'ok') { const c = fx('operator, own session'); return json(res, c.status, c.response) }
       if (state.mode === 'held') { const c = fx("held device's session, read by the operator"); return json(res, c.status, c.response) }
       if (state.mode === 'noagent') { const c = fx('no agent loop'); return json(res, c.status, c.response) }
+      if (state.mode === 'allon') {
+        const c = fx('operator, own session')
+        return json(res, 200, { ...c.response, groups: c.response.groups.filter((g) => g.enabled && g.tools.every((t) => t.enabled)) })
+      }
       return json(res, 404, { detail: 'Not Found' })
     }
     if (url === '/api/hello') return json(res, 200, { v: '0.9.28', name: 'Stand-in', agent: 'Atlas', fp: 'd'.repeat(16), pair: 'approve', tls: false })
@@ -89,40 +93,61 @@ try {
   const CHIP = `document.querySelector('[data-testid="toolsets-chip"]')`
   const MENU = `document.querySelector('[data-testid="toolsets-menu"]')`
   const label = () => ev(`${CHIP}?.querySelector('.model-switcher-label')?.textContent ?? null`)
-  const menu = () => ev(`${MENU} ? { text: ${MENU}.innerText, groups: [...${MENU}.querySelectorAll('[data-testid="toolset-group"]')].map((g) => ({ id: g.dataset.group, line: g.querySelector('[data-testid="toolset-line"]')?.textContent })), statement: ${MENU}.querySelector('[data-testid="toolsets-statement"]')?.textContent ?? null } : null`)
+  const menu = () => ev(`${MENU} ? { text: ${MENU}.innerText, groups: [...${MENU}.querySelectorAll('[data-testid="toolset-group"]')].map((g) => ({ id: g.dataset.group, line: g.querySelector('[data-testid="toolset-line"]')?.textContent, count: g.querySelector('[data-testid="toolset-count"]')?.textContent })), statement: ${MENU}.querySelector('[data-testid="toolsets-statement"]')?.textContent ?? null } : null`)
   const toggle = () => ev(`(() => { ${CHIP}?.querySelector('button')?.click(); return true })()`)
 
+  const openViaMore = () => ev(`(() => { document.querySelector('button.thread-more')?.click(); return true })()`).then(() => sleep(150)).then(() => ev(`(() => { const b = document.querySelector('[data-testid="menu-tools"]'); b?.click(); return !!b })()`))
+  const title = () => ev(`${CHIP}?.querySelector('button')?.title ?? null`)
+
   const op = fx('operator, own session').response
-  const on = op.groups.filter((g) => g.enabled).length
-  const chipText = await until(label, (v) => v === `Tools ${on}/${op.groups.length}`, 10000)
-  check(chipText === `Tools ${on}/${op.groups.length}`, "the chat header has a Tools chip counting the groups this chat's next run gets", chipText)
+  const off = op.groups.filter((g) => !g.enabled).length
+  const listed = op.groups.reduce((k, g) => k + g.tools.length, 0)
+  const avail = op.groups.filter((g) => g.enabled).reduce((k, g) => k + g.tools.filter((t) => t.enabled).length, 0)
+  const want = `Tools: ${off} groups off · ${avail < listed ? `${avail} of ${listed}` : avail} available`
+  const chipText = await until(label, (v) => v === want, 10000)
+  check(chipText === want, 'with groups off, the chip shows and names groups AND tools, never a bare count', chipText)
+  check(/code intelligence is off on this daemon/.test((await title()) ?? ''), "the chip's tooltip lists each off group's reason")
   await toggle()
   const m = await until(menu, (v) => (v?.groups.length ?? 0) > 0)
   check(m?.groups.length === op.groups.length && m.groups[0].id === 'files' && m.groups.some((g) => g.id === 'mcp:notes'), 'it opens on every group, first-party then MCP, in the daemon\'s order', JSON.stringify(m?.groups.map((g) => g.id)))
   check(m?.groups.find((g) => g.id === 'coding')?.line === 'code intelligence is off on this daemon (lsp.enabled)' && m.groups.find((g) => g.id === 'mcp:github')?.line === 'server failed to connect', 'a group that is off says why, in the daemon\'s words')
-  check(m?.groups.find((g) => g.id === 'files')?.line === '6 tools' && /next run/.test(m.text), 'an on group says how many tools, and the menu says it applies to the next run')
+  check(m?.groups.find((g) => g.id === 'files')?.count === '6 tools' && m.groups.every((g) => /^\d+ tools?$/.test(g.count ?? '') || (g.count === undefined && g.line)) && /next run/.test(m.text), 'every group shows its tool count, and the menu says it applies to the next run', JSON.stringify(m?.groups.map((g) => g.count)))
   await ev(`(() => { [...${MENU}.querySelectorAll('[data-testid="toolset-group"]')].find((g) => g.dataset.group === 'mcp:notes')?.querySelector('button')?.click(); return true })()`)
   const tools = await until(() => ev(`${MENU}?.querySelector('[data-testid="toolset-tools"]')?.innerText ?? null`), (v) => v !== null, 3000)
   check(/mcp__notes__search/.test(tools ?? '') && /reads only/.test(tools ?? ''), 'a group opens to its tools, marked when they only read', tools)
   await shot('toolsets-menu')
   await toggle()
 
-  state.mode = 'held'
+  state.mode = 'allon'
   await toggle()
+  await toggle()
+  const gone = await until(() => ev(`!!${CHIP}`), (v) => v === false, 5000)
+  check(gone === false, 'nothing held back: the chip is gone from the header')
+  await shot('toolsets-all-on')
+  check(await openViaMore(), "the chat's ⋯ menu has a Tools row")
+  const viaMore = await until(menu, (v) => (v?.groups.length ?? 0) > 0)
+  check((viaMore?.groups.length ?? 0) > 0 && viaMore.groups.every((g) => g.line === undefined), "it opens the panel from the ⋯ menu, every group on", JSON.stringify(viaMore?.groups.length))
+  await toggle()
+  check((await until(() => ev(`!!${CHIP}`), (v) => v === false, 3000)) === false, 'closed again, the chip hides again')
+
+  state.mode = 'held'
+  await openViaMore()
   const held = await until(menu, (v) => /held to profile 'research'/.test(v?.text ?? ''))
   check(/held to profile 'research'/.test(held?.text ?? ''), 'opening it asks again: a held device\'s chat shows the groups its profile leaves out, and why')
   await toggle()
 
   state.mode = 'old'
+  await until(() => ev(`!!${CHIP}`), (v) => v === true, 3000)
   await toggle()
   const old = await until(menu, (v) => v?.statement !== null && v?.statement !== undefined)
   check(/doesn't list a chat's tools yet/.test(old?.statement ?? ''), 'an older Prometheus: a plain sentence, not an empty list', old?.statement)
   await shot('toolsets-old-daemon')
   await toggle()
 
+  check((await until(() => ev(`!!${CHIP}`), (v) => v === false, 3000)) === false, 'an older Prometheus lists nothing held back: no chip once its panel is closed')
   state.mode = 'noagent'
   const before = state.reads
-  await toggle()
+  await openViaMore()
   const none = await until(menu, (v) => /No agent is running/.test(v?.statement ?? ''))
   check(/No agent is running/.test(none?.statement ?? '') && state.reads === before + 1, 'no agent loop: says so (one read for the opening)', `${state.reads - before} reads`)
   await ev(`document.activeElement?.blur?.(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true`)
