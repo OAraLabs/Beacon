@@ -16,6 +16,8 @@ import {
   DEFAULT_LASSO_ACCELERATOR,
   LASSO_BAR_MAX_PINNED,
   LASSO_MAX_PRESETS,
+  buildActContextCaption,
+  buildSkillRunGoal,
   defaultLassoPrefs,
   formatAcceleratorLabel,
   isAllowedLassoAccelerator,
@@ -112,5 +114,16 @@ check(ipcSrc.includes('sandbox: true') && ipcSrc.includes('contextIsolation: tru
 check(!/\bipcMain\.(handle|on)\b/.test(ipcSrc), 'lasso-ipc uses handleFromShell/onFromShell exclusively (no raw ipcMain)')
 check(ipcSrc.includes('isLassoSender(e.sender)'), 'frame/cancel/commit handlers restrict sender to the active #lasso window')
 check(ipcSrc.includes('mode: 0o600'), 'saved PNG files use 0600 permissions')
+check(ipcSrc.includes("autoSend: handoffMode === 'act' ? false"), 'Box-to-Act NEVER auto-sends from a box drag')
+
+// 7. Phase 3 Box-to-Act helpers & QuickCapture computer-door compliance
+check(buildSkillRunGoal('crm-intake').includes('crm-intake'), 'buildSkillRunGoal names the selected skill')
+const cap = buildActContextCaption({ x: 10, y: 20, width: 300, height: 150 }, 'Fill form', 'crm-intake')
+check(cap.includes('300×150') && cap.includes('untrusted screen content'), 'Act context caption includes box size and untrusted screen framing')
+
+const qcSrc = readFileSync(resolve('src/renderer/src/components/QuickCapture.tsx'), 'utf8')
+check(qcSrc.includes('computerTaskStartBody('), 'QuickCapture Act path builds task body via @shared/computer-door')
+check(qcSrc.includes('startFormError('), 'QuickCapture Act path validates goal via @shared/computer-door')
+check(qcSrc.includes('pickerRows(') && qcSrc.includes('isNeedsApp('), 'QuickCapture Act path uses computer-door picker & needs_app flow')
 
 console.log('lasso-smoke: PASS')

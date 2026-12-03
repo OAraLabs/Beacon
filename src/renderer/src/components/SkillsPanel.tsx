@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { asList, isAuthError, mergeSkillPins, type SkillDTO, type SkillDraftDTO, type SkillListDTO } from '@shared/daemon-api'
+import { buildSkillRunGoal } from '@shared/lasso'
 import { formatRecordElapsed, idleSkillRecordState, type SkillRecordState } from '@shared/skill-record'
 import { usePreview } from '../preview-store'
 import { NotAuthorized } from './NotAuthorized'
@@ -434,6 +435,20 @@ export function SkillsPanel() {
                     <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--c-text-faint)' }}>{s.source}</span>
                   ) : null}
                   <span style={{ flex: 1 }} />
+                  <button
+                    style={btn('var(--sang)', isRecording)}
+                    disabled={isRecording}
+                    title="Draw a box over the target app to run this skill behind approvals"
+                    onClick={() =>
+                      void window.beacon?.lasso.start({
+                        mode: 'act',
+                        skillName: s.name,
+                        seedGoal: buildSkillRunGoal(s.name)
+                      })
+                    }
+                  >
+                    Run on screen
+                  </button>
                   {s.pinnable ? (
                     <button
                       style={btn(s.pinned ? 'var(--c-warn)' : 'var(--c-text-dim)', pinBusy === s.name)}
