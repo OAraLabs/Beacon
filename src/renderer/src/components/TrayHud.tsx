@@ -121,22 +121,40 @@ export function TrayHud() {
         {lastEvent ? `last: ${lastEvent.label} · ${rel(lastEvent.ts)}` : 'no recent signals'}
       </div>
 
-      <button
-        style={{
-          marginTop: 'auto',
-          font: 'inherit',
-          fontSize: 13,
-          padding: '8px 12px',
-          borderRadius: 'var(--r-2)',
-          border: '1px solid var(--c-line)',
-          background: 'var(--c-inset)',
-          color: 'var(--c-text)',
-          cursor: 'pointer'
-        }}
-        onClick={() => window.beacon?.capture.openMain('')}
-      >
-        Open Beacon
-      </button>
+      <div style={{ marginTop: 'auto', display: 'flex', gap: 8 }}>
+        <button
+          style={{
+            flex: 1,
+            font: 'inherit',
+            fontSize: 12,
+            padding: '8px 10px',
+            borderRadius: 'var(--r-2)',
+            border: '1px solid var(--sang)',
+            background: 'var(--sang)',
+            color: 'var(--on-sang)',
+            cursor: 'pointer'
+          }}
+          onClick={() => void window.beacon?.lasso.start()}
+        >
+          Screen Lasso
+        </button>
+        <button
+          style={{
+            flex: 1,
+            font: 'inherit',
+            fontSize: 12,
+            padding: '8px 10px',
+            borderRadius: 'var(--r-2)',
+            border: '1px solid var(--c-line)',
+            background: 'var(--c-inset)',
+            color: 'var(--c-text)',
+            cursor: 'pointer'
+          }}
+          onClick={() => window.beacon?.capture.openMain('')}
+        >
+          Open Beacon
+        </button>
+      </div>
     </div>
   )
 }
