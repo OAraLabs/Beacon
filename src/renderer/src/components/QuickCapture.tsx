@@ -1,6 +1,15 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { SessionSummary } from '@shared/ipc'
-import type { LassoHandoff } from '@shared/lasso'
+import {
+  EMPTY_START_FORM,
+  computerTaskStartBody,
+  isNeedsApp,
+  pickerRows,
+  startFormError,
+  type DoorRefusal,
+  type StartForm
+} from '@shared/computer-door'
+import { buildActContextCaption, type LassoHandoff, type LassoRect } from '@shared/lasso'
 import { screenAccessHint, screenshotFilename, type CaptureSourcesResult } from '@shared/capture'
 import {
   CAPTURE_DEFAULT_TARGET,
@@ -157,6 +166,14 @@ export function QuickCapture() {
   const [files, setFiles] = useState<PendingFile[]>([])
   const [note, setNote] = useState('')
   const [copiedReply, setCopiedReply] = useState(false)
+  // Phase 3 Box-to-Act (approval-gated Computer Use) state
+  const [actMode, setActMode] = useState(false)
+  const [actForm, setActForm] = useState<StartForm>(EMPTY_START_FORM)
+  const [actRegion, setActRegion] = useState<LassoRect | undefined>(undefined)
+  const [actSkill, setActSkill] = useState<string | undefined>(undefined)
+  const [actApps, setActApps] = useState<string[]>([])
+  const [actRefusal, setActRefusal] = useState<DoorRefusal | null>(null)
+  const [actBusy, setActBusy] = useState(false)
   // The screenshot picker: null = closed; `sources` null = still listing.
   const [picker, setPicker] = useState<{ sources: CaptureSourcesResult | null; busy: boolean } | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -345,6 +362,25 @@ export function QuickCapture() {
       setPicker(null)
       setNote('')
       setCopiedReply(false)
+      setActRefusal(null)
+      if (h.mode === 'act') {
+        setActMode(true)
+        setActForm({ goal: h.prompt, text: '', app: '' })
+        setActRegion(h.region)
+        setActSkill(h.skillName)
+        setFiles([shot])
+        setReply('')
+        setStreaming(false)
+        void b.computer
+          .listApps()
+          .then((res) => {
+            if (res.ok) setActApps(pickerRows(res.value?.apps ?? []))
+            else setActRefusal(res.refusal)
+          })
+          .catch(() => undefined)
+        return
+      }
+      setActMode(false)
       if (h.autoSend) {
         setDraft(h.prompt)
         setFiles([shot])
@@ -361,6 +397,58 @@ export function QuickCapture() {
     void b.capture.pendingHandoff().then(applyHandoff).catch(() => undefined)
     return off
   }, [])
+
+  const startActTask = async (): Promise<void> => {
+    const b = window.beacon
+    if (!b || actBusy) return
+    const formErr = startFormError(actForm)
+    if (formErr) {
+      setNote(formErr)
+      return
+    }
+    setActBusy(true)
+    setNote('')
+    setActRefusal(null)
+    try {
+      let sessionId = targetRef.current
+      if (sessionId === CAPTURE_NEW_TARGET) {
+        const res = (await b.daemon.write('/api/sessions', { gateway: BEACON_GATEWAY }, 'POST').catch(() => null)) as {
+          session_id?: string
+        } | null
+        if (!res?.session_id) {
+          setNote('Could not start a new conversation. Open Beacon to verify your connection.')
+          return
+        }
+        sessionId = res.session_id
+        targetRef.current = sessionId
+        setStarted(sessionId)
+        setTarget(sessionId)
+      }
+      void b.settings.set(CAPTURE_TARGET_KEY, sessionId).catch(() => undefined)
+      // Upload the cropped box screenshot as visual context before starting the gated computer-use task.
+      if (files.length > 0) {
+        const caption = buildActContextCaption(actRegion, actForm.goal, actSkill)
+        await sendUploads((req) => b.chat.upload(req), sessionId, files, caption)
+      }
+      const res = await b.computer.startTask(computerTaskStartBody(actForm, sessionId))
+      if (res.ok) {
+        setFiles([])
+        setActMode(false)
+        setActForm(EMPTY_START_FORM)
+        // Hand focus to Beacon's main window on this session so ProgressPane + SecurityGate approval cards run live.
+        b.capture.openMain(sessionId)
+      } else if (isNeedsApp(res.refusal)) {
+        setActApps(pickerRows(res.refusal.options))
+        setActRefusal(res.refusal)
+      } else {
+        setActRefusal(res.refusal)
+      }
+    } catch (err) {
+      setNote(err instanceof Error ? err.message : String(err))
+    } finally {
+      setActBusy(false)
+    }
+  }
 
   const onKey = (e: React.KeyboardEvent): void => {
     if (e.key === 'Enter' && !e.shiftKey && e.target === inputRef.current) {
@@ -382,31 +470,114 @@ export function QuickCapture() {
   }
 
   const hint = picker?.sources ? screenAccessHint(picker.sources.access) : ''
+  const actFormErr = startFormError(actForm)
   return (
     <div style={shell} onKeyDown={onKey}>
-      <div style={inputRow}>
-        <span style={{ color: 'var(--c-arc)', display: 'inline-flex', flexShrink: 0 }} aria-hidden>
-          <Icon name="zap" size={16} />
-        </span>
-        <textarea
-          ref={inputRef}
-          style={textArea}
-          rows={2}
-          autoFocus
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onPaste={(e) => {
-            const pasted = Array.from(e.clipboardData.files)
-            if (pasted.length > 0) {
-              e.preventDefault()
-              void addFiles(pasted)
-            }
-          }}
-          placeholder="Ask Prometheus…  (Enter to send · ⌘V adds a copied file or image · Esc to hide)"
-          spellCheck={false}
-          aria-label="Message"
-        />
-      </div>
+      {actMode ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minHeight: 0, overflowY: 'auto' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--c-text)' }}>
+              Computer Use · approval-gated{actSkill ? ` · ${actSkill}` : ''}
+            </span>
+            <button
+              style={toolBtn(actBusy)}
+              disabled={actBusy}
+              onClick={() => {
+                setActMode(false)
+                setDraft(actForm.goal)
+              }}
+            >
+              Switch to Chat
+            </button>
+          </div>
+          <input
+            type="text"
+            style={{ ...textArea, flex: 'none', padding: '7px 10px', fontSize: 12 }}
+            value={actForm.goal}
+            disabled={actBusy}
+            onChange={(e) => setActForm((f) => ({ ...f, goal: e.target.value }))}
+            placeholder="Goal (e.g. Fill out the highlighted form)"
+            aria-label="Computer use goal"
+          />
+          <input
+            type="text"
+            style={{ ...textArea, flex: 'none', padding: '7px 10px', fontSize: 12 }}
+            value={actForm.text}
+            disabled={actBusy}
+            onChange={(e) => setActForm((f) => ({ ...f, text: e.target.value }))}
+            placeholder="Optional text to type (kept separate from goal)"
+            aria-label="Text to type"
+          />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <select
+              style={{ ...selectStyle, flex: 1, maxWidth: 'none', padding: '6px 8px', fontSize: 12 }}
+              value={actForm.app}
+              disabled={actBusy}
+              onChange={(e) => setActForm((f) => ({ ...f, app: e.target.value }))}
+              aria-label="Target application"
+            >
+              <option value="">Use bound app (or ask)</option>
+              {actApps.map((appName) => (
+                <option key={appName} value={appName}>
+                  {appName}
+                </option>
+              ))}
+            </select>
+            <button
+              style={{
+                padding: '6px 12px',
+                borderRadius: 'var(--r-2)',
+                border: `1px solid ${actBusy || actFormErr ? 'var(--c-line)' : 'var(--sang)'}`,
+                background: actBusy || actFormErr ? 'var(--c-inset)' : 'var(--sang)',
+                color: actBusy || actFormErr ? 'var(--c-text-faint)' : 'var(--on-sang)',
+                cursor: actBusy || actFormErr ? 'not-allowed' : 'pointer',
+                font: 'inherit',
+                fontSize: 12,
+                fontWeight: 600,
+                whiteSpace: 'nowrap'
+              }}
+              disabled={actBusy || actFormErr !== null}
+              onClick={() => void startActTask()}
+            >
+              {actBusy ? 'Starting…' : 'Run with approvals'}
+            </button>
+          </div>
+          {actRefusal ? (
+            <div style={{ fontSize: 11, color: 'var(--c-warn-text)', lineHeight: 1.45 }} role="status">
+              <div>{actRefusal.message}</div>
+              {actRefusal.describes ? <div style={{ color: 'var(--c-text-dim)' }}>{actRefusal.describes}</div> : null}
+            </div>
+          ) : (
+            <div style={{ fontSize: 11, color: 'var(--c-text-dim)', lineHeight: 1.4 }}>
+              Every click or keystroke will prompt for your approval in Beacon before anything runs.
+            </div>
+          )}
+        </div>
+      ) : (
+        <div style={inputRow}>
+          <span style={{ color: 'var(--c-arc)', display: 'inline-flex', flexShrink: 0 }} aria-hidden>
+            <Icon name="zap" size={16} />
+          </span>
+          <textarea
+            ref={inputRef}
+            style={textArea}
+            rows={2}
+            autoFocus
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onPaste={(e) => {
+              const pasted = Array.from(e.clipboardData.files)
+              if (pasted.length > 0) {
+                e.preventDefault()
+                void addFiles(pasted)
+              }
+            }}
+            placeholder="Ask Prometheus…  (Enter to send · ⌘V adds a copied file or image · Esc to hide)"
+            spellCheck={false}
+            aria-label="Message"
+          />
+        </div>
+      )}
 
       {files.length > 0 ? (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} role="group" aria-label="Attached">
