@@ -1,0 +1,94 @@
+// Skill Recording — pure headless model shared by main (skill-record-ipc), LassoOverlay,
+// TrayHud, SkillsPanel, and skill-record-smoke. Zero Electron imports.
+
+import type { LassoBounds, LassoRect } from './lasso'
+
+export const SKILL_RECORD_MAX_AGE_MS = 24 * 60 * 60 * 1000
+export const CACHEDIR_TAG_TEXT =
+  'Signature: 8a477f597d28d172789f06886806bc55\n# Local Beacon skill recordings excluded from unencrypted backups.\n'
+export const NOBACKUP_TEXT = 'excluded from backups by Beacon skill-recording policy\n'
+export const NO_UPLOAD_TEXT = 'on_prem_only=true\nnever_upload=true\n'
+
+export const ALLOWED_VIDEO_EXTENSIONS = new Set(['.mov', '.mp4', '.mkv', '.webm', '.m4v'])
+
+export type SkillRecordStatus = 'idle' | 'recording' | 'submitting' | 'queued' | 'error'
+
+export interface SkillRecordState {
+  status: SkillRecordStatus
+  startedAt?: number
+  region?: LassoRect
+  detail?: string
+  source?: string
+}
+
+export type SkillRecordActionResult =
+  | { ok: true; state: SkillRecordState }
+  | { ok: false; error: string; state: SkillRecordState }
+
+export function idleSkillRecordState(): SkillRecordState {
+  return { status: 'idle' }
+}
+
+/** Build exact argv for macOS `/usr/sbin/screencapture` (never through a shell). */
+export function buildScreencaptureRegionArgs(displayBounds: LassoBounds, selection: LassoRect, outPath: string): string[] {
+  const x = Math.round(displayBounds.x + selection.x)
+  const y = Math.round(displayBounds.y + selection.y)
+  const w = Math.max(16, Math.round(selection.width))
+  const h = Math.max(16, Math.round(selection.height))
+  return ['-v', '-x', '-R', `${x},${y},${w},${h}`, outPath]
+}
+
+export function skillRecordingFilename(epochMs: number): string {
+  const d = new Date(epochMs)
+  const p = (n: number): string => String(n).padStart(2, '0')
+  return `skill-recording-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.mov`
+}
+
+export function formatRecordElapsed(startedAt: number, now: number): string {
+  const sec = Math.max(0, Math.floor((now - startedAt) / 1000))
+  const m = Math.floor(sec / 60)
+  const s = sec % 60
+  return `${m}:${String(s).padStart(2, '0')}`
+}
+
+export type VideoSourceValidation =
+  | { ok: true; kind: 'url' | 'file'; source: string }
+  | { ok: false; error: string }
+
+/** Validate a user-supplied video URL or local video file path for /api/learning/video-ingest. */
+export function validateVideoSource(raw: unknown): VideoSourceValidation {
+  if (typeof raw !== 'string') return { ok: false, error: 'enter a video URL or choose a local video file' }
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.length > 2048 || /[\r\n\0]/.test(trimmed)) {
+    return { ok: false, error: 'invalid video source' }
+  }
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
+    if (!/^https?:\/\//i.test(trimmed)) {
+      return { ok: false, error: 'only http(s) video URLs are supported' }
+    }
+    try {
+      const u = new URL(trimmed)
+      if (!u.hostname) return { ok: false, error: 'URL must include a hostname' }
+      return { ok: true, kind: 'url', source: trimmed }
+    } catch {
+      return { ok: false, error: 'invalid http(s) URL' }
+    }
+  }
+  const lower = trimmed.toLowerCase()
+  const dot = lower.lastIndexOf('.')
+  const ext = dot >= 0 ? lower.slice(dot) : ''
+  if (!ALLOWED_VIDEO_EXTENSIONS.has(ext)) {
+    return { ok: false, error: 'supported video formats: .mov, .mp4, .mkv, .webm, .m4v' }
+  }
+  return { ok: true, kind: 'file', source: trimmed }
+}
+
+/** Human-readable status sentence after POST /api/learning/video-ingest returns 202/200. */
+export function formatIngestStatusMessage(resp: unknown): string {
+  if (resp && typeof resp === 'object') {
+    const obj = resp as Record<string, unknown>
+    if (typeof obj.note === 'string' && obj.note.trim()) return obj.note.trim()
+    if (typeof obj.message === 'string' && obj.message.trim()) return obj.message.trim()
+  }
+  return 'Sent to Prometheus — your skill draft will appear below once vision digest finishes.'
+}

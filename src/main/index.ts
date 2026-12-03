@@ -183,6 +183,7 @@ import {
 import { loadWindowState, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, trackWindowState } from './window-state'
 import { installContextMenu } from './context-menu'
 import { registerLassoHandlers, type LassoController } from './lasso-ipc'
+import { registerSkillRecordHandlers, type SkillRecorder } from './skill-record-ipc'
 import type { LassoHandoff } from '@shared/lasso'
 import { badgeCount, displayedBadgeCount } from '@shared/badge'
 import { applyPins, askHelloOverTls, installPinning, isConnectionMismatch, onPinMismatch, pinnedFetch } from './tls-pin'
@@ -1766,6 +1767,7 @@ function createWindow(): void {
 // so it rides the existing bridge — broadcast() already reaches every window with stream frames.
 let captureWindow: BrowserWindow | null = null
 let lassoController: LassoController | null = null
+let skillRecorder: SkillRecorder | null = null
 let pendingLassoHandoff: LassoHandoff | null = null
 
 function deliverLassoToQuickCapture(handoff: LassoHandoff, pos: { x: number; y: number }): void {
@@ -1972,15 +1974,26 @@ function trayMenu(): Electron.Menu {
     ...trayUpdateLine(),
     { type: 'separator' },
     { label: 'Open Beacon', click: showWindow, accelerator: SUMMON_ACCELERATOR },
-    {
-      label: 'Screen Lasso',
-      click: () => {
-        void lassoController?.start()
-      },
-      ...(lassoController?.getPrefs().prefs.accelerator
-        ? { accelerator: lassoController.getPrefs().prefs.accelerator }
-        : {})
-    },
+    ...(skillRecorder?.isRecording()
+      ? ([
+          {
+            label: '● Stop Skill Recording',
+            click: () => {
+              void skillRecorder?.stop()
+            }
+          }
+        ] as Electron.MenuItemConstructorOptions[])
+      : ([
+          {
+            label: 'Screen Lasso',
+            click: () => {
+              void lassoController?.start()
+            },
+            ...(lassoController?.getPrefs().prefs.accelerator
+              ? { accelerator: lassoController.getPrefs().prefs.accelerator }
+              : {})
+          }
+        ] as Electron.MenuItemConstructorOptions[])),
     {
       label: 'Settings…',
       click: () => {
@@ -2774,6 +2787,18 @@ app.whenReady().then(() => {
     return h
   })
 
+  skillRecorder = registerSkillRecordHandlers({
+    writeDaemon: async (path, body) => {
+      const conn = connection
+      if (!conn) throw new Error('Beacon is not connected to Prometheus.')
+      return conn.writeDaemon(path, body, 'POST')
+    },
+    broadcast,
+    onStateChanged: () => {
+      updateTray()
+    }
+  })
+
   lassoController = registerLassoHandlers({
     getSetting: (key) => {
       const raw = repo?.getSetting(key)
@@ -2796,6 +2821,11 @@ app.whenReady().then(() => {
       showWindow()
       mainWindow?.webContents.send(IPC.OPEN_SETTINGS)
     },
+    startSkillRecording: (displayBounds, rect) =>
+      skillRecorder?.startRegion(displayBounds, rect) ?? Promise.resolve({ ok: false, error: 'skill recorder unavailable' }),
+    isRecordingSkill: () => skillRecorder?.isRecording() === true,
+    stopSkillRecording: () =>
+      skillRecorder?.stop() ?? Promise.resolve({ ok: false, error: 'skill recorder unavailable' }),
     onPrefsChanged: () => {
       updateTray()
     }
@@ -2964,6 +2994,7 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   isQuitting = true
+  skillRecorder?.dispose()
   lassoController?.dispose()
   streamBatcher.dispose() // frames still buffered go to the windows before they close
   // Terminal pane: the ptys live in main and outlive windows, so quit is the one place they die.

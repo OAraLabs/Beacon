@@ -57,6 +57,12 @@ export interface LassoPrefsSnapshot {
   shortcutRegistered: boolean
 }
 
+export type LassoStartMode = 'default' | 'record'
+
+export interface LassoStartOptions {
+  mode?: LassoStartMode
+}
+
 export interface LassoDisplayFrame {
   frameId: string
   dataUrl: string
@@ -65,11 +71,13 @@ export interface LassoDisplayFrame {
   imageHeight: number
   scaleFactor: number
   prefs: LassoPrefs
+  mode: LassoStartMode
 }
 
 export type LassoCommitRequest =
   | { frameId: string; rect: LassoRect; action: 'copy' }
   | { frameId: string; rect: LassoRect; action: 'save' }
+  | { frameId: string; rect: LassoRect; action: 'record' }
   | { frameId: string; rect: LassoRect; action: 'handoff'; prompt: string; autoSend: boolean; label: string }
 
 export type LassoCommitResult =

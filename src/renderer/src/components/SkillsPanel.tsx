@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { asList, isAuthError, mergeSkillPins, type SkillDTO, type SkillDraftDTO, type SkillListDTO } from '@shared/daemon-api'
+import { formatRecordElapsed, idleSkillRecordState, type SkillRecordState } from '@shared/skill-record'
 import { usePreview } from '../preview-store'
 import { NotAuthorized } from './NotAuthorized'
 
@@ -27,6 +28,29 @@ const btn = (c: string, disabled = false): CSSProperties => ({
   font: 'inherit'
 })
 const empty: CSSProperties = { padding: 40, textAlign: 'center', color: 'var(--c-text-dim)', fontSize: 13, lineHeight: 1.6 }
+const primaryBtn = (disabled = false): CSSProperties => ({
+  padding: '5px 12px',
+  fontSize: 12,
+  fontWeight: 600,
+  background: disabled ? 'var(--c-inset)' : 'var(--sang)',
+  border: `1px solid ${disabled ? 'var(--c-line)' : 'var(--sang)'}`,
+  borderRadius: 6,
+  color: disabled ? 'var(--c-text-faint)' : 'var(--on-sang)',
+  cursor: disabled ? 'not-allowed' : 'pointer',
+  font: 'inherit',
+  whiteSpace: 'nowrap'
+})
+const urlInputStyle = (disabled = false): CSSProperties => ({
+  flex: 1,
+  minWidth: 180,
+  padding: '5px 10px',
+  fontSize: 12,
+  borderRadius: 6,
+  border: '1px solid var(--c-line)',
+  background: 'var(--c-inset)',
+  color: disabled ? 'var(--c-text-faint)' : 'var(--c-text)',
+  font: 'inherit'
+})
 
 function age(iso?: string): string {
   const t = iso ? Date.parse(iso) : NaN
@@ -161,6 +185,10 @@ export function SkillsPanel() {
   const [pinBusy, setPinBusy] = useState<string | null>(null)
   const [authErr, setAuthErr] = useState(false)
   const [seen, setSeen] = useState(false)
+  const [recOpen, setRecOpen] = useState(false)
+  const [recState, setRecState] = useState<SkillRecordState>(idleSkillRecordState)
+  const [urlInput, setUrlInput] = useState('')
+  const [nowMs, setNowMs] = useState(() => Date.now())
   const { open: openPreview } = usePreview()
   const mountedRef = useRef(true)
   useEffect(() => {
@@ -242,6 +270,19 @@ export function SkillsPanel() {
       .catch(() => openPreview({ kind: 'text', title: `skill: ${name}`, body: '(could not load the definition)' }))
   }
 
+  useEffect(() => {
+    const b = window.beacon
+    if (!b) return
+    void b.skillRecord.state().then(setRecState).catch(() => undefined)
+    return b.skillRecord.onChanged(setRecState)
+  }, [])
+
+  useEffect(() => {
+    if (recState.status !== 'recording') return
+    const id = setInterval(() => setNowMs(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [recState.status])
+
   if (authErr)
     return (
       <div style={panel}>
@@ -252,23 +293,127 @@ export function SkillsPanel() {
       </div>
     )
 
+  const recBusy = recState.status === 'submitting'
+  const isRecording = recState.status === 'recording'
+
   return (
     <div style={panel}>
-      <div className="wiki-mode-bar">
-        <div className="wiki-mode-seg" role="tablist" aria-label="Skills sections">
-          <button role="tab" aria-selected={section === 'installed'} className={`wiki-mode-btn${section === 'installed' ? ' is-active' : ''}`} onClick={() => setSection('installed')}>
-            Installed &amp; Pinned · {mergedSkills.length}
-          </button>
-          <button role="tab" aria-selected={section === 'drafts'} className={`wiki-mode-btn${section === 'drafts' ? ' is-active' : ''}`} onClick={() => setSection('drafts')}>
-            Proposed Drafts{drafts.length > 0 ? ` · ${drafts.length}` : ''}
-          </button>
+      <div className="wiki-mode-bar" style={{ justifyContent: 'space-between', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flexWrap: 'wrap' }}>
+          <div className="wiki-mode-seg" role="tablist" aria-label="Skills sections">
+            <button role="tab" aria-selected={section === 'installed'} className={`wiki-mode-btn${section === 'installed' ? ' is-active' : ''}`} onClick={() => setSection('installed')}>
+              Installed &amp; Pinned · {mergedSkills.length}
+            </button>
+            <button role="tab" aria-selected={section === 'drafts'} className={`wiki-mode-btn${section === 'drafts' ? ' is-active' : ''}`} onClick={() => setSection('drafts')}>
+              Proposed Drafts{drafts.length > 0 ? ` · ${drafts.length}` : ''}
+            </button>
+          </div>
+          <span className="wiki-mode-meta">
+            {section === 'installed'
+              ? 'Active skills on this Prometheus — pin auto-skills to keep them loaded'
+              : 'Proposed drafts awaiting review — accept to install under skills/auto/'}
+          </span>
         </div>
-        <span className="wiki-mode-meta">
-          {section === 'installed'
-            ? 'Active skills on this Prometheus — pin auto-skills to keep them loaded'
-            : 'Proposed drafts awaiting review — accept to install under skills/auto/'}
-        </span>
+        {isRecording ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+            <button style={primaryBtn(false)} onClick={() => void window.beacon?.skillRecord.stop()}>
+              Stop &amp; Create ({formatRecordElapsed(recState.startedAt ?? nowMs, nowMs)})
+            </button>
+            <button style={btn('var(--c-text-dim)', false)} onClick={() => void window.beacon?.skillRecord.cancel()}>
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <button
+            style={recOpen ? btn('var(--c-text-dim)', recBusy) : primaryBtn(recBusy)}
+            disabled={recBusy}
+            onClick={() => setRecOpen((v) => !v)}
+          >
+            {recOpen ? 'Close' : 'Record skill'}
+          </button>
+        )}
       </div>
+
+      {recOpen || recState.status !== 'idle' ? (
+        <div
+          style={{
+            padding: '10px 16px',
+            borderBottom: '1px solid var(--c-line)',
+            background: 'var(--c-base)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            flexShrink: 0
+          }}
+        >
+          {recOpen && !isRecording ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                style={primaryBtn(recBusy)}
+                disabled={recBusy}
+                onClick={() => {
+                  setRecOpen(false)
+                  void window.beacon?.lasso.start({ mode: 'record' })
+                }}
+              >
+                Draw box &amp; record
+              </button>
+              <button
+                style={btn('var(--c-text)', recBusy)}
+                disabled={recBusy}
+                onClick={() => void window.beacon?.skillRecord.pickVideo()}
+              >
+                Import video…
+              </button>
+              <input
+                type="url"
+                style={urlInputStyle(recBusy)}
+                disabled={recBusy}
+                value={urlInput}
+                onChange={(e) => setUrlInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && urlInput.trim()) {
+                    void window.beacon?.skillRecord.ingestUrl(urlInput.trim()).then((r) => {
+                      if (r?.ok) setUrlInput('')
+                    })
+                  }
+                }}
+                placeholder="Or paste walkthrough video URL…"
+                aria-label="Walkthrough video URL"
+              />
+              <button
+                style={btn('var(--c-text)', recBusy || !urlInput.trim())}
+                disabled={recBusy || !urlInput.trim()}
+                onClick={() =>
+                  void window.beacon?.skillRecord.ingestUrl(urlInput.trim()).then((r) => {
+                    if (r?.ok) setUrlInput('')
+                  })
+                }
+              >
+                Ingest URL
+              </button>
+            </div>
+          ) : null}
+
+          {recState.detail ? (
+            <div
+              role="status"
+              style={{
+                fontSize: 12,
+                color:
+                  recState.status === 'error'
+                    ? 'var(--c-err)'
+                    : recState.status === 'queued'
+                      ? 'var(--c-ok)'
+                      : 'var(--c-text-dim)'
+              }}
+            >
+              {recState.detail}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       <div style={body} role="tabpanel" aria-label={section === 'installed' ? 'Installed and pinned skills' : 'Proposed skill drafts'}>
         {section === 'installed' ? (
           mergedSkills.length === 0 ? (
@@ -314,7 +459,7 @@ export function SkillsPanel() {
           <div style={empty}>
             No pending skill drafts.
             <br />
-            Drafts appear when GEPA or video ingestion proposes a new skill.
+            Click <strong>Record skill</strong> above, use Screen Lasso, or send a browser trace from the OAra Chrome extension.
           </div>
         ) : (
           drafts.map((d) => (
