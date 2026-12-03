@@ -64,7 +64,7 @@ const gateway = createServer((req, res) => {
     if (url === '/api/extensions') {
       return res.end(JSON.stringify({
         extensions: capable
-          ? [{ name: 'home', kind: 'home', enabled: true, healthy: true, has_control: true, manifest: { schema: 'prometheus-extension-manifest/1', name: 'home', kind: 'home', capabilities: ['home/1'] } }]
+          ? [{ name: 'home', kind: 'home', enabled: true, healthy: true, has_control: true, manifest: { schema: 'prometheus-extension-manifest/1', name: 'home', kind: 'home', capabilities: ['home/1'], read_paths: ['/v1/status', '/v1/devices', '/v1/activity', '/v1/actions/{request_id}', '/v1/approval-preview'] } }]
           : [],
         count: capable ? 1 : 0
       }))
