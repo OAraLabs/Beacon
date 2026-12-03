@@ -105,6 +105,14 @@ export const IPC = {
   LASSO_OPEN_SETTINGS: 'lasso:open-settings', // #lasso -> main (send): dismiss overlay and open Settings at Screen Lasso
   LASSO_PREFS_GET: 'lasso:prefs:get', // renderer -> main: canonical LassoPrefs + live shortcut status
   LASSO_PREFS_SET: 'lasso:prefs:set', // renderer -> main: persist LassoPrefs + refresh global shortcut live
+  // Skill Recording (Phase 2, @shared/skill-record): region screen recording or video import
+  // routed through Prometheus POST /api/learning/video-ingest → drafts in SkillsPanel.
+  SKILL_RECORD_STATE: 'skill-record:state', // renderer -> main: current recording/ingest state
+  SKILL_RECORD_CHANGED: 'skill-record:changed', // main -> all windows: state transitions
+  SKILL_RECORD_STOP: 'skill-record:stop', // renderer -> main: stop active recording and submit to Prometheus
+  SKILL_RECORD_CANCEL: 'skill-record:cancel', // renderer -> main: abort active recording and delete temp file
+  SKILL_RECORD_PICK_VIDEO: 'skill-record:pick-video', // renderer -> main: choose a local video file and ingest
+  SKILL_RECORD_INGEST_URL: 'skill-record:ingest-url', // renderer -> main: validate URL and ingest
   EVENTS_RECENT: 'events:recent', // renderer -> main: GET /api/events/recent (activity-feed backfill)
   ARTIFACTS_LIST: 'artifacts:list', // renderer -> main: GET /api/artifacts (outbox manifest — chip matching)
   ARTIFACT_DOWNLOAD: 'artifacts:download', // renderer -> main: fetch by content id, save to ~/Downloads, reveal
@@ -1235,13 +1243,22 @@ export interface BeaconBridge {
   }
   /** Screen Lasso (@shared/lasso): user-triggered region selection overlay + customizable presets. */
   lasso: {
-    start(): Promise<{ ok: boolean; error?: string }>
+    start(opts?: import('./lasso').LassoStartOptions): Promise<{ ok: boolean; error?: string }>
     frame(): Promise<import('./lasso').LassoDisplayFrame | null>
     cancel(): void
     commit(req: import('./lasso').LassoCommitRequest): Promise<import('./lasso').LassoCommitResult>
     openSettings(): void
     getPrefs(): Promise<import('./lasso').LassoPrefsSnapshot>
     setPrefs(prefs: import('./lasso').LassoPrefs): Promise<import('./lasso').LassoPrefsSnapshot>
+  }
+  /** Skill Recording (Phase 2, @shared/skill-record): region video recording & video import. */
+  skillRecord: {
+    state(): Promise<import('./skill-record').SkillRecordState>
+    stop(): Promise<import('./skill-record').SkillRecordActionResult>
+    cancel(): Promise<import('./skill-record').SkillRecordActionResult>
+    pickVideo(): Promise<import('./skill-record').SkillRecordActionResult>
+    ingestUrl(url: string): Promise<import('./skill-record').SkillRecordActionResult>
+    onChanged(cb: (state: import('./skill-record').SkillRecordState) => void): Unsubscribe
   }
   loop: {
     /** The registered local projects (the board's sidebar). */
