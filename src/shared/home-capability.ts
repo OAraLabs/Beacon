@@ -9,12 +9,16 @@
 //
 // Exact match, on the one version Beacon speaks: a future `home/2` is not read as `home/1`. Healthy means `healthy: true`
 // said outright; a missing or odd value is not a yes. Only GET /api/extensions is read: the older `capabilities` on
-// GET /api/status named routes this Beacon no longer calls.
+// GET /api/status named routes this Beacon no longer calls. And the manifest must list `/v1/devices` in `read_paths`: only a
+// Prometheus with the /v1/ read proxy shows that key (see homeExtensionName).
 
 export const HOME_CAPABILITY = 'home/1'
 export const EXTENSIONS_PATH = '/api/extensions'
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** The read Home cannot do without, as the extension lists it in its manifest's `read_paths`. */
+export const HOME_DEVICES_READ_PATH = '/v1/devices'
 
 /** The name of the extension this GET /api/extensions answer offers Home through, or null. The first one listed wins. */
 export function homeExtensionName(raw: unknown): string | null {
@@ -23,7 +27,12 @@ export function homeExtensionName(raw: unknown): string | null {
     if (!isObj(ext) || ext.enabled !== true || ext.healthy !== true) continue
     if (typeof ext.name !== 'string' || ext.name.length === 0) continue
     const manifest = isObj(ext.manifest) ? ext.manifest : null
-    if (manifest && Array.isArray(manifest.capabilities) && manifest.capabilities.includes(HOME_CAPABILITY)) return ext.name
+    if (!manifest || !Array.isArray(manifest.capabilities) || !manifest.capabilities.includes(HOME_CAPABILITY)) continue
+    // Devices, activity and action results are the extension's /v1/ reads, which Prometheus proxies only for the paths the
+    // extension lists in its manifest's `read_paths`. A Prometheus without that proxy (0.9.25 to 0.9.28 have the list, status and
+    // control routes, but no /v1/ proxy) drops `read_paths` from the manifest it shows, so an extension that says home/1 there
+    // would open on a Home with nothing in it. No `/v1/devices` listed: no Home.
+    if (Array.isArray(manifest.read_paths) && manifest.read_paths.includes(HOME_DEVICES_READ_PATH)) return ext.name
   }
   return null
 }

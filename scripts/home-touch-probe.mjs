@@ -27,6 +27,7 @@ const out = mkdtempSync(join(tmpdir(), 'beacon-home-touch-'))
 let statusMode = 'connected' // connected | unreachable | 404 | 403
 let putFails = false
 let capable = false // whether this fake Prometheus advertises home/1 on GET /api/status
+let proxy = true // false: a Prometheus 0.9.25 to 0.9.28, whose extension list has no read_paths (it has no /v1/ read proxy)
 let devices = structuredClone(DEVICES_LIST.devices)
 let grants = structuredClone(GRANTS_LIST)
 const writes = [] // { method, path, body }
@@ -42,7 +43,7 @@ const gateway = createServer((req, res) => {
     if (url === '/api/extensions') {
       return res.end(JSON.stringify({
         extensions: capable
-          ? [{ name: 'ha', kind: 'home', enabled: true, healthy: true, has_control: true, manifest: { schema: 'prometheus-extension-manifest/1', name: 'ha', kind: 'home', capabilities: ['home/1'] } }] // not named `home`: every route must follow the name
+          ? [{ name: 'ha', kind: 'home', enabled: true, healthy: true, has_control: true, manifest: { schema: 'prometheus-extension-manifest/1', name: 'ha', kind: 'home', capabilities: ['home/1'], ...(proxy ? { read_paths: ['/v1/status', '/v1/devices', '/v1/activity', '/v1/actions/{request_id}', '/v1/approval-preview'] } : {}) } }] // not named `home`: every route must follow the name
           : [],
         count: capable ? 1 : 0
       }))
@@ -196,6 +197,13 @@ check((await evaluate(`!document.querySelector('[data-testid="integration-row"][
 check((await evaluate(`!/What Prometheus can touch/.test(document.body.innerText)`)) === true, 'and nothing of Home anywhere on the page')
 check(served === 0, 'and Beacon did not ask that Prometheus for Home (its status route)', `asked ${served}`)
 capable = true
+proxy = false
+const servedBefore = served
+await openIntegrations()
+await sleep(1500)
+check((await evaluate(`!document.querySelector('[data-testid="integration-row"][data-health="home"]')`)) === true, 'a Prometheus that lists a home/1 extension but has no /v1/ read proxy (0.9.25 to 0.9.28): no Home row, not one that opens empty')
+check(served === servedBefore, 'and Beacon asked it nothing of Home', `asked ${served - servedBefore}`)
+proxy = true
 await openIntegrations() // the page opening asks again
 check(!!(await until(`!!document.querySelector('[data-testid="integration-row"][data-health="home"]')`, 8000)), 'once the Prometheus advertises Home, the row appears')
 
