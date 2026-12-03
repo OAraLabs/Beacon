@@ -51,7 +51,7 @@ const rest = createServer((req, res) => {
       state.posts.push(body)
       if (state.refuse) return json(res, state.refuse.status, { error: state.refuse.code, message: 'stand-in refusal' })
       if (!state.added.includes(body.model)) state.added.push(body.model)
-      return json(res, 200, { key: `xai:${body.model}`, models: catalog() })
+      return json(res, 200, { key: `xai:${body.model}`, models: catalog().models })
     }
     if (url === '/api/models') return json(res, 200, catalog())
     if (url === `/api/sessions/${SID}/model`) {

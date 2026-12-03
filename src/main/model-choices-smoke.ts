@@ -1,14 +1,14 @@
 /**
  * model-choices-smoke — "Other model…" in the model picker (@shared/model-choices), headless: the name check, which
  * providers take a name, the 200 body, and each refusal in Beacon's words. The contract is the one agreed with the
- * Prometheus session on 2026-12-02 (POST /api/models/{preset}/choices); no recorded answer exists yet, so these bodies are
- * written from it and must be replaced by a recording once Prometheus ships the route.
+ * Prometheus session on 2026-12-02 (POST /api/models/{preset}/choices), merged as Prometheus #1001 (a7a0dd1). Section 7 holds
+ * Beacon's reading to that daemon's real answers (src/main/fixtures/model_choices_1001.json, scripts/record-model-choices-1001.mjs).
  */
 import { readFileSync } from 'node:fs'
 import { isAllowedDaemonPath } from '@shared/daemon-api'
 import { addChoiceFailure, canTakeOtherModel, modelChoicesPath, modelNameProblem, parseAddChoice } from '@shared/model-choices'
 
-const MIN_CHECKS = 20
+const MIN_CHECKS = 40
 let checks = 0
 let failures = 0
 function check(cond: boolean, name: string): void {
@@ -45,7 +45,7 @@ check(!canTakeOtherModel([], 'local'), 'nothing to add to: no')
 
 console.log('4. the answer')
 const ok = parseAddChoice({ key: 'xai:grok-4.8', models: { models: [{ key: 'xai', label: 'xAI' }, { key: 'xai:grok-4.8', label: 'xAI · grok-4.8' }], default_key: 'local' } }, 'xai', 'grok-4.8')
-check(ok.kind === 'added' && ok.key === 'xai:grok-4.8' && ok.catalog?.models.length === 2 && ok.catalog.default_key === 'local', 'added: the key to switch to and the fresh catalog')
+check(ok.kind === 'added' && ok.key === 'xai:grok-4.8' && ok.catalog?.models.length === 2 && ok.catalog.default_key === 'local', 'an object with its own models and default_key is read too')
 check(parseAddChoice({ key: 'xai:grok-4.8' }, 'xai', ' grok-4.8 ').kind === 'added', 'no catalog in the answer: still added (the switcher keeps its list)')
 check(parseAddChoice({ key: 'anthropic:grok-4.8' }, 'xai', 'grok-4.8').kind === 'refused', "a key for another provider is not switched to")
 check(parseAddChoice({ key: 'xai:Grok-4.8' }, 'xai', 'grok-4.8').kind === 'added', "Prometheus's own spelling of the name, inside the same provider: added (the settings already hold it)")
@@ -73,3 +73,26 @@ check(/\{limited \? null : \(\s*<ModelSwitcher[\s\S]{0,400}onAddModel=\{onAddMod
 check(/daemon\.write\(modelChoicesPath\(preset\), \{ model: name \}, 'POST'\)/.test(shell) && /await onSelectModel\(answer\.key\)/.test(shell), 'it adds through Prometheus, then switches this chat to the key Prometheus answered')
 check(/if \(open \|\| addBusy\) return/.test(sw), "closing the menu mid-add keeps the field, so Prometheus's answer is not lost")
 check(!/prometheus\.yaml/.test(shell.replace(/\/\/.*$|\/\*[\s\S]*?\*\//gm, '')), 'Beacon never writes the settings file itself')
+
+console.log('7. the real answers (Prometheus #1001, a7a0dd1)')
+type Rec = { status: number; json: Record<string, unknown> }
+const R = JSON.parse(readFileSync(new URL('../../src/main/fixtures/model_choices_1001.json', import.meta.url), 'utf8')) as Record<string, Rec> & { preset: string }
+const P = R.preset
+const asErr = (r: Rec): Error => new Error(`HTTP ${r.status}: POST ${modelChoicesPath(P)} — ${JSON.stringify(r.json)}`)
+{
+  const a = parseAddChoice(R.add.json, P, '  Probe-Model-9  ')
+  check(R.add.status === 200 && a.kind === 'added' && a.key === `${P}:Probe-Model-9` && Array.isArray(R.add.json.models), 'an add: the key for the trimmed name, its case kept, and `models` as a list')
+  check(a.kind === 'added' && a.catalog !== null && a.catalog.models.some((m) => m.key === a.key) && a.catalog.default_key === null, 'the list Prometheus sends back has the new row; no default_key in it, so the switcher keeps its own')
+  check(a.kind === 'added' && canTakeOtherModel(a.catalog!.models.filter((m) => m.key.startsWith(`${P}:`) || m.key === P), 'local'), "the provider's rows still take another name")
+  check(a.kind === 'added' && !canTakeOtherModel(a.catalog!.models.filter((m) => m.key === 'local'), 'local'), 'the real local row takes none')
+  check(parseAddChoice(R.add_again.json, P, 'Probe-Model-9').kind === 'added' && R.add_again.status === 200, 'a name already offered: the same 200')
+  check(R.switch.status === 200 && R.switch.json.key === `${P}:Probe-Model-9`, 'the key it answered switches a chat at once')
+}
+check(R.bad_model.status === 400 && /didn't accept that name/.test(addChoiceFailure(asErr(R.bad_model), 'Claude')), 'bad_model, in words')
+check(R.missing_model.json.error === 'bad_model', 'no name is bad_model too')
+check(R.extra_field.json.error === 'invalid_request' && R.not_object.json.error === 'invalid_request' && /couldn't add/.test(addChoiceFailure(asErr(R.extra_field), 'Claude')), 'invalid_request: a plain failure (Beacon sends only the name)')
+check(R.unknown_preset.status === 404 && /no longer offers Claude/.test(addChoiceFailure(asErr(R.unknown_preset), 'Claude')), 'unknown_preset names the provider')
+check(R.backend_preset.json.error === 'unknown_preset', 'the default local key is not a preset at all (Beacon never offers the row there)')
+check(R.as_device.status === 403 && /Only the owner/.test(addChoiceFailure(asErr(R.as_device), 'Claude')), "an approved device: operator_only (with the gate's detail, not a message), said as owner-only")
+check(R.delete_builtin.json.error === 'not_listed' && R.delete_default.json.error === 'is_default' && R.delete_added.status === 200 && R.delete_again.json.error === 'not_listed', 'DELETE answers as agreed (Beacon does not offer it yet)')
+check(Array.isArray(R.tripwire) && R.tripwire.length === 0, 'recorded with nothing listening beyond loopback')

@@ -1,0 +1,1484 @@
+{
+  "recorded": "2026-12-03",
+  "daemon": "Prometheus main with #1001 (a7a0dd1), configured for Anthropic, scratch home, stand-in provider",
+  "catalog_before": {
+    "default_key": "local",
+    "keys": [
+      "local",
+      "claude",
+      "claude:claude-haiku-5-5",
+      "claude:claude-sonnet-5-5",
+      "claude:claude-opus-5-5",
+      "claude:claude-sonnet-5",
+      "claude:claude-opus-5",
+      "claude:claude-sonnet-4-6",
+      "gpt",
+      "gpt:gpt-5.6-terra",
+      "gpt:gpt-5.6-sol",
+      "gpt:gpt-6-astra",
+      "gpt:gpt-5-nano",
+      "gemini",
+      "gemini:gemini-3.8-flash",
+      "xai",
+      "xai:grok-4.5",
+      "deepseek",
+      "deepseek:deepseek-v4-pro",
+      "kimi",
+      "kimi:kimi-k3",
+      "kimi:kimi-k2.7-code",
+      "kimi:kimi-k2.7-code-highspeed",
+      "glm",
+      "glm:glm-5.3-flash",
+      "glm:glm-5.3-flashx",
+      "mimo",
+      "mimo:mimo-v2.6-flash",
+      "qwen",
+      "qwen:qwen4-max",
+      "qwen:qwen3.8-flash",
+      "qwen:qwen3.7-plus"
+    ]
+  },
+  "preset": "claude",
+  "add": {
+    "status": 200,
+    "json": {
+      "key": "claude:Probe-Model-9",
+      "models": [
+        {
+          "key": "local",
+          "label": "anthropic · claude-sonnet-5",
+          "detail": null,
+          "provider": "anthropic",
+          "model": "claude-sonnet-5",
+          "is_default": true,
+          "available": true,
+          "auth": null,
+          "vision": true,
+          "backend": "local",
+          "health": null
+        },
+        {
+          "key": "claude",
+          "label": "Claude · claude-haiku-4-5-20251001",
+          "provider": "anthropic",
+          "model": "claude-haiku-4-5-20251001",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-haiku-5-5",
+          "label": "Claude · claude-haiku-5-5",
+          "provider": "anthropic",
+          "model": "claude-haiku-5-5",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-sonnet-5-5",
+          "label": "Claude · claude-sonnet-5-5",
+          "provider": "anthropic",
+          "model": "claude-sonnet-5-5",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-opus-5-5",
+          "label": "Claude · claude-opus-5-5",
+          "provider": "anthropic",
+          "model": "claude-opus-5-5",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-sonnet-5",
+          "label": "Claude · claude-sonnet-5",
+          "provider": "anthropic",
+          "model": "claude-sonnet-5",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-opus-5",
+          "label": "Claude · claude-opus-5",
+          "provider": "anthropic",
+          "model": "claude-opus-5",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-sonnet-4-6",
+          "label": "Claude · claude-sonnet-4-6",
+          "provider": "anthropic",
+          "model": "claude-sonnet-4-6",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:Probe-Model-9",
+          "label": "Claude · Probe-Model-9",
+          "provider": "anthropic",
+          "model": "Probe-Model-9",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "gpt",
+          "label": "GPT · gpt-5.6-luna",
+          "provider": "openai",
+          "model": "gpt-5.6-luna",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gpt:gpt-5.6-terra",
+          "label": "GPT · gpt-5.6-terra",
+          "provider": "openai",
+          "model": "gpt-5.6-terra",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gpt:gpt-5.6-sol",
+          "label": "GPT · gpt-5.6-sol",
+          "provider": "openai",
+          "model": "gpt-5.6-sol",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gpt:gpt-6-astra",
+          "label": "GPT · gpt-6-astra",
+          "provider": "openai",
+          "model": "gpt-6-astra",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gpt:gpt-5-nano",
+          "label": "GPT · gpt-5-nano",
+          "provider": "openai",
+          "model": "gpt-5-nano",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gemini",
+          "label": "Gemini · gemini-3.5-flash-lite",
+          "provider": "gemini",
+          "model": "gemini-3.5-flash-lite",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gemini:gemini-3.8-flash",
+          "label": "Gemini · gemini-3.8-flash",
+          "provider": "gemini",
+          "model": "gemini-3.8-flash",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "xai",
+          "label": "xAI · grok-4.7",
+          "provider": "xai",
+          "model": "grok-4.7",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "xai:grok-4.5",
+          "label": "xAI · grok-4.5",
+          "provider": "xai",
+          "model": "grok-4.5",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "deepseek",
+          "label": "DeepSeek · deepseek-flash",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "deepseek:deepseek-v4-pro",
+          "label": "DeepSeek · deepseek-v4-pro",
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "kimi",
+          "label": "Kimi · kimi-k2.6",
+          "provider": "kimi",
+          "model": "kimi-k2.6",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "kimi:kimi-k3",
+          "label": "Kimi · kimi-k3",
+          "provider": "kimi",
+          "model": "kimi-k3",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "kimi:kimi-k2.7-code",
+          "label": "Kimi · kimi-k2.7-code",
+          "provider": "kimi",
+          "model": "kimi-k2.7-code",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "kimi:kimi-k2.7-code-highspeed",
+          "label": "Kimi · kimi-k2.7-code-highspeed",
+          "provider": "kimi",
+          "model": "kimi-k2.7-code-highspeed",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "glm",
+          "label": "GLM · glm-5.3",
+          "provider": "glm",
+          "model": "glm-5.3",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "glm:glm-5.3-flash",
+          "label": "GLM · glm-5.3-flash",
+          "provider": "glm",
+          "model": "glm-5.3-flash",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "glm:glm-5.3-flashx",
+          "label": "GLM · glm-5.3-flashx",
+          "provider": "glm",
+          "model": "glm-5.3-flashx",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "mimo",
+          "label": "MiMo · mimo-v2.6-pro",
+          "provider": "mimo",
+          "model": "mimo-v2.6-pro",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "mimo:mimo-v2.6-flash",
+          "label": "MiMo · mimo-v2.6-flash",
+          "provider": "mimo",
+          "model": "mimo-v2.6-flash",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "qwen",
+          "label": "Qwen · qwen3.8-max",
+          "provider": "qwen",
+          "model": "qwen3.8-max",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "qwen:qwen4-max",
+          "label": "Qwen · qwen4-max",
+          "provider": "qwen",
+          "model": "qwen4-max",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "qwen:qwen3.8-flash",
+          "label": "Qwen · qwen3.8-flash",
+          "provider": "qwen",
+          "model": "qwen3.8-flash",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "qwen:qwen3.7-plus",
+          "label": "Qwen · qwen3.7-plus",
+          "provider": "qwen",
+          "model": "qwen3.7-plus",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        }
+      ]
+    }
+  },
+  "add_again": {
+    "status": 200,
+    "json": {
+      "key": "claude:Probe-Model-9",
+      "models": [
+        {
+          "key": "local",
+          "label": "anthropic · claude-sonnet-5",
+          "detail": null,
+          "provider": "anthropic",
+          "model": "claude-sonnet-5",
+          "is_default": true,
+          "available": true,
+          "auth": null,
+          "vision": true,
+          "backend": "local",
+          "health": null
+        },
+        {
+          "key": "claude",
+          "label": "Claude · claude-haiku-4-5-20251001",
+          "provider": "anthropic",
+          "model": "claude-haiku-4-5-20251001",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-haiku-5-5",
+          "label": "Claude · claude-haiku-5-5",
+          "provider": "anthropic",
+          "model": "claude-haiku-5-5",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-sonnet-5-5",
+          "label": "Claude · claude-sonnet-5-5",
+          "provider": "anthropic",
+          "model": "claude-sonnet-5-5",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-opus-5-5",
+          "label": "Claude · claude-opus-5-5",
+          "provider": "anthropic",
+          "model": "claude-opus-5-5",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-sonnet-5",
+          "label": "Claude · claude-sonnet-5",
+          "provider": "anthropic",
+          "model": "claude-sonnet-5",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-opus-5",
+          "label": "Claude · claude-opus-5",
+          "provider": "anthropic",
+          "model": "claude-opus-5",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-sonnet-4-6",
+          "label": "Claude · claude-sonnet-4-6",
+          "provider": "anthropic",
+          "model": "claude-sonnet-4-6",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:Probe-Model-9",
+          "label": "Claude · Probe-Model-9",
+          "provider": "anthropic",
+          "model": "Probe-Model-9",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "gpt",
+          "label": "GPT · gpt-5.6-luna",
+          "provider": "openai",
+          "model": "gpt-5.6-luna",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gpt:gpt-5.6-terra",
+          "label": "GPT · gpt-5.6-terra",
+          "provider": "openai",
+          "model": "gpt-5.6-terra",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gpt:gpt-5.6-sol",
+          "label": "GPT · gpt-5.6-sol",
+          "provider": "openai",
+          "model": "gpt-5.6-sol",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gpt:gpt-6-astra",
+          "label": "GPT · gpt-6-astra",
+          "provider": "openai",
+          "model": "gpt-6-astra",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gpt:gpt-5-nano",
+          "label": "GPT · gpt-5-nano",
+          "provider": "openai",
+          "model": "gpt-5-nano",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gemini",
+          "label": "Gemini · gemini-3.5-flash-lite",
+          "provider": "gemini",
+          "model": "gemini-3.5-flash-lite",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gemini:gemini-3.8-flash",
+          "label": "Gemini · gemini-3.8-flash",
+          "provider": "gemini",
+          "model": "gemini-3.8-flash",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "xai",
+          "label": "xAI · grok-4.7",
+          "provider": "xai",
+          "model": "grok-4.7",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "xai:grok-4.5",
+          "label": "xAI · grok-4.5",
+          "provider": "xai",
+          "model": "grok-4.5",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "deepseek",
+          "label": "DeepSeek · deepseek-flash",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "deepseek:deepseek-v4-pro",
+          "label": "DeepSeek · deepseek-v4-pro",
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "kimi",
+          "label": "Kimi · kimi-k2.6",
+          "provider": "kimi",
+          "model": "kimi-k2.6",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "kimi:kimi-k3",
+          "label": "Kimi · kimi-k3",
+          "provider": "kimi",
+          "model": "kimi-k3",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "kimi:kimi-k2.7-code",
+          "label": "Kimi · kimi-k2.7-code",
+          "provider": "kimi",
+          "model": "kimi-k2.7-code",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "kimi:kimi-k2.7-code-highspeed",
+          "label": "Kimi · kimi-k2.7-code-highspeed",
+          "provider": "kimi",
+          "model": "kimi-k2.7-code-highspeed",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "glm",
+          "label": "GLM · glm-5.3",
+          "provider": "glm",
+          "model": "glm-5.3",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "glm:glm-5.3-flash",
+          "label": "GLM · glm-5.3-flash",
+          "provider": "glm",
+          "model": "glm-5.3-flash",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "glm:glm-5.3-flashx",
+          "label": "GLM · glm-5.3-flashx",
+          "provider": "glm",
+          "model": "glm-5.3-flashx",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "mimo",
+          "label": "MiMo · mimo-v2.6-pro",
+          "provider": "mimo",
+          "model": "mimo-v2.6-pro",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "mimo:mimo-v2.6-flash",
+          "label": "MiMo · mimo-v2.6-flash",
+          "provider": "mimo",
+          "model": "mimo-v2.6-flash",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "qwen",
+          "label": "Qwen · qwen3.8-max",
+          "provider": "qwen",
+          "model": "qwen3.8-max",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "qwen:qwen4-max",
+          "label": "Qwen · qwen4-max",
+          "provider": "qwen",
+          "model": "qwen4-max",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "qwen:qwen3.8-flash",
+          "label": "Qwen · qwen3.8-flash",
+          "provider": "qwen",
+          "model": "qwen3.8-flash",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "qwen:qwen3.7-plus",
+          "label": "Qwen · qwen3.7-plus",
+          "provider": "qwen",
+          "model": "qwen3.7-plus",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        }
+      ]
+    }
+  },
+  "add_default": {
+    "status": 200,
+    "json": {
+      "key": "claude:claude-haiku-4-5-20251001",
+      "models": [
+        {
+          "key": "local",
+          "label": "anthropic · claude-sonnet-5",
+          "detail": null,
+          "provider": "anthropic",
+          "model": "claude-sonnet-5",
+          "is_default": true,
+          "available": true,
+          "auth": null,
+          "vision": true,
+          "backend": "local",
+          "health": null
+        },
+        {
+          "key": "claude",
+          "label": "Claude · claude-haiku-4-5-20251001",
+          "provider": "anthropic",
+          "model": "claude-haiku-4-5-20251001",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-haiku-5-5",
+          "label": "Claude · claude-haiku-5-5",
+          "provider": "anthropic",
+          "model": "claude-haiku-5-5",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-sonnet-5-5",
+          "label": "Claude · claude-sonnet-5-5",
+          "provider": "anthropic",
+          "model": "claude-sonnet-5-5",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-opus-5-5",
+          "label": "Claude · claude-opus-5-5",
+          "provider": "anthropic",
+          "model": "claude-opus-5-5",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-sonnet-5",
+          "label": "Claude · claude-sonnet-5",
+          "provider": "anthropic",
+          "model": "claude-sonnet-5",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-opus-5",
+          "label": "Claude · claude-opus-5",
+          "provider": "anthropic",
+          "model": "claude-opus-5",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-sonnet-4-6",
+          "label": "Claude · claude-sonnet-4-6",
+          "provider": "anthropic",
+          "model": "claude-sonnet-4-6",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:Probe-Model-9",
+          "label": "Claude · Probe-Model-9",
+          "provider": "anthropic",
+          "model": "Probe-Model-9",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "gpt",
+          "label": "GPT · gpt-5.6-luna",
+          "provider": "openai",
+          "model": "gpt-5.6-luna",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gpt:gpt-5.6-terra",
+          "label": "GPT · gpt-5.6-terra",
+          "provider": "openai",
+          "model": "gpt-5.6-terra",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gpt:gpt-5.6-sol",
+          "label": "GPT · gpt-5.6-sol",
+          "provider": "openai",
+          "model": "gpt-5.6-sol",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gpt:gpt-6-astra",
+          "label": "GPT · gpt-6-astra",
+          "provider": "openai",
+          "model": "gpt-6-astra",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gpt:gpt-5-nano",
+          "label": "GPT · gpt-5-nano",
+          "provider": "openai",
+          "model": "gpt-5-nano",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gemini",
+          "label": "Gemini · gemini-3.5-flash-lite",
+          "provider": "gemini",
+          "model": "gemini-3.5-flash-lite",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gemini:gemini-3.8-flash",
+          "label": "Gemini · gemini-3.8-flash",
+          "provider": "gemini",
+          "model": "gemini-3.8-flash",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "xai",
+          "label": "xAI · grok-4.7",
+          "provider": "xai",
+          "model": "grok-4.7",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "xai:grok-4.5",
+          "label": "xAI · grok-4.5",
+          "provider": "xai",
+          "model": "grok-4.5",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "deepseek",
+          "label": "DeepSeek · deepseek-flash",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "deepseek:deepseek-v4-pro",
+          "label": "DeepSeek · deepseek-v4-pro",
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "kimi",
+          "label": "Kimi · kimi-k2.6",
+          "provider": "kimi",
+          "model": "kimi-k2.6",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "kimi:kimi-k3",
+          "label": "Kimi · kimi-k3",
+          "provider": "kimi",
+          "model": "kimi-k3",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "kimi:kimi-k2.7-code",
+          "label": "Kimi · kimi-k2.7-code",
+          "provider": "kimi",
+          "model": "kimi-k2.7-code",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "kimi:kimi-k2.7-code-highspeed",
+          "label": "Kimi · kimi-k2.7-code-highspeed",
+          "provider": "kimi",
+          "model": "kimi-k2.7-code-highspeed",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "glm",
+          "label": "GLM · glm-5.3",
+          "provider": "glm",
+          "model": "glm-5.3",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "glm:glm-5.3-flash",
+          "label": "GLM · glm-5.3-flash",
+          "provider": "glm",
+          "model": "glm-5.3-flash",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "glm:glm-5.3-flashx",
+          "label": "GLM · glm-5.3-flashx",
+          "provider": "glm",
+          "model": "glm-5.3-flashx",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "mimo",
+          "label": "MiMo · mimo-v2.6-pro",
+          "provider": "mimo",
+          "model": "mimo-v2.6-pro",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "mimo:mimo-v2.6-flash",
+          "label": "MiMo · mimo-v2.6-flash",
+          "provider": "mimo",
+          "model": "mimo-v2.6-flash",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "qwen",
+          "label": "Qwen · qwen3.8-max",
+          "provider": "qwen",
+          "model": "qwen3.8-max",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "qwen:qwen4-max",
+          "label": "Qwen · qwen4-max",
+          "provider": "qwen",
+          "model": "qwen4-max",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "qwen:qwen3.8-flash",
+          "label": "Qwen · qwen3.8-flash",
+          "provider": "qwen",
+          "model": "qwen3.8-flash",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "qwen:qwen3.7-plus",
+          "label": "Qwen · qwen3.7-plus",
+          "provider": "qwen",
+          "model": "qwen3.7-plus",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        }
+      ]
+    }
+  },
+  "bad_model": {
+    "status": 400,
+    "json": {
+      "error": "bad_model",
+      "message": "a model id has letters, digits and . _ : / @ + - only, and no spaces"
+    }
+  },
+  "missing_model": {
+    "status": 400,
+    "json": {
+      "error": "bad_model",
+      "message": "model is required"
+    }
+  },
+  "extra_field": {
+    "status": 400,
+    "json": {
+      "error": "invalid_request",
+      "message": "unknown field(s) provider; send model"
+    }
+  },
+  "not_object": {
+    "status": 400,
+    "json": {
+      "error": "invalid_request",
+      "message": "expected a JSON object: {\"model\": \"<name>\"}"
+    }
+  },
+  "unknown_preset": {
+    "status": 404,
+    "json": {
+      "error": "unknown_preset",
+      "message": "no model preset is called 'no-such-preset'; see GET /api/models"
+    }
+  },
+  "backend_preset": {
+    "status": 404,
+    "json": {
+      "error": "unknown_preset",
+      "message": "no model preset is called 'local'; see GET /api/models"
+    }
+  },
+  "as_device": {
+    "status": 403,
+    "json": {
+      "error": "operator_only",
+      "detail": "this device may chat and manage its own sessions and device; everything else belongs to the owner (the master token or an owner device)"
+    }
+  },
+  "switch": {
+    "status": 200,
+    "json": {
+      "key": "claude:Probe-Model-9",
+      "label": "Claude · Probe-Model-9",
+      "provider": "anthropic",
+      "model": "Probe-Model-9",
+      "is_default": false,
+      "available": true,
+      "auth": "api_key",
+      "vision": true
+    }
+  },
+  "delete_builtin": {
+    "status": 404,
+    "json": {
+      "error": "not_listed",
+      "message": "'claude-haiku-5-5' is not a model added to 'claude''s list"
+    }
+  },
+  "delete_default": {
+    "status": 409,
+    "json": {
+      "error": "is_default",
+      "message": "'claude-haiku-4-5-20251001' is 'claude''s default model; change slash_commands.claude.model to move the default first"
+    }
+  },
+  "delete_added": {
+    "status": 200,
+    "json": {
+      "key": "claude:Probe-Model-9",
+      "models": [
+        {
+          "key": "local",
+          "label": "anthropic · claude-sonnet-5",
+          "detail": null,
+          "provider": "anthropic",
+          "model": "claude-sonnet-5",
+          "is_default": true,
+          "available": true,
+          "auth": null,
+          "vision": true,
+          "backend": "local",
+          "health": null
+        },
+        {
+          "key": "claude",
+          "label": "Claude · claude-haiku-4-5-20251001",
+          "provider": "anthropic",
+          "model": "claude-haiku-4-5-20251001",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-haiku-5-5",
+          "label": "Claude · claude-haiku-5-5",
+          "provider": "anthropic",
+          "model": "claude-haiku-5-5",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-sonnet-5-5",
+          "label": "Claude · claude-sonnet-5-5",
+          "provider": "anthropic",
+          "model": "claude-sonnet-5-5",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-opus-5-5",
+          "label": "Claude · claude-opus-5-5",
+          "provider": "anthropic",
+          "model": "claude-opus-5-5",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-sonnet-5",
+          "label": "Claude · claude-sonnet-5",
+          "provider": "anthropic",
+          "model": "claude-sonnet-5",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-opus-5",
+          "label": "Claude · claude-opus-5",
+          "provider": "anthropic",
+          "model": "claude-opus-5",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "claude:claude-sonnet-4-6",
+          "label": "Claude · claude-sonnet-4-6",
+          "provider": "anthropic",
+          "model": "claude-sonnet-4-6",
+          "is_default": false,
+          "available": true,
+          "auth": "api_key",
+          "vision": true
+        },
+        {
+          "key": "gpt",
+          "label": "GPT · gpt-5.6-luna",
+          "provider": "openai",
+          "model": "gpt-5.6-luna",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gpt:gpt-5.6-terra",
+          "label": "GPT · gpt-5.6-terra",
+          "provider": "openai",
+          "model": "gpt-5.6-terra",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gpt:gpt-5.6-sol",
+          "label": "GPT · gpt-5.6-sol",
+          "provider": "openai",
+          "model": "gpt-5.6-sol",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gpt:gpt-6-astra",
+          "label": "GPT · gpt-6-astra",
+          "provider": "openai",
+          "model": "gpt-6-astra",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gpt:gpt-5-nano",
+          "label": "GPT · gpt-5-nano",
+          "provider": "openai",
+          "model": "gpt-5-nano",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gemini",
+          "label": "Gemini · gemini-3.5-flash-lite",
+          "provider": "gemini",
+          "model": "gemini-3.5-flash-lite",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "gemini:gemini-3.8-flash",
+          "label": "Gemini · gemini-3.8-flash",
+          "provider": "gemini",
+          "model": "gemini-3.8-flash",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "xai",
+          "label": "xAI · grok-4.7",
+          "provider": "xai",
+          "model": "grok-4.7",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "xai:grok-4.5",
+          "label": "xAI · grok-4.5",
+          "provider": "xai",
+          "model": "grok-4.5",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "deepseek",
+          "label": "DeepSeek · deepseek-flash",
+          "provider": "deepseek",
+          "model": "deepseek-flash",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "deepseek:deepseek-v4-pro",
+          "label": "DeepSeek · deepseek-v4-pro",
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "kimi",
+          "label": "Kimi · kimi-k2.6",
+          "provider": "kimi",
+          "model": "kimi-k2.6",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "kimi:kimi-k3",
+          "label": "Kimi · kimi-k3",
+          "provider": "kimi",
+          "model": "kimi-k3",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "kimi:kimi-k2.7-code",
+          "label": "Kimi · kimi-k2.7-code",
+          "provider": "kimi",
+          "model": "kimi-k2.7-code",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "kimi:kimi-k2.7-code-highspeed",
+          "label": "Kimi · kimi-k2.7-code-highspeed",
+          "provider": "kimi",
+          "model": "kimi-k2.7-code-highspeed",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "glm",
+          "label": "GLM · glm-5.3",
+          "provider": "glm",
+          "model": "glm-5.3",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "glm:glm-5.3-flash",
+          "label": "GLM · glm-5.3-flash",
+          "provider": "glm",
+          "model": "glm-5.3-flash",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "glm:glm-5.3-flashx",
+          "label": "GLM · glm-5.3-flashx",
+          "provider": "glm",
+          "model": "glm-5.3-flashx",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "mimo",
+          "label": "MiMo · mimo-v2.6-pro",
+          "provider": "mimo",
+          "model": "mimo-v2.6-pro",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "mimo:mimo-v2.6-flash",
+          "label": "MiMo · mimo-v2.6-flash",
+          "provider": "mimo",
+          "model": "mimo-v2.6-flash",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "qwen",
+          "label": "Qwen · qwen3.8-max",
+          "provider": "qwen",
+          "model": "qwen3.8-max",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "qwen:qwen4-max",
+          "label": "Qwen · qwen4-max",
+          "provider": "qwen",
+          "model": "qwen4-max",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "qwen:qwen3.8-flash",
+          "label": "Qwen · qwen3.8-flash",
+          "provider": "qwen",
+          "model": "qwen3.8-flash",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        },
+        {
+          "key": "qwen:qwen3.7-plus",
+          "label": "Qwen · qwen3.7-plus",
+          "provider": "qwen",
+          "model": "qwen3.7-plus",
+          "is_default": false,
+          "available": false,
+          "auth": null,
+          "vision": false
+        }
+      ]
+    }
+  },
+  "delete_again": {
+    "status": 404,
+    "json": {
+      "error": "not_listed",
+      "message": "'Probe-Model-9' is not a model added to 'claude''s list"
+    }
+  },
+  "listened": [
+    "127.0.0.1:57535",
+    "127.0.0.1:57534"
+  ],
+  "tripwire": []
+}

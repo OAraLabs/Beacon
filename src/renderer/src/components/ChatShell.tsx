@@ -995,7 +995,7 @@ export function ChatShell({
     if (answer.kind === 'refused') return answer.message
     if (answer.catalog) {
       setModelCatalog(answer.catalog.models)
-      setModelDefaultKey(answer.catalog.default_key)
+      if (answer.catalog.default_key) setModelDefaultKey(answer.catalog.default_key)
     }
     await onSelectModel(answer.key)
     return null
