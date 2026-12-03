@@ -11,6 +11,7 @@ import {
 } from '@shared/composer-controls'
 import { authTitleSuffix } from '@shared/model-auth'
 import { paidBadge, paidBy, planNamesByService, PROVIDER_KEYS_PATH } from '@shared/model-paid'
+import { canTakeOtherModel, modelChoicesFill, modelNameProblem, MODEL_CHOICES_COPY as MC } from '@shared/model-choices'
 import { Icon } from './Icon'
 
 // Per-session model switcher (Composer-controls sprint). UI over the live model REST
@@ -26,7 +27,8 @@ export function ModelSwitcher({
   defaultKey = 'local',
   onSelect,
   error,
-  fallbackLabel
+  fallbackLabel,
+  onAddModel
 }: {
   variant: 'topbar' | 'composer'
   models: ModelOption[]
@@ -38,9 +40,25 @@ export function ModelSwitcher({
   error?: boolean
   /** Read-only label when there's no catalog (e.g. the process model from /api/status). */
   fallbackLabel?: string
+  /** "Other model…" on each cloud provider (@shared/model-choices): Prometheus adds the name to that provider's list and
+   *  this chat switches to it. Resolves to null when done, or the sentence to show. Absent (an approved device): no row. */
+  onAddModel?: (preset: string, vendor: string, name: string) => Promise<string | null>
 }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  /** The provider whose "Other model…" field is open, what is typed in it, and what went wrong. */
+  const [adding, setAdding] = useState<string | null>(null)
+  const [draft, setDraft] = useState('')
+  const [addError, setAddError] = useState('')
+  const [addBusy, setAddBusy] = useState(false)
+  // Closing the menu forgets the field, unless an add is still with Prometheus: its answer (a refusal especially) is then
+  // waiting in the field when the menu opens again, not lost.
+  useEffect(() => {
+    if (open || addBusy) return
+    setAdding(null)
+    setDraft('')
+    setAddError('')
+  }, [open, addBusy])
 
   useEffect(() => {
     if (!open) return
@@ -148,15 +166,104 @@ export function ModelSwitcher({
             // own versions, so "Cloud" became a ~28-row flat scroll with each vendor's models
             // adjacent but unmarked — finding "the Qwen ones" meant reading every line. The
             // daemon's order is preserved, so each vendor still leads with its default.
+            // "Other model…" closes each cloud provider's rows: a name its list does not have yet, added by Prometheus
+            // to its own settings and then picked for this chat. Never on a box of your own (it lists what it serves).
+            const other = (v: { id: string; label: string; options: ModelOption[] }): ReactElement | null => {
+              if (!onAddModel || !canTakeOtherModel(v.options, defaultKey)) return null
+              if (adding !== v.id) {
+                return (
+                  <button
+                    className="model-switcher-opt model-switcher-other"
+                    data-testid="model-other"
+                    data-preset={v.id}
+                        onClick={() => {
+                      if (addBusy) return
+                      setAdding(v.id)
+                      setDraft('')
+                      setAddError('')
+                    }}
+                  >
+                    <span className="opt-main">
+                      <span className="opt-label" style={{ color: 'var(--c-text-dim)', fontWeight: 400, fontSize: 12 }}>{MC.other}</span>
+                    </span>
+                  </button>
+                )
+              }
+              const submit = async (): Promise<void> => {
+                const problem = modelNameProblem(draft)
+                if (problem) return setAddError(problem)
+                setAddBusy(true)
+                setAddError('')
+                const err = await onAddModel(v.id, v.label, draft.trim()).catch(() => MC.failed)
+                setAddBusy(false)
+                if (err) return setAddError(err)
+                setAdding(null)
+                setOpen(false)
+              }
+              return (
+                <div data-testid="model-other-form" data-preset={v.id} style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '6px 12px 8px' }}>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <input
+                      autoFocus
+                      value={draft}
+                      disabled={addBusy}
+                      spellCheck={false}
+                      aria-label={`${MC.other} ${v.label}`}
+                      placeholder={modelChoicesFill(MC.placeholder, { vendor: v.label })}
+                      onChange={(e) => {
+                        setDraft(e.target.value)
+                        setAddError('')
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          void submit()
+                        } else if (e.key === 'Escape') {
+                          e.stopPropagation()
+                          setAdding(null)
+                          // Focus goes back to the row that opened the field, not the page.
+                          const id = v.id
+                          requestAnimationFrame(() =>
+                            ref.current?.querySelector<HTMLButtonElement>(`[data-testid="model-other"][data-preset="${CSS.escape(id)}"]`)?.focus()
+                          )
+                        }
+                      }}
+                      data-testid="model-other-input"
+                      style={{ flex: 1, minWidth: 0, fontSize: 12, fontFamily: 'var(--font-mono)', padding: '3px 6px', background: 'var(--c-bg)', color: 'var(--c-text)', border: '1px solid var(--c-line)', borderRadius: 4 }}
+                    />
+                    <button className="model-switcher-btn" disabled={addBusy} onClick={() => void submit()} data-testid="model-other-use">
+                      {addBusy ? MC.adding : MC.add}
+                    </button>
+                  </div>
+                  {addError ? (
+                    <div role="alert" data-testid="model-other-error" style={{ fontSize: 11, color: 'var(--warn)', whiteSpace: 'normal' }}>
+                      {addError}
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 11, color: 'var(--c-text-dim)', whiteSpace: 'normal' }}>{modelChoicesFill(MC.hint, { vendor: v.label })}</div>
+                  )}
+                </div>
+              )
+            }
             const section = (options: ModelOption[]): ReactElement => {
               const vendors = groupByVendor(options)
-              if (!vendorHeadingsHelp(vendors)) return <>{options.map(render)}</>
+              if (!vendorHeadingsHelp(vendors)) {
+                return (
+                  <>
+                    {options.map(render)}
+                    {vendors.map((v) => (
+                      <Fragment key={v.id}>{other(v)}</Fragment>
+                    ))}
+                  </>
+                )
+              }
               return (
                 <>
                   {vendors.map((v) => (
                     <Fragment key={v.id}>
                       <div className="model-switcher-vendor">{v.label}</div>
                       {v.options.map(render)}
+                      {other(v)}
                     </Fragment>
                   ))}
                 </>

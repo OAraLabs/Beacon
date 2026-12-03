@@ -21,6 +21,7 @@ import { ModelSwitcher } from './ModelSwitcher'
 import { hostDisplayName } from '@shared/daemon-api'
 import { GitChip } from './GitMark'
 import { ToolsetsChip } from './ToolsetsChip'
+import { addChoiceFailure, MODEL_CHOICES_COPY, modelChoicesPath, parseAddChoice } from '@shared/model-choices'
 import { WorkFolderChip } from './WorkFolderChip'
 import { otherComputerName } from '@shared/work-folder'
 import { speakable, speechText } from '@shared/speech-text'
@@ -978,6 +979,26 @@ export function ChatShell({
       // before touching the session), and the reason is said once, in words.
       setModelNotice(switchFailureMessage(e, key))
     }
+  }
+
+  /** "Other model…" (@shared/model-choices): Prometheus adds the name to that provider's list in its own settings, then this
+   *  chat switches to it. The owner's only: the switcher is not shown to an approved device, and Prometheus refuses one too. */
+  const onAddModel = async (preset: string, vendor: string, name: string): Promise<string | null> => {
+    const b = window.beacon
+    if (!b) return MODEL_CHOICES_COPY.failed
+    let answer
+    try {
+      answer = parseAddChoice(await b.daemon.write(modelChoicesPath(preset), { model: name }, 'POST'), preset, name)
+    } catch (e) {
+      return addChoiceFailure(e, vendor)
+    }
+    if (answer.kind === 'refused') return answer.message
+    if (answer.catalog) {
+      setModelCatalog(answer.catalog.models)
+      if (answer.catalog.default_key) setModelDefaultKey(answer.catalog.default_key)
+    }
+    await onSelectModel(answer.key)
+    return null
   }
 
   useEffect(() => {
@@ -2626,6 +2647,7 @@ export function ChatShell({
               models={modelCatalog}
               currentKey={currentModelKey}
               onSelect={(k) => void onSelectModel(k)}
+              onAddModel={onAddModel}
               error={modelError}
               defaultKey={modelDefaultKey}
               fallbackLabel={agentInfo?.model}
