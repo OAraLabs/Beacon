@@ -25,19 +25,24 @@ import {
   roundsOptions,
   runStatus,
   gapStarts,
+  gradHealth,
   isStale,
   linePoints,
   mountWords,
   nightHeadline,
   nightWords,
+  reasonWords,
   serviceLine,
   servicesHeadline,
   trainingSummary,
+  visibleAlerts,
   share,
   type GymCount,
   type GymCriterion,
   type GymGenWindow,
   type GymHost,
+  type GymInterimEval,
+  type GymPipeline,
   type GymPostTrain,
   type GymRead,
   type GymRoundsFilter,
@@ -206,6 +211,11 @@ function TrainingCard({ t, p, now, live, pct }: { t: GymTraining | null; p: GymP
   const [open, setOpen] = useState(false)
   if (!t) return <Card title="Training" wide><Empty>The gym hasn’t reported on training.</Empty></Card>
   const status = runStatus(t.status, null)
+  const gh = gradHealth(t.gradNormLatest)
+  const latestChosen = t.rewardChosen.length > 0 ? t.rewardChosen[t.rewardChosen.length - 1][1] : null
+  const latestRejected = t.rewardRejected.length > 0 ? t.rewardRejected[t.rewardRejected.length - 1][1] : null
+  const latestMargin = t.rewardMargin.length > 0 ? t.rewardMargin[t.rewardMargin.length - 1][1] : latestChosen !== null && latestRejected !== null ? latestChosen - latestRejected : null
+  const latestValAcc = t.valAcc.length > 0 ? t.valAcc[t.valAcc.length - 1][1] : null
   const detail = (
     <>
       <div className="gym-hero">
@@ -221,20 +231,38 @@ function TrainingCard({ t, p, now, live, pct }: { t: GymTraining | null; p: GymP
         {live ? <KV label="Expected to finish">{t.eta !== null ? `${dayClock(t.eta)}${t.eta > now ? ` (in ${fmtDuration((t.eta - now) / 1000)})` : ''}` : NOT}</KV> : null}
         {live ? <KV label="Must stop by">{t.windowStopAt !== null ? dayClock(t.windowStopAt) : NOT}</KV> : null}
         <KV label="Speed">{n0(t.tokensPerS, (x) => `${fmtCount(x)} tokens a second`)}</KV>
+        {t.secPerStep !== null ? <KV label="Step time">{`${t.secPerStep.toFixed(1)} s / step`}</KV> : null}
+        {gh && t.gradNormLatest !== null ? (
+          <KV label="Gradient norm">
+            <State tone={gh.tone}>
+              {gh.label} ({t.gradNormLatest.toFixed(2)})
+            </State>
+          </KV>
+        ) : null}
+        {latestMargin !== null ? (
+          <KV label="Reward margin">
+            {latestMargin >= 0 ? `+${latestMargin.toFixed(3)}` : latestMargin.toFixed(3)}
+            {latestChosen !== null && latestRejected !== null ? ` (${latestChosen.toFixed(2)} vs ${latestRejected.toFixed(2)})` : ''}
+          </KV>
+        ) : null}
+        {latestValAcc !== null ? <KV label="Validation accuracy">{fmtShare(latestValAcc <= 1 ? latestValAcc : latestValAcc / 100)}</KV> : null}
         <KV label="Last heard from">{t.updatedAt !== null ? fmtAgo(t.updatedAt, now) : NOT}</KV>
       </div>
       <div className="gym-multiples">
         {(
           [
-            ['Validation loss', t.valLoss],
-            ['Probe loss', t.probeLoss],
-            ['Training loss', t.trainLoss]
+            ['Validation loss', t.valLoss, (y: number) => y.toFixed(3)],
+            ['Validation accuracy', t.valAcc, (y: number) => fmtShare(y <= 1 ? y : y / 100)],
+            ['Gradient norm', t.gradNorm, (y: number) => y.toFixed(2)],
+            ['Reward margin', t.rewardMargin, (y: number) => (y >= 0 ? `+${y.toFixed(2)}` : y.toFixed(2))],
+            ['Probe loss', t.probeLoss, (y: number) => y.toFixed(3)],
+            ['Training loss', t.trainLoss, (y: number) => y.toFixed(3)]
           ] as const
-        ).map(([name, series]) =>
+        ).map(([name, series, fmtY]) =>
           series.length > 0 ? (
             <div key={name}>
               <h4 className="gym-sub">{name}, by step</h4>
-              <LineChart short series={series} label={name} fmtX={(x) => `step ${fmtCount(x)}`} fmtY={(y) => y.toFixed(3)} />
+              <LineChart short series={series} label={name} fmtX={(x) => `step ${fmtCount(x)}`} fmtY={fmtY} />
             </div>
           ) : null
         )}
@@ -310,20 +338,31 @@ function NowSection({ s, now }: { s: GymStatus; now: number }) {
   const sv = servicesHeadline(s.hosts)
   const upcoming = s.schedule.filter((w) => w.at >= now)
   const failed = s.sources.filter((x) => !x.ok)
+  const alerts = visibleAlerts(s)
   const pct = t && t.step !== null && t.total ? share(t.step, t.total) : null
   const head = ln ? nightHeadline(ln) : null
   // Past training the live card is the after-training checks; Training is then a finished card, collapsed to one line.
   const postLive = activePhase(s) === 'post_train'
+  const boundRunId = r?.runId ?? s.pipeline?.runId ?? t?.run ?? null
   return (
     <div className="gym-grid">
       {postLive ? <PostTrainCard p={p} now={now} live /> : null}
+      {s.pipeline ? <PipelineStepperCard pipeline={s.pipeline} hosts={s.hosts} now={now} /> : null}
       <Card title="Where it stands">
         <div className="gym-hero">
           <span className="gym-hero-n">{r?.id ?? 'No round'}</span>
           <span className="gym-hero-sub">{r ? codeWords(r.phase) : NOT}</span>
+          {s.servingChampion ? (
+            <span className="gym-champ-pill" data-testid="gym-serving-champion">
+              Serving champion: {s.servingChampion.id}
+              {s.servingChampion.quant ? ` · ${quantWords(s.servingChampion.quant)}` : ''}
+            </span>
+          ) : null}
         </div>
         {r ? (
           <>
+            {boundRunId ? <KV label="Active run">{boundRunId}</KV> : null}
+            {r.recipe ? <KV label="Recipe">{r.recipe}</KV> : null}
             {r.phaseSince !== null ? <KV label="In this phase since">{dayClock(r.phaseSince)}</KV> : null}
             <KV label="Decision">{r.decision ? codeWords(r.decision) : NOT}</KV>
             {r.base ? <KV label="Base model">{r.base}</KV> : null}
@@ -369,6 +408,7 @@ function NowSection({ s, now }: { s: GymStatus; now: number }) {
                   <State tone={said.tone}>
                     {w.result === 'ok' ? 'Passed' : w.result === 'fail' ? 'Failed' : w.result === 'not_armed' ? 'Not armed' : 'Didn’t report'}
                     {w.problems !== null && w.problems > 0 ? `, ${w.problems} problem${w.problems === 1 ? '' : 's'}` : ''}
+                    {w.reason ? `: ${reasonWords(w.reason)}` : ''}
                     {w.steps !== null ? `, ${fmtCount(w.steps)} step${w.steps === 1 ? '' : 's'}` : ''}
                     {w.checkedAt !== null ? `, checked ${clock(w.checkedAt)}` : ''}
                   </State>
@@ -381,6 +421,8 @@ function NowSection({ s, now }: { s: GymStatus; now: number }) {
           <Empty>The gym hasn’t reported on last night.</Empty>
         )}
       </Card>
+
+      {s.interimEvals.length > 0 ? <InterimEvalsCard evals={s.interimEvals} now={now} /> : null}
 
       {postLive ? <TrainingCard t={t} p={p} now={now} live={false} pct={pct} /> : null}
       {postLive ? null : <TrainingCard t={t} p={p} now={now} live pct={pct} />}
@@ -406,14 +448,15 @@ function NowSection({ s, now }: { s: GymStatus; now: number }) {
       </Card>
 
       <Card title="Alerts">
-        {s.alerts.length > 0 ? (
+        {alerts.length > 0 ? (
           <ul className="gym-list">
-            {s.alerts.map((a, i) => (
+            {alerts.map((a, i) => (
               <li key={i}>
                 <span className="gym-when">{a.since !== null ? `since ${dayClock(a.since)}` : ''}</span>
                 <State tone={a.severity === 'critical' ? 'err' : a.severity === 'warn' ? 'warn' : 'idle'}>
                   {codeWords(a.kind)}
                   {a.service ? `: ${codeWords(a.service).toLowerCase()}` : ''}
+                  {a.reason ? ` — ${reasonWords(a.reason)}` : ''}
                   {a.host ? ` · ${codeWords(a.host)}` : ''}
                   {a.count !== null && a.count > 1 ? ` (${a.count})` : ''}
                 </State>
@@ -460,6 +503,100 @@ function NowSection({ s, now }: { s: GymStatus; now: number }) {
         )}
       </Card>
     </div>
+  )
+}
+
+function PipelineStepperCard({ pipeline, hosts, now }: { pipeline: GymPipeline; hosts: readonly GymHost[]; now: number }) {
+  const trainGpu = hosts.find((h) => h.id === 'train_host')?.gpu ?? null
+  const activeStageObj = pipeline.stages.find((st) => st.id === pipeline.activeStage) ?? null
+  const secPerUnit = activeStageObj?.secPerUnit ?? pipeline.secPerUnit
+  const unit = activeStageObj?.unit ?? pipeline.unit
+  const stageTone = (status: string): GymTone => (status === 'done' ? 'ok' : status === 'running' ? 'warn' : status === 'failed' ? 'err' : 'idle')
+  const stageMark = (status: string): string => (status === 'done' ? '✓' : status === 'running' ? '▸' : status === 'failed' ? '✕' : '·')
+  return (
+    <Card title="Pipeline progress" wide>
+      <div className="gym-stepper" role="list" aria-label="Pipeline stages" data-testid="gym-pipeline-stepper">
+        {pipeline.stages.map((st) => {
+          const tone = stageTone(st.status)
+          const metric = st.metricLabel !== null && st.metricValue !== null ? `${st.metricLabel} ${st.metricValue.toFixed(2)}` : null
+          const count = st.done !== null && st.total !== null ? `${fmtCount(st.done)}/${fmtCount(st.total)}${st.unit ? ` ${st.unit}` : ''}` : null
+          const sub = [metric, count, st.reason ? reasonWords(st.reason) : null].filter(Boolean).join(' · ')
+          return (
+            <div key={st.id} role="listitem" className={`gym-stage-pill is-${tone}${st.id === pipeline.activeStage ? ' is-active' : ''}`}>
+              <span className="gym-stage-head">
+                <span aria-hidden="true" className="gym-state-mark">
+                  {stageMark(st.status)}
+                </span>
+                <span>{codeWords(st.id)}</span>
+              </span>
+              {sub ? <span className="gym-stage-sub">{sub}</span> : null}
+            </div>
+          )
+        })}
+      </div>
+      <div className="gym-facts">
+        {pipeline.runId ? <KV label="Active candidate run">{pipeline.runId}</KV> : null}
+        {pipeline.activeStage ? <KV label="Active stage">{codeWords(pipeline.activeStage)}</KV> : null}
+        {pipeline.updatedAt !== null ? <KV label="Stage heartbeat">{fmtAgo(pipeline.updatedAt, now)}</KV> : null}
+        {secPerUnit !== null ? <KV label="Stage throughput">{`${secPerUnit.toFixed(1)} s / ${unit ?? 'unit'}`}</KV> : null}
+        {trainGpu && trainGpu.tempC !== null ? (
+          <KV label="Training GPU">
+            {`${Math.round(trainGpu.tempC)} °C`}
+            {trainGpu.utilPct !== null ? ` · ${Math.round(trainGpu.utilPct)}% util` : ''}
+            {trainGpu.vramUsedMib !== null && trainGpu.vramTotalMib !== null ? ` · ${(trainGpu.vramUsedMib / 1024).toFixed(1)} / ${(trainGpu.vramTotalMib / 1024).toFixed(1)} GiB` : ''}
+          </KV>
+        ) : null}
+        {pipeline.plannedServicePause && pipeline.status === 'running' ? (
+          <KV label="GPU hold">
+            <State tone="idle">{`${codeWords(pipeline.plannedServicePause)} paused by active gym stage`}</State>
+          </KV>
+        ) : null}
+        {pipeline.reason && pipeline.status === 'failed' ? (
+          <KV label="Failure reason">
+            <State tone="err">{reasonWords(pipeline.reason)}</State>
+          </KV>
+        ) : null}
+      </div>
+    </Card>
+  )
+}
+
+function InterimEvalsCard({ evals, now }: { evals: readonly GymInterimEval[]; now: number }) {
+  if (evals.length === 0) return null
+  return (
+    <Card title="Live interim evaluations" wide>
+      <table className="gym-interim" data-testid="gym-interim-evals">
+        <thead>
+          <tr>
+            <th scope="col">Suite</th>
+            <th scope="col">Candidate</th>
+            <th scope="col">Champion</th>
+            <th scope="col">Delta</th>
+            <th scope="col">Progress</th>
+          </tr>
+        </thead>
+        <tbody>
+          {evals.map((e) => {
+            const deltaTone: GymTone = e.deltaPts === null ? 'idle' : e.deltaPts >= 0 ? 'ok' : 'err'
+            return (
+              <tr key={e.suite}>
+                <td>
+                  <strong>{codeWords(e.suite)}</strong>
+                  {e.updatedAt !== null ? <span className="gym-interim-meta"> · {fmtAgo(e.updatedAt, now)}</span> : null}
+                </td>
+                <td>{e.candidatePts !== null ? `${e.candidatePts.toFixed(1)}%` : NOT}</td>
+                <td>{e.championPts !== null ? `${e.championPts.toFixed(1)}%` : '—'}</td>
+                <td>{e.deltaPts !== null ? <State tone={deltaTone}>{fmtPts(e.deltaPts)}</State> : '—'}</td>
+                <td>
+                  {e.scored !== null && e.total !== null ? `${fmtCount(e.scored)} / ${fmtCount(e.total)}` : codeWords(e.status)}
+                  {e.secPerCase !== null ? ` · ${e.secPerCase.toFixed(2)} s/case` : ''}
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </Card>
   )
 }
 

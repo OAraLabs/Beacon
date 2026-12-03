@@ -7,7 +7,20 @@
  */
 import { readFileSync } from 'node:fs'
 import { isAllowedDaemonPath } from '@shared/daemon-api'
-import { groupLine, parseToolsets, toolsetsCount, toolsetsFromError, toolsetsPath, toolsetsSentence, type Toolsets } from '@shared/toolsets'
+import {
+  groupCount,
+  groupLine,
+  parseToolsets,
+  toolsetsChipLabel,
+  toolsetsCount,
+  toolsetsFromError,
+  toolsetsOffReasons,
+  toolsetsPath,
+  toolsetsRestricted,
+  toolsetsSentence,
+  toolsetsSummary,
+  type Toolsets
+} from '@shared/toolsets'
 
 const MIN_CHECKS = 31
 let checks = 0
@@ -63,6 +76,23 @@ check(notes.tools.length === 1 && notes.tools[0].readOnly && notes.tools[0].enab
 const n = toolsetsCount(op)
 check(n.total === 18 && n.on === 14, `the chip counts groups on of listed (${n.on}/${n.total}; the recorded answer has 14 of 18)`)
 check(toolsetsSentence({ kind: 'toolsets', toolsets: op }) === null, 'groups to show: no sentence')
+{
+  const sum = toolsetsSummary(op)
+  const listed = op.groups.reduce((k, g) => k + g.tools.length, 0)
+  const avail = op.groups.filter((g) => g.enabled).reduce((k, g) => k + g.tools.filter((x) => x.enabled).length, 0)
+  check(sum.groupsOff === 4 && sum.toolsTotal === listed && sum.toolsOn === avail && sum.restricted, `the summary counts groups off and tools available (${sum.groupsOff} off, ${sum.toolsOn} of ${sum.toolsTotal})`)
+  check(toolsetsChipLabel(op) === (avail < listed ? `Tools: 4 groups off · ${avail} of ${listed} available` : `Tools: 4 groups off · ${avail} available`), `the chip says groups and tools, never a bare "14/18" (${toolsetsChipLabel(op)})`)
+  check(toolsetsRestricted({ kind: 'toolsets', toolsets: op }), 'a group off: the chip shows')
+  check(toolsetsOffReasons(op).split('\n').length === 4 && toolsetsOffReasons(op).includes('code intelligence is off on this daemon (lsp.enabled)'), "the chip's tooltip lists each off group with its reason")
+  const allOn: Toolsets = { sessionId: 's', groups: op.groups.filter((g) => g.enabled && g.tools.every((x) => x.enabled)) }
+  check(allOn.groups.length > 0 && !toolsetsRestricted({ kind: 'toolsets', toolsets: allOn }), 'everything on: the chip hides')
+  check(!toolsetsRestricted(null) && !toolsetsRestricted({ kind: 'daemonTooOld' }) && !toolsetsRestricted({ kind: 'failed' }), 'no list (loading, too old, failed): the chip hides; the ⋯ menu still opens the panel')
+  const oneToolOff: Toolsets = { sessionId: 's', groups: [{ id: 'a', label: 'A', enabled: true, source: 'default', reason: null, tools: [{ name: 'x', readOnly: false, enabled: true }, { name: 'y', readOnly: false, enabled: false }] }] }
+  check(toolsetsRestricted({ kind: 'toolsets', toolsets: oneToolOff }) && toolsetsChipLabel(oneToolOff) === 'Tools: 1 of 2 available', 'a single tool off inside an on group still shows the chip, without a groups clause')
+  check(groupCount(files) === '6 tools' && coding.tools.length === 0 && groupCount(coding) === '' && groupCount(oneToolOff.groups[0]) === '1 of 2 tools', 'each group shows its tool count; an off group that lists none shows no "0 tools"')
+  const heldShell = ok("held device's session, read by the operator").groups.find((g) => g.id === 'shell')!
+  check(!heldShell.enabled && groupCount(heldShell) === '1 tool', 'an off group that lists its tools still counts them')
+}
 const rawTools = (c('operator, own session').response as { groups: { tools: Record<string, unknown>[] }[] }).groups.flatMap((g) => g.tools)
 check(rawTools.length > 0 && rawTools.every((t) => Object.keys(t).sort().join() === 'enabled,name,read_only'), 'the daemon sends a tool as its name and two flags, nothing else')
 
@@ -92,7 +122,9 @@ check(junk.kind === 'toolsets' && junk.toolsets.groups.length === 1 && junk.tool
 console.log('5. wiring')
 const chip = readFileSync(new URL('../../src/renderer/src/components/ToolsetsChip.tsx', import.meta.url), 'utf8')
 const shellSrc = readFileSync(new URL('../../src/renderer/src/components/ChatShell.tsx', import.meta.url), 'utf8')
-check(/<ToolsetsChip sessionId=\{sessionId\}/.test(shellSrc), 'the chat header mounts the chip')
+check(/<ToolsetsChip\s+sessionId=\{sessionId\}/.test(shellSrc) && /open=\{toolsOpen\}/.test(shellSrc), 'the chat header mounts the chip, its panel state held by the chat')
+check(/data-testid="menu-tools"[\s\S]{0,120}setToolsOpen\(true\)/.test(shellSrc), "the chat's ⋯ menu opens the Tools panel")
+check(/if \(!restricted && !open\) return null/.test(chip), 'the chip hides unless something is held back or its panel is open')
 check(/e\.key !== 'Escape'/.test(chip) && /e\.stopPropagation\(\)/.test(chip), 'Esc closes the menu and stops there')
 check(/ticket === latest\.current/.test(chip), 'only the newest read lands')
 check(/g\.tools\.length === 0 \? \(\s*<div className="model-switcher-opt"/.test(chip), 'a group with no tools is a plain row, not a control that never opens')

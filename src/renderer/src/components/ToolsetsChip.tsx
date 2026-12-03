@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { groupLine, parseToolsets, toolsetsCount, toolsetsFromError, toolsetsPath, toolsetsSentence, type ToolsetsAnswer } from '@shared/toolsets'
+import {
+  groupCount,
+  parseToolsets,
+  toolsetsChipLabel,
+  toolsetsFromError,
+  toolsetsOffReasons,
+  toolsetsPath,
+  toolsetsRestricted,
+  toolsetsSentence,
+  type ToolsetsAnswer
+} from '@shared/toolsets'
 import { Icon } from './Icon'
 
 /**
@@ -10,9 +20,26 @@ import { Icon } from './Icon'
  *
  * Asked again whenever the menu opens and whenever `refreshKey` moves (a turn ended, the profile changed), so the
  * answer describes the run that would start now. Names only: the daemon sends no arguments, paths or commands.
+ *
+ * The chip shows only when something is held back (@shared/toolsets toolsetsRestricted): with everything on, "Tools
+ * 15/15" was noise, and read as fifteen tools when it meant fifteen groups. Otherwise the panel opens from the chat's ⋯
+ * menu, which sets `open`; the chip stays visible while its panel is open, so the panel has its anchor.
  */
-export function ToolsetsChip({ sessionId, refreshKey }: { sessionId: string; refreshKey?: unknown }) {
-  const [open, setOpen] = useState(false)
+export function ToolsetsChip({
+  sessionId,
+  refreshKey,
+  open,
+  onOpenChange,
+  returnFocus
+}: {
+  sessionId: string
+  refreshKey?: unknown
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** Where focus goes when the panel closes and the chip hides with it (the ⋯ button that opened it). */
+  returnFocus?: () => void
+}) {
+  const setOpen = (v: boolean | ((o: boolean) => boolean)): void => onOpenChange(typeof v === 'function' ? v(open) : v)
   const [answer, setAnswer] = useState<ToolsetsAnswer | null>(null)
   const [expanded, setExpanded] = useState<string | null>(null)
   const ref = useRef<HTMLDivElement>(null)
@@ -20,6 +47,7 @@ export function ToolsetsChip({ sessionId, refreshKey }: { sessionId: string; ref
   /** Only the newest read may land: an older one answering late (a read on open racing one when a turn ended) is
    *  dropped, so the menu never goes back to a stale answer. */
   const latest = useRef(0)
+  const restrictedRef = useRef(false)
 
   const load = useCallback((): (() => void) => {
     let alive = true
@@ -47,6 +75,10 @@ export function ToolsetsChip({ sessionId, refreshKey }: { sessionId: string; ref
     setExpanded(null)
   }, [sessionId])
   useEffect(() => load(), [load, refreshKey])
+  // Opened from the ⋯ menu, the row that had focus has gone: focus the chip, which shows while its panel is open.
+  useEffect(() => {
+    if (open && !ref.current?.contains(document.activeElement)) button.current?.focus()
+  }, [open])
   useEffect(() => {
     if (!open) return
     const off = load()
@@ -61,7 +93,9 @@ export function ToolsetsChip({ sessionId, refreshKey }: { sessionId: string; ref
       if (button.current?.closest('[inert]')) return void setOpen(false)
       e.stopPropagation()
       setOpen(false)
-      button.current?.focus()
+      // The chip is about to hide when nothing is held back: focus goes back to what opened the panel instead.
+      if (restrictedRef.current) button.current?.focus()
+      else returnFocus?.()
     }
     document.addEventListener('mousedown', onDoc)
     document.addEventListener('keydown', onKey, true)
@@ -73,9 +107,13 @@ export function ToolsetsChip({ sessionId, refreshKey }: { sessionId: string; ref
   }, [open, load])
 
   const t = answer?.kind === 'toolsets' ? answer.toolsets : null
-  const count = t ? toolsetsCount(t) : null
-  const chipLabel = count ? `Tools ${count.on}/${count.total}` : 'Tools'
+  const restricted = toolsetsRestricted(answer)
+  restrictedRef.current = restricted
+  const chipLabel = t && restricted ? toolsetsChipLabel(t) : 'Tools'
+  const offReasons = t ? toolsetsOffReasons(t) : ''
   const sentence = answer ? toolsetsSentence(answer) : null
+
+  if (!restricted && !open) return null
 
   return (
     <div className="model-switcher model-switcher-topbar" ref={ref} data-testid="toolsets-chip">
@@ -85,7 +123,7 @@ export function ToolsetsChip({ sessionId, refreshKey }: { sessionId: string; ref
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title="Which groups of tools this chat's next run is offered"
+        title={offReasons ? `Off for this chat's next run:\n${offReasons}` : "Which groups of tools this chat's next run is offered"}
       >
         <Icon name="code" size={11} />
         <span className="model-switcher-label">{chipLabel}</span>
@@ -116,10 +154,18 @@ export function ToolsetsChip({ sessionId, refreshKey }: { sessionId: string; ref
                       {g.label}
                       <span className="sr-only">{g.enabled ? ' (on)' : ' (off)'}</span>
                     </span>
-                    <span className="opt-hint" data-testid="toolset-line" style={{ whiteSpace: 'normal' }}>
-                      {groupLine(g)}
-                    </span>
+                    {/* The reason a group is off, in the daemon's words. Its size is beside it, on or off. */}
+                    {g.enabled ? null : (
+                      <span className="opt-hint" data-testid="toolset-line" style={{ whiteSpace: 'normal' }}>
+                        {g.reason ?? 'off'}
+                      </span>
+                    )}
                   </span>
+                  {groupCount(g) ? (
+                    <span className="opt-auth" data-testid="toolset-count" style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
+                      {groupCount(g)}
+                    </span>
+                  ) : null}
                 </>
               )
               return (

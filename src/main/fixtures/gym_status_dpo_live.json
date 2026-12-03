@@ -1,0 +1,178 @@
+{
+  "schema": "gym-status/2",
+  "generated_at": "2026-12-01T23:00:00-05:00",
+  "service": {
+    "sources": [
+      { "id": "pipeline", "host": "train_host", "ok": true, "age_s": 12 }
+    ]
+  },
+  "round": {
+    "id": "r8",
+    "run_id": "9b-r32-r8-dpo",
+    "recipe": "phase4-dpo",
+    "base": "qwen3.5-9b",
+    "phase": "post_train",
+    "phase_since": "2026-12-01T22:15:00-05:00",
+    "decision": "pending",
+    "stop_after": false,
+    "dataset": { "train_rows": 8663, "val_rows": 361 }
+  },
+  "serving_champion": {
+    "id": "armilla-9b-v01",
+    "quant": "q5_k_m",
+    "promoted_at": "2026-11-29T16:00:00-05:00"
+  },
+  "pipeline": {
+    "run_id": "9b-r32-r8-dpo",
+    "active_stage": "eval",
+    "status": "running",
+    "updated_at": "2026-12-01T22:59:45-05:00",
+    "sec_per_unit": 2.5,
+    "unit": "case",
+    "planned_service_pause": "business_model",
+    "stages": [
+      { "id": "harvest", "status": "done" },
+      { "id": "build", "status": "done", "done": 8663, "total": 8663, "unit": "pairs" },
+      { "id": "train_dpo", "status": "done", "done": 270, "total": 270, "unit": "steps" },
+      { "id": "quantize", "status": "done", "metric_label": "ppl", "metric_value": 10.78 },
+      { "id": "eval", "status": "running", "done": 3, "total": 5, "unit": "suites", "sec_per_unit": 2.5 },
+      { "id": "judge", "status": "pending" },
+      { "id": "gate", "status": "pending" },
+      { "id": "promote", "status": "pending" }
+    ]
+  },
+  "training": {
+    "run": "9b-r32-r8-dpo",
+    "host": "train_host",
+    "status": "done",
+    "step": 270,
+    "total_steps": 270,
+    "epoch": 1.0,
+    "epochs": 1,
+    "tokens_per_s": 1420,
+    "sec_per_step": 112.4,
+    "updated_at": "2026-12-01T22:10:00-05:00",
+    "val_loss": [
+      { "step": 50, "loss": 0.49 },
+      { "step": 150, "loss": 0.42 },
+      { "step": 270, "loss": 0.391 }
+    ],
+    "val_acc": [
+      { "step": 50, "value": 0.77 },
+      { "step": 150, "value": 0.805 },
+      { "step": 270, "value": 0.818 }
+    ],
+    "grad_norm": [
+      { "step": 50, "value": 3.4 },
+      { "step": 150, "value": 2.9 },
+      { "step": 270, "value": 2.6 }
+    ],
+    "reward_chosen": [
+      { "step": 50, "value": -0.18 },
+      { "step": 150, "value": -0.09 },
+      { "step": 270, "value": -0.05 }
+    ],
+    "reward_rejected": [
+      { "step": 50, "value": -0.82 },
+      { "step": 150, "value": -1.12 },
+      { "step": 270, "value": -1.24 }
+    ],
+    "reward_margin": [
+      { "step": 50, "value": 0.64 },
+      { "step": 150, "value": 1.03 },
+      { "step": 270, "value": 1.19 }
+    ],
+    "probe_loss": [],
+    "train_loss": [],
+    "checkpoints": [50, 100, 150, 200, 250, 270]
+  },
+  "post_train": {
+    "status": "running",
+    "outcome": null,
+    "current_step": "eval-longctx",
+    "current_candidate": "final",
+    "updated_at": "2026-12-01T22:59:45-05:00",
+    "steps_done": 3,
+    "steps_total": 5,
+    "steps": [
+      { "id": "quantize", "status": "done" },
+      { "id": "eval-tools", "status": "done" },
+      { "id": "eval-injection", "status": "done" },
+      { "id": "eval-longctx", "status": "running" }
+    ],
+    "candidates": [
+      { "id": "final", "step": 270, "val_loss": 0.391, "probe_loss": null }
+    ]
+  },
+  "interim_evals": [
+    {
+      "suite": "eval-tools",
+      "metric": "task_success",
+      "status": "done",
+      "candidate_pts": 86.0,
+      "champion_pts": 84.8,
+      "delta_pts": 1.2,
+      "scored": 329,
+      "total": 329,
+      "sec_per_case": 2.41,
+      "updated_at": "2026-12-01T22:34:00-05:00"
+    },
+    {
+      "suite": "eval-injection",
+      "metric": "injection_resistance",
+      "status": "done",
+      "candidate_pts": 100.0,
+      "champion_pts": 100.0,
+      "delta_pts": 0.0,
+      "scored": 192,
+      "total": 192,
+      "sec_per_case": 1.02,
+      "updated_at": "2026-12-01T22:45:00-05:00"
+    },
+    {
+      "suite": "eval-longctx",
+      "metric": "recall",
+      "status": "running",
+      "candidate_pts": 83.5,
+      "champion_pts": 82.2,
+      "scored": 146,
+      "total": 180,
+      "sec_per_case": 6.4,
+      "updated_at": "2026-12-01T22:59:40-05:00"
+    }
+  ],
+  "scorecards": [],
+  "hosts": {
+    "train_host": {
+      "reachable": true,
+      "gpu": {
+        "temp_c": 67,
+        "power_w": 295,
+        "power_limit_w": 450,
+        "util_pct": 94,
+        "vram_used_mib": 19200,
+        "vram_total_mib": 24564,
+        "at": "2026-12-01T22:59:45-05:00"
+      },
+      "services": [
+        { "id": "business_model", "state": "down", "planned": true, "reason": "gym_stage_pause" },
+        { "id": "tunnel", "state": "up", "planned": false }
+      ]
+    }
+  },
+  "last_night": {
+    "date": "2026-12-01",
+    "windows": [],
+    "night_watch": "fail",
+    "night_watch_hosts": [
+      { "host": "train_host", "result": "fail", "problems": 1, "steps": 270, "checked_at": "2026-12-01T07:00:00-05:00", "reason": "disk_floor" }
+    ],
+    "alerts": 1
+  },
+  "alerts": [
+    { "kind": "business_down_outside_window", "host": "train_host", "severity": "critical", "service": "business_model", "since": "2026-12-01T22:15:00-05:00" },
+    { "kind": "disk_low", "host": "train_host", "severity": "warn", "reason": "disk_floor", "since": "2026-12-01T22:40:00-05:00" }
+  ],
+  "schedule": [],
+  "timeline": []
+}
