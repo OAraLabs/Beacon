@@ -14,6 +14,7 @@ import { READ_FAILED, RESTARTING, RESTART_COPY, type NetworkRead, type RestartOu
 import { OWNER_SETTINGS_COPY, type OwnerOutcome } from '@shared/owner-promotion'
 import { useDeviceRole } from './OwnerOnlyNote'
 import { WorkerModelSection } from './WorkerModelSection'
+import { ScreenLassoSection } from './ScreenLassoSection'
 
 /** For the words that name this computer: "this Mac" on macOS, "this computer" elsewhere. */
 const PLATFORM = window.beacon?.platform ?? ''
@@ -979,6 +980,7 @@ export function ConnectionSettings({ onClose, onSetUpAgain, at = null }: { onClo
             <OtherComputersSection />
             <OwnerSection />
             <ViewsSection />
+            <ScreenLassoSection />
             <NotificationsSection />
             <LoginItemSection />
             <WorkerModelSection />

@@ -94,6 +94,17 @@ export const IPC = {
   OS_ENTRY_DISMISS: 'os-entry:dismiss', // renderer -> main (send): no to that offer
   CAPTURE_HOLD: 'capture:hold', // renderer -> main (send): keep the quick-capture window up while its file picker is open
   CAPTURE_SHOT: 'capture:shot', // renderer -> main: hide the quick-capture window, grab one source, show it again
+  CAPTURE_HANDOFF: 'capture:handoff', // main -> quick-capture: cropped Screen Lasso image + preset prompt
+  CAPTURE_PENDING_HANDOFF: 'capture:pending-handoff', // quick-capture -> main: pull any handoff queued before mount
+  // Screen Lasso (@shared/lasso): user-triggered region capture overlay (#lasso). Pixels stay in
+  // main until the user commits a box; Esc discards the frozen frame immediately.
+  LASSO_START: 'lasso:start', // renderer -> main: freeze active display and open #lasso overlay
+  LASSO_FRAME: 'lasso:frame', // #lasso -> main: read the active frozen display frame + prefs
+  LASSO_CANCEL: 'lasso:cancel', // #lasso -> main (send): dismiss overlay and drop frozen frame
+  LASSO_COMMIT: 'lasso:commit', // #lasso -> main: crop rect in main and run copy/save/handoff
+  LASSO_OPEN_SETTINGS: 'lasso:open-settings', // #lasso -> main (send): dismiss overlay and open Settings at Screen Lasso
+  LASSO_PREFS_GET: 'lasso:prefs:get', // renderer -> main: canonical LassoPrefs + live shortcut status
+  LASSO_PREFS_SET: 'lasso:prefs:set', // renderer -> main: persist LassoPrefs + refresh global shortcut live
   EVENTS_RECENT: 'events:recent', // renderer -> main: GET /api/events/recent (activity-feed backfill)
   ARTIFACTS_LIST: 'artifacts:list', // renderer -> main: GET /api/artifacts (outbox manifest — chip matching)
   ARTIFACT_DOWNLOAD: 'artifacts:download', // renderer -> main: fetch by content id, save to ~/Downloads, reveal
@@ -1217,6 +1228,20 @@ export interface BeaconBridge {
     /** A screenshot taken FROM the quick-capture window: main hides the window first, so it is not in
      *  the picture, grabs the source, and brings the window back. */
     shot(sourceId: string): Promise<import('./capture').CaptureGrabResult>
+    /** Pull a queued Screen Lasso handoff if QuickCapture mounted after the commit. */
+    pendingHandoff(): Promise<import('./lasso').LassoHandoff | null>
+    /** Subscribe to cropped Screen Lasso handoffs pushed into QuickCapture. */
+    onHandoff(cb: (handoff: import('./lasso').LassoHandoff) => void): Unsubscribe
+  }
+  /** Screen Lasso (@shared/lasso): user-triggered region selection overlay + customizable presets. */
+  lasso: {
+    start(): Promise<{ ok: boolean; error?: string }>
+    frame(): Promise<import('./lasso').LassoDisplayFrame | null>
+    cancel(): void
+    commit(req: import('./lasso').LassoCommitRequest): Promise<import('./lasso').LassoCommitResult>
+    openSettings(): void
+    getPrefs(): Promise<import('./lasso').LassoPrefsSnapshot>
+    setPrefs(prefs: import('./lasso').LassoPrefs): Promise<import('./lasso').LassoPrefsSnapshot>
   }
   loop: {
     /** The registered local projects (the board's sidebar). */

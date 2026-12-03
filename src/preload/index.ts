@@ -291,7 +291,22 @@ const api: BeaconBridge = {
   capture: {
     openMain: (sessionId: string) => ipcRenderer.send(IPC.CAPTURE_OPEN_MAIN, sessionId),
     hold: (on: boolean) => ipcRenderer.send(IPC.CAPTURE_HOLD, on),
-    shot: (sourceId: string) => ipcRenderer.invoke(IPC.CAPTURE_SHOT, sourceId)
+    shot: (sourceId: string) => ipcRenderer.invoke(IPC.CAPTURE_SHOT, sourceId),
+    pendingHandoff: () => ipcRenderer.invoke(IPC.CAPTURE_PENDING_HANDOFF),
+    onHandoff: (cb) => {
+      const listener = (_e: Electron.IpcRendererEvent, handoff: Parameters<typeof cb>[0]): void => cb(handoff)
+      ipcRenderer.on(IPC.CAPTURE_HANDOFF, listener)
+      return () => ipcRenderer.removeListener(IPC.CAPTURE_HANDOFF, listener)
+    }
+  },
+  lasso: {
+    start: () => ipcRenderer.invoke(IPC.LASSO_START),
+    frame: () => ipcRenderer.invoke(IPC.LASSO_FRAME),
+    cancel: () => ipcRenderer.send(IPC.LASSO_CANCEL),
+    commit: (req) => ipcRenderer.invoke(IPC.LASSO_COMMIT, req),
+    openSettings: () => ipcRenderer.send(IPC.LASSO_OPEN_SETTINGS),
+    getPrefs: () => ipcRenderer.invoke(IPC.LASSO_PREFS_GET),
+    setPrefs: (prefs) => ipcRenderer.invoke(IPC.LASSO_PREFS_SET, prefs)
   },
   screenshot: {
     sources: () => ipcRenderer.invoke(IPC.SCREENSHOT_SOURCES),

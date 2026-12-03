@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { SessionSummary } from '@shared/ipc'
+import type { LassoHandoff } from '@shared/lasso'
 import { screenAccessHint, screenshotFilename, type CaptureSourcesResult } from '@shared/capture'
 import {
   CAPTURE_DEFAULT_TARGET,
@@ -155,14 +156,20 @@ export function QuickCapture() {
   const [sending, setSending] = useState(false)
   const [files, setFiles] = useState<PendingFile[]>([])
   const [note, setNote] = useState('')
+  const [copiedReply, setCopiedReply] = useState(false)
   // The screenshot picker: null = closed; `sources` null = still listing.
   const [picker, setPicker] = useState<{ sources: CaptureSourcesResult | null; busy: boolean } | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const targetRef = useRef(target)
+  const sendingRef = useRef(sending)
+  const seenHandoffIds = useRef<Set<string>>(new Set())
   useEffect(() => {
     targetRef.current = target
   }, [target])
+  useEffect(() => {
+    sendingRef.current = sending
+  }, [sending])
 
   // Session choices + last-used target; refresh whenever the mini window regains focus.
   useEffect(() => {
@@ -269,16 +276,17 @@ export function QuickCapture() {
       })
   }
 
-  const send = async (): Promise<void> => {
-    if (!captureCanSend(draft, files.length, sending)) return
+  const sendPayload = async (rawText: string, staged: PendingFile[]): Promise<void> => {
+    if (!captureCanSend(rawText, staged.length, sendingRef.current)) return
     const b = window.beacon
     if (!b) return
-    const text = draft.trim()
-    const staged = files
+    const text = rawText.trim()
+    sendingRef.current = true
     setSending(true)
     setNote('')
+    setCopiedReply(false)
     try {
-      let sessionId = target
+      let sessionId = targetRef.current
       if (sessionId === CAPTURE_NEW_TARGET) {
         // Declares its gateway, as the main window's New chat does (@shared/session-sources).
         const res = (await b.daemon.write('/api/sessions', { gateway: BEACON_GATEWAY }, 'POST').catch(() => null)) as { session_id?: string } | null
@@ -317,9 +325,42 @@ export function QuickCapture() {
         setNote(sent > 0 ? `${sent} of ${staged.length} files went, then: ${why}. The rest are back in the box.` : `Not sent: ${why}`)
       }
     } finally {
+      sendingRef.current = false
       setSending(false)
     }
   }
+
+  const send = async (): Promise<void> => {
+    await sendPayload(draft, files)
+  }
+
+  // Receive Screen Lasso handoffs (both live pushes and any queued handoff from cold-start).
+  useEffect(() => {
+    const b = window.beacon
+    if (!b) return
+    const applyHandoff = (h: LassoHandoff | null): void => {
+      if (!h || seenHandoffIds.current.has(h.id)) return
+      seenHandoffIds.current.add(h.id)
+      const shot = stagedScreenshot(h.base64, h.mimeType, h.filename)
+      setPicker(null)
+      setNote('')
+      setCopiedReply(false)
+      if (h.autoSend) {
+        setDraft(h.prompt)
+        setFiles([shot])
+        void sendPayload(h.prompt, [shot])
+      } else {
+        setReply('')
+        setStreaming(false)
+        setDraft(h.prompt)
+        setFiles([shot])
+        inputRef.current?.focus()
+      }
+    }
+    const off = b.capture.onHandoff(applyHandoff)
+    void b.capture.pendingHandoff().then(applyHandoff).catch(() => undefined)
+    return off
+  }, [])
 
   const onKey = (e: React.KeyboardEvent): void => {
     if (e.key === 'Enter' && !e.shiftKey && e.target === inputRef.current) {
@@ -447,6 +488,19 @@ export function QuickCapture() {
           <Icon name="camera" size={12} />
         </button>
         <span style={{ flex: 1 }} />
+        {reply.trim().length > 0 ? (
+          <button
+            style={linkBtn}
+            onClick={() => {
+              void navigator.clipboard.writeText(reply).then(() => {
+                setCopiedReply(true)
+                setTimeout(() => setCopiedReply(false), 1800)
+              })
+            }}
+          >
+            {copiedReply ? 'Copied' : 'Copy reply'}
+          </button>
+        ) : null}
         {target !== CAPTURE_NEW_TARGET ? (
           <button style={linkBtn} onClick={() => window.beacon?.capture.openMain(target)}>
             Open in Beacon <Icon name="chevron-right" size={11} />

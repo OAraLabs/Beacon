@@ -86,7 +86,13 @@ if (repo) {
   }
 
   console.log('\n[smoke] === 2. every window and view sets spellcheck from the model ===')
-  const PINNED: Record<string, number> = { 'src/main/index.ts': 3, 'src/main/popout-window.ts': 1, 'src/main/browser-pane.ts': 1, 'src/main/session-windows.ts': 1 }
+  const PINNED: Record<string, number> = {
+    'src/main/index.ts': 3,
+    'src/main/popout-window.ts': 1,
+    'src/main/browser-pane.ts': 1,
+    'src/main/session-windows.ts': 1,
+    'src/main/lasso-ipc.ts': 1
+  }
   const tally = new Map<string, number>()
   for (const f of files) {
     for (const m of f.code.matchAll(/new (BrowserWindow|WebContentsView|BrowserView)\(/g)) {
