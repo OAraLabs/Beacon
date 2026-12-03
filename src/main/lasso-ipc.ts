@@ -12,12 +12,16 @@ import {
   logicalToPhysicalCrop,
   parseLassoPrefs,
   placeQuickCaptureNear,
+  type LassoBounds,
   type LassoCommitRequest,
   type LassoCommitResult,
   type LassoDisplayFrame,
   type LassoHandoff,
   type LassoPrefs,
-  type LassoPrefsSnapshot
+  type LassoPrefsSnapshot,
+  type LassoRect,
+  type LassoStartMode,
+  type LassoStartOptions
 } from '@shared/lasso'
 import { builtinSpellcheck } from '@shared/spellcheck'
 import { debuggingAllowedHere } from './build-flavor'
@@ -35,12 +39,18 @@ export interface LassoDeps {
   deliverToQuickCapture: (handoff: LassoHandoff, pos: { x: number; y: number }) => void
   /** Open Beacon's main window on Settings scrolled to Screen Lasso. */
   openSettingsAtLasso: () => void
+  /** Start region video recording for SkillForge / video-ingest (Phase 2). */
+  startSkillRecording?: (displayBounds: LassoBounds, rect: LassoRect) => Promise<{ ok: boolean; error?: string }>
+  /** True while a skill recording is running (pressing hotkey again stops it). */
+  isRecordingSkill?: () => boolean
+  /** Stop the active skill recording and submit to Prometheus. */
+  stopSkillRecording?: () => Promise<{ ok: boolean; error?: string }>
   /** Refresh tray menu / accelerator display when the hotkey changes. */
   onPrefsChanged?: (prefs: LassoPrefs) => void
 }
 
 export interface LassoController {
-  start: () => Promise<{ ok: boolean; error?: string }>
+  start: (opts?: LassoStartOptions) => Promise<{ ok: boolean; error?: string }>
   getPrefs: () => LassoPrefsSnapshot
   refreshShortcut: () => boolean
   dispose: () => void
@@ -53,6 +63,7 @@ interface ActiveLassoSession {
   dataUrl: string
   imageWidth: number
   imageHeight: number
+  mode: LassoStartMode
 }
 
 const QUICK_CAPTURE_W = 620
@@ -111,13 +122,17 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
     }
   }
 
-  async function start(): Promise<{ ok: boolean; error?: string }> {
+  async function start(opts?: LassoStartOptions): Promise<{ ok: boolean; error?: string }> {
+    if (deps.isRecordingSkill?.()) {
+      return (await deps.stopSkillRecording?.()) ?? { ok: true }
+    }
     if (busy) return { ok: false, error: 'Screen Lasso is already starting' }
     if (overlayWindow && !overlayWindow.isDestroyed()) {
       clearSessionAndClose()
       return { ok: true }
     }
 
+    const mode: LassoStartMode = opts?.mode === 'record' ? 'record' : 'default'
     busy = true
     try {
       deps.hideTransientWindows()
@@ -143,7 +158,8 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
         display,
         dataUrl,
         imageWidth,
-        imageHeight
+        imageHeight,
+        mode
       }
 
       const b = display.bounds
@@ -206,7 +222,7 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
 
   // ── IPC handlers (every handler goes through handleFromShell / onFromShell) ──
 
-  handleFromShell(IPC.LASSO_START, async () => start())
+  handleFromShell(IPC.LASSO_START, async (_e, opts?: LassoStartOptions) => start(opts))
 
   handleFromShell(IPC.LASSO_FRAME, (e): LassoDisplayFrame | null => {
     if (!isLassoSender(e.sender) || !active) return null
@@ -217,7 +233,8 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
       imageWidth: active.imageWidth,
       imageHeight: active.imageHeight,
       scaleFactor: active.display.scaleFactor || 1,
-      prefs: snapshot().prefs
+      prefs: snapshot().prefs,
+      mode: active.mode
     }
   })
 
@@ -241,6 +258,16 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
     }
     if (!isUsableSelection(req.rect)) {
       return { ok: false, error: 'selection too small' }
+    }
+
+    if (req.action === 'record') {
+      const displayBounds = { ...session.display.bounds }
+      clearSessionAndClose()
+      if (!deps.startSkillRecording) {
+        return { ok: false, error: 'skill recording is not available' }
+      }
+      const res = await deps.startSkillRecording(displayBounds, req.rect)
+      return res.ok ? { ok: true } : { ok: false, error: res.error ?? 'could not start recording' }
     }
 
     const cropBox = logicalToPhysicalCrop(

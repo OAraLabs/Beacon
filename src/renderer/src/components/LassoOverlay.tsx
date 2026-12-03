@@ -200,6 +200,22 @@ export function LassoOverlay() {
     }
   }, [frame, rect, busy])
 
+  const commitRecord = useCallback(
+    async (targetRect?: LassoRect): Promise<void> => {
+      const box = targetRect ?? rect
+      if (!frame || !box || !isUsableSelection(box) || busy) return
+      setBusy(true)
+      setMoreOpen(false)
+      setError('')
+      const res = await window.beacon?.lasso.commit({ frameId: frame.frameId, rect: box, action: 'record' })
+      if (res && !res.ok) {
+        setError(res.error)
+        setBusy(false)
+      }
+    },
+    [frame, rect, busy]
+  )
+
   const commitHandoff = useCallback(
     async (prompt: string, autoSend: boolean, label: string): Promise<void> => {
       if (!frame || !rect || !isUsableSelection(rect) || busy) return
@@ -281,10 +297,15 @@ export function LassoOverlay() {
     if (!dragging || !anchor) return
     setDragging(false)
     const finalRect = normalizeRect(anchor.x, anchor.y, e.clientX, e.clientY, window.innerWidth, window.innerHeight)
-    setRect(isUsableSelection(finalRect) ? finalRect : null)
+    const usable = isUsableSelection(finalRect)
+    setRect(usable ? finalRect : null)
     setAnchor(null)
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+    // When launched directly in Record Skill mode from SkillsPanel, start recording as soon as the box is drawn.
+    if (usable && frame?.mode === 'record') {
+      void commitRecord(finalRect)
     }
   }
 
@@ -374,7 +395,7 @@ export function LassoOverlay() {
 
       {!hasSelection && !dragging ? (
         <div style={hintPillStyle}>
-          <span>Drag a box over anything on screen</span>
+          <span>{frame?.mode === 'record' ? 'Drag a box around the area to record a skill' : 'Drag a box over anything on screen'}</span>
           <span style={{ color: 'var(--c-text-faint)' }}>· Esc to cancel</span>
         </div>
       ) : null}
@@ -428,6 +449,14 @@ export function LassoOverlay() {
                   {preset.label}
                 </button>
               ))}
+              <button
+                style={chipBtn(false, busy)}
+                disabled={busy}
+                onClick={() => void commitRecord()}
+                title="Record this region as a reusable skill"
+              >
+                Record
+              </button>
               <button style={chipBtn(false, busy)} disabled={busy} onClick={() => void commitCopy()} title="Copy cropped PNG (⌘C)">
                 Copy
               </button>

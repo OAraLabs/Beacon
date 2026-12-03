@@ -300,13 +300,25 @@ const api: BeaconBridge = {
     }
   },
   lasso: {
-    start: () => ipcRenderer.invoke(IPC.LASSO_START),
+    start: (opts) => ipcRenderer.invoke(IPC.LASSO_START, opts),
     frame: () => ipcRenderer.invoke(IPC.LASSO_FRAME),
     cancel: () => ipcRenderer.send(IPC.LASSO_CANCEL),
     commit: (req) => ipcRenderer.invoke(IPC.LASSO_COMMIT, req),
     openSettings: () => ipcRenderer.send(IPC.LASSO_OPEN_SETTINGS),
     getPrefs: () => ipcRenderer.invoke(IPC.LASSO_PREFS_GET),
     setPrefs: (prefs) => ipcRenderer.invoke(IPC.LASSO_PREFS_SET, prefs)
+  },
+  skillRecord: {
+    state: () => ipcRenderer.invoke(IPC.SKILL_RECORD_STATE),
+    stop: () => ipcRenderer.invoke(IPC.SKILL_RECORD_STOP),
+    cancel: () => ipcRenderer.invoke(IPC.SKILL_RECORD_CANCEL),
+    pickVideo: () => ipcRenderer.invoke(IPC.SKILL_RECORD_PICK_VIDEO),
+    ingestUrl: (url: string) => ipcRenderer.invoke(IPC.SKILL_RECORD_INGEST_URL, url),
+    onChanged: (cb) => {
+      const listener = (_e: Electron.IpcRendererEvent, state: Parameters<typeof cb>[0]): void => cb(state)
+      ipcRenderer.on(IPC.SKILL_RECORD_CHANGED, listener)
+      return () => ipcRenderer.removeListener(IPC.SKILL_RECORD_CHANGED, listener)
+    }
   },
   screenshot: {
     sources: () => ipcRenderer.invoke(IPC.SCREENSHOT_SOURCES),
