@@ -1,0 +1,48 @@
+// The Home capability (docs/HA-UI-DATA-CONTRACT.md §0): nothing of Home shows unless the Prometheus Beacon is connected to
+// advertises an enabled, healthy Home extension: GET /api/extensions lists one whose manifest capabilities include `home/1`.
+// A Home row that opens on "this Prometheus has no Home support", or a Home card for a daemon that cannot send the details to
+// fill it, is a broken screen nobody asked for.
+//
+// The extension's NAME is the operator's config key, not a fixed word, and every Home route is under it
+// (/api/extensions/<name>/…). So this answers with the name, and every route is built from it: a Home extension configured
+// as `ha` must not show a Home row whose reads all go to /api/extensions/home and come back 404.
+//
+// Exact match, on the one version Beacon speaks: a future `home/2` is not read as `home/1`. Healthy means `healthy: true`
+// said outright; a missing or odd value is not a yes. Only GET /api/extensions is read: the older `capabilities` on
+// GET /api/status named routes this Beacon no longer calls.
+
+export const HOME_CAPABILITY = 'home/1'
+export const EXTENSIONS_PATH = '/api/extensions'
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** The name of the extension this GET /api/extensions answer offers Home through, or null. The first one listed wins. */
+export function homeExtensionName(raw: unknown): string | null {
+  if (!isObj(raw) || !Array.isArray(raw.extensions)) return null
+  for (const ext of raw.extensions) {
+    if (!isObj(ext) || ext.enabled !== true || ext.healthy !== true) continue
+    if (typeof ext.name !== 'string' || ext.name.length === 0) continue
+    const manifest = isObj(ext.manifest) ? ext.manifest : null
+    if (manifest && Array.isArray(manifest.capabilities) && manifest.capabilities.includes(HOME_CAPABILITY)) return ext.name
+  }
+  return null
+}
+
+/** Does this GET /api/extensions answer advertise Home? Anything unreadable is no. */
+export function hasHomeCapability(raw: unknown): boolean {
+  return homeExtensionName(raw) !== null
+}
+
+/** Where every Home route lives: /api/extensions/<name>. */
+export const homeExtensionBase = (ext: string): string => `${EXTENSIONS_PATH}/${encodeURIComponent(ext)}`
+
+/**
+ * The Home approval card, or the generic one. It takes Home details on the approval AND Home advertised AND, when Prometheus's
+ * card names the extension the call belongs to, that extension being the advertised Home one. Prometheus builds that card and
+ * names the extension itself (@shared/approval-push readCard), so another extension's call never gets the Home card, whatever
+ * its preview looks like. The generic card shows everything the daemon sent.
+ */
+export function showHomeCard(a: { home?: unknown; extensionClaim?: { extension: string } }, ext: string | null): boolean {
+  if (ext === null || a.home === undefined || a.home === null) return false
+  return a.extensionClaim === undefined || a.extensionClaim.extension === ext
+}

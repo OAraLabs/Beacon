@@ -17,8 +17,9 @@
  * Notification itself lives in main — it cannot be constructed headless.
  */
 
-import type { ApprovalRequest } from './ipc'
+import type { ApprovalRequest, ExtensionClaim } from './ipc'
 import { argumentsIncomplete, coerceArguments, type ApprovalArguments } from './approval-arguments'
+import { coerceHome, isHomeToolName } from './home-approval'
 
 /**
  * The daemon's snake_case pending shape — the SAME dict `serialize_pending()` serves over BOTH
@@ -67,6 +68,11 @@ export interface RawApprovalPush {
    * now, because there is one mapper.
    */
   arguments?: unknown
+  /** Home Assistant calls only (docs/HA-UI-DATA-CONTRACT.md §3.1); coerceHome decides whether it is usable. */
+  home?: unknown
+  /** Prometheus's structured approval card (PendingAction.card): built by Prometheus from the call, naming the extension whose
+   *  tool it is, with that extension's own preview nested under `extension_preview`, marked untrusted. See readCard. */
+  card?: unknown
   /** A worker's request (Prometheus #720): the worker's task id, its conversation, once-only. */
   worker_task_id?: unknown
   session_id?: unknown
@@ -88,6 +94,8 @@ export interface RawApprovalPush {
  */
 export function rawToApproval(raw: RawApprovalPush): ApprovalRequest | null {
   if (typeof raw.request_id !== 'string' || raw.request_id.length === 0) return null
+  const card = readCard(raw.card)
+  const home = card ? card.home : coerceHome(raw.home)
   return {
     requestId: raw.request_id,
     toolName: typeof raw.tool_name === 'string' ? raw.tool_name : 'tool',
@@ -114,8 +122,36 @@ export function rawToApproval(raw: RawApprovalPush): ApprovalRequest | null {
     onceOnly: raw.once_only === true ? true : undefined,
     // Exactly what the daemon said, or nothing: `true`, `false`, or undefined for a daemon that does
     // not say (and for a value that is neither). What that means is `answeredInApp`'s to decide.
-    critical: raw.critical === true ? true : raw.critical === false ? false : undefined
+    critical: raw.critical === true ? true : raw.critical === false ? false : undefined,
+    // Present only when usable, so every other request stays byte-identical.
+    ...(home ? { home } : {}),
+    ...(card ? { extensionClaim: card.claim } : {})
   }
+}
+
+/**
+ * Prometheus's approval card (Prometheus feat/extension-primitives): `{built_by: "prometheus", tool, targets, extension,
+ * extension_preview?: {untrusted, label, preview}, preview_matches_call?}`. Prometheus builds it from the call itself and names the
+ * extension; only `extension_preview.preview` is the extension's own word. So:
+ *   - a card not built by Prometheus, or naming no extension, is ignored (the request gets the generic card);
+ *   - Home details come from the preview ONLY when Prometheus says it describes the very targets the call names
+ *     (`preview_matches_call: true`), and are still shown as the extension's claim, with Prometheus's label;
+ *   - otherwise there are no Home details, and the generic card shows the call's own arguments (and says the preview differed).
+ * Whether `extension` is the Home one is showHomeCard's to decide, against the name GET /api/extensions gave. A card wins over the
+ * older `home` field: when Prometheus sends a card, it is the one that says which extension the call belongs to.
+ */
+function readCard(raw: unknown): { home: ReturnType<typeof coerceHome>; claim: ExtensionClaim } | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const c = raw as Record<string, unknown>
+  if (c.built_by !== 'prometheus' || typeof c.extension !== 'string' || c.extension.length === 0) return undefined
+  const ep = typeof c.extension_preview === 'object' && c.extension_preview !== null && !Array.isArray(c.extension_preview)
+    ? (c.extension_preview as Record<string, unknown>)
+    : null
+  const hasPreview = ep !== null
+  const matchesCall = hasPreview ? c.preview_matches_call === true : null
+  const label = ep && typeof ep.label === 'string' && ep.label ? ep.label : `From the ${c.extension} extension, not checked by Prometheus`
+  const home = matchesCall === true && ep ? coerceHome(ep.preview) : undefined
+  return { home, claim: { extension: c.extension, label, matchesCall } }
 }
 
 /**
@@ -286,6 +322,11 @@ export function notificationPlan(
   // The daemon marked this request critical: it is answered in Beacon, where all of it can be
   // read. Checked FIRST, so no later branch can hand the buttons back.
   if (inAppOnly) {
+    return { body: `${decisionGradeBody(toolName, description, Math.max(0, BODY_BUDGET - IN_APP_NOTE.length))}${IN_APP_NOTE}`, offersActions: false }
+  }
+  // A Home control call is answered on its card, never from a notification: the card shows the tier and each device's change, says a
+  // Critical call can only be denied, and offers a lasting option only when the daemon does. A one-tap Approve shows none of that.
+  if (isHomeToolName(toolName)) {
     return { body: `${decisionGradeBody(toolName, description, Math.max(0, BODY_BUDGET - IN_APP_NOTE.length))}${IN_APP_NOTE}`, offersActions: false }
   }
   const count = args ? Object.keys(args).length : 0

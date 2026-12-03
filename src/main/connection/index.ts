@@ -23,7 +23,7 @@ import type {
   SessionSummary
 } from '@shared/ipc'
 import type { EventRow, GatewayEvent } from '@shared/gateway-events'
-import { isAuthError, httpStatusFromError } from '@shared/daemon-api'
+import { isAuthError, httpStatusFromError, isExtensionProxyPath } from '@shared/daemon-api'
 import type { BindingWire, DoorOutcome } from '@shared/computer-door'
 import { resolveGateway, type GatewayConfig } from './config'
 import { RestClient, type DaemonHistory } from './rest'
@@ -379,6 +379,7 @@ export class ConnectionManager extends EventEmitter {
   }
   /** Scoped generic GET of a read-only /api/ path (the 5b panels' data). */
   getDaemon(path: string): Promise<unknown> {
+    if (isExtensionProxyPath(path)) return this.rest.getDaemon(path) // an extension's 401 is not about this Beacon's key
     return this.trackAuth(this.rest.getDaemon(path))
   }
 
@@ -415,13 +416,13 @@ export class ConnectionManager extends EventEmitter {
 
   /** Scoped generic write (POST/PUT/DELETE) of an /api/ path — the write counterpart to getDaemon. */
   writeDaemon(path: string, body?: unknown, method?: DaemonWriteMethod): Promise<unknown> {
-    // NOT tracked for the tool-server routes, for the reason the desktop door gives above: their
+    // NOT tracked for the tool-server routes, or an extension's (isExtensionProxyPath), for the reason the desktop door gives above: their
     // 401 means "this needs the main key", a per-route answer about what a device key may do. Fed
     // to setRestAuth it would show "token rejected" across Beacon because one write was refused.
     // Answering an approval request is resolveApproval's, which refuses a critical approve that is
     // not from its card. This general call is not a second way to send the same request.
     if (isApprovalAnswerPath(path)) return Promise.reject(new Error('Approval requests are answered on their cards in Beacon, not through this call. Nothing was sent.'))
-    if (path.startsWith(MCP_SERVERS_PATH)) return this.rest.writeDaemon(path, body, method)
+    if (path.startsWith(MCP_SERVERS_PATH) || isExtensionProxyPath(path)) return this.rest.writeDaemon(path, body, method)
     return this.trackAuth(this.rest.writeDaemon(path, body, method))
   }
 
