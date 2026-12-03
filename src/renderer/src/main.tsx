@@ -2,6 +2,7 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { LassoOverlay } from './components/LassoOverlay'
 import { QuickCapture } from './components/QuickCapture'
 import { TrayHud } from './components/TrayHud'
 import { BrowserPopout } from './browser/BrowserPopout'
@@ -29,6 +30,8 @@ import './styles.css'
 // Quick-capture window (Slice 10): the same renderer bundle, hash-routed — the mini window loads
 // #capture and renders ONLY the spotlight composer (decided here, before any component mounts).
 const isCapture = window.location.hash === '#capture'
+// Screen Lasso (#lasso): fullscreen frozen-display region selector.
+const isLasso = window.location.hash === '#lasso'
 // Tray HUD (harness sprint #8): same bundle, hash-routed like #capture — the tray popover window.
 const isHud = window.location.hash === '#hud'
 // Browser pop-out (Phase 3): the pane chrome as a whole window; main moves the web contents in.
@@ -54,6 +57,8 @@ ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
     <React.StrictMode>
       {isCapture ? (
         <QuickCapture />
+      ) : isLasso ? (
+        <LassoOverlay />
       ) : isHud ? (
         <TrayHud />
       ) : isBrowser ? (

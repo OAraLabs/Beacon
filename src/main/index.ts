@@ -182,6 +182,8 @@ import {
 } from '@shared/notification-prefs'
 import { loadWindowState, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, trackWindowState } from './window-state'
 import { installContextMenu } from './context-menu'
+import { registerLassoHandlers, type LassoController } from './lasso-ipc'
+import type { LassoHandoff } from '@shared/lasso'
 import { badgeCount, displayedBadgeCount } from '@shared/badge'
 import { applyPins, askHelloOverTls, installPinning, isConnectionMismatch, onPinMismatch, pinnedFetch } from './tls-pin'
 import { pinnedEdit } from '@shared/pinned-edit'
@@ -1508,6 +1510,13 @@ function buildAppMenu(): void {
   // accelerator here: the global shortcut already answers that chord, and a second handler on the
   // same keys would open the box and close it again.
   const captureItem: Electron.MenuItemConstructorOptions = { id: 'quick-capture', label: 'Quick Capture', click: toggleCaptureWindow }
+  const lassoItem: Electron.MenuItemConstructorOptions = {
+    id: 'screen-lasso',
+    label: 'Screen Lasso',
+    click: () => {
+      void lassoController?.start()
+    }
+  }
   const isMac = process.platform === 'darwin'
   // The About panel (role 'about') shows the name, version and Info.plist's copyright line. The credits
   // say where the license and the open-source notices are: the panel cannot link to a file.
@@ -1522,6 +1531,7 @@ function buildAppMenu(): void {
               { type: 'separator' },
               settingsItem,
               captureItem,
+              lassoItem,
               { type: 'separator' },
               { role: 'hide' },
               { role: 'hideOthers' },
@@ -1755,6 +1765,21 @@ function createWindow(): void {
 // A spotlight-style always-on-top mini composer. Same renderer + preload (hash-routed #capture),
 // so it rides the existing bridge — broadcast() already reaches every window with stream frames.
 let captureWindow: BrowserWindow | null = null
+let lassoController: LassoController | null = null
+let pendingLassoHandoff: LassoHandoff | null = null
+
+function deliverLassoToQuickCapture(handoff: LassoHandoff, pos: { x: number; y: number }): void {
+  pendingLassoHandoff = handoff
+  if (!captureWindow || captureWindow.isDestroyed()) createCaptureWindow()
+  const win = captureWindow!
+  win.setPosition(pos.x, pos.y, false)
+  win.show()
+  win.focus()
+  if (!win.webContents.isLoading()) {
+    pendingLassoHandoff = null
+    win.webContents.send(IPC.CAPTURE_HANDOFF, handoff)
+  }
+}
 
 function createCaptureWindow(): void {
   const win = new BrowserWindow({
@@ -1947,6 +1972,15 @@ function trayMenu(): Electron.Menu {
     ...trayUpdateLine(),
     { type: 'separator' },
     { label: 'Open Beacon', click: showWindow, accelerator: SUMMON_ACCELERATOR },
+    {
+      label: 'Screen Lasso',
+      click: () => {
+        void lassoController?.start()
+      },
+      ...(lassoController?.getPrefs().prefs.accelerator
+        ? { accelerator: lassoController.getPrefs().prefs.accelerator }
+        : {})
+    },
     {
       label: 'Settings…',
       click: () => {
@@ -2733,6 +2767,39 @@ app.whenReady().then(() => {
     if (typeof sessionId === 'string' && sessionId) showSession(sessionId)
     else showWindow()
   })
+  handleFromShell(IPC.CAPTURE_PENDING_HANDOFF, (e) => {
+    if (!fromCaptureWindow(e.sender)) return null
+    const h = pendingLassoHandoff
+    pendingLassoHandoff = null
+    return h
+  })
+
+  lassoController = registerLassoHandlers({
+    getSetting: (key) => {
+      const raw = repo?.getSetting(key)
+      if (!raw) return null
+      try {
+        return JSON.parse(raw)
+      } catch {
+        return null
+      }
+    },
+    setSetting: (key, value) => {
+      repo?.setSetting(key, JSON.stringify(value))
+    },
+    hideTransientWindows: () => {
+      if (hudWindow && !hudWindow.isDestroyed() && hudWindow.isVisible()) hudWindow.hide()
+      if (captureWindow && !captureWindow.isDestroyed() && captureWindow.isVisible()) captureWindow.hide()
+    },
+    deliverToQuickCapture: deliverLassoToQuickCapture,
+    openSettingsAtLasso: () => {
+      showWindow()
+      mainWindow?.webContents.send(IPC.OPEN_SETTINGS)
+    },
+    onPrefsChanged: () => {
+      updateTray()
+    }
+  })
 
   createTray()
   buildAppMenu()
@@ -2879,6 +2946,7 @@ app.whenReady().then(() => {
   } catch (err) {
     console.warn('[main] quick-capture registration failed:', (err as Error).message)
   }
+  lassoController?.refreshShortcut()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -2896,6 +2964,7 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   isQuitting = true
+  lassoController?.dispose()
   streamBatcher.dispose() // frames still buffered go to the windows before they close
   // Terminal pane: the ptys live in main and outlive windows, so quit is the one place they die.
   const shells = killAllTerminals()

@@ -62,7 +62,7 @@ function grabSizes(): Array<{ width: number; height: number }> {
  * nearly every screenshot does); otherwise JPEG, then halving resolutions. A screenshot for a
  * vision model loses nothing that matters at these sizes.
  */
-function fitToWire(img: Electron.NativeImage): CaptureGrabResult {
+export function fitToWire(img: Electron.NativeImage): CaptureGrabResult {
   const png = img.toPNG()
   const size = img.getSize()
   if (png.byteLength <= CHAT_UPLOAD_SAFE_BYTES)
@@ -114,6 +114,48 @@ export async function grabSource(sourceId: unknown): Promise<CaptureGrabResult> 
     // Every attempt came back empty. If access is granted this is the transient SCK blank-frame
     // window — do NOT send the user to System Settings for it; otherwise the un-granted TCC
     // case really is the likely cause.
+    return { ok: false, error: accessState() === 'granted' ? transientGrabError() : emptyGrabError() }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+export type DisplayGrabResult =
+  | { ok: true; image: Electron.NativeImage; display: Electron.Display }
+  | { ok: false; error: string }
+
+/** Capture a full display as a NativeImage (for Screen Lasso freeze-frame + main-process crop). */
+export async function grabDisplayImage(display: Electron.Display): Promise<DisplayGrabResult> {
+  try {
+    const scale = display.scaleFactor || 1
+    const sizes: Array<{ width: number; height: number }> = []
+    if (scale > 1) {
+      sizes.push({
+        width: Math.round(display.size.width * scale),
+        height: Math.round(display.size.height * scale)
+      })
+    }
+    sizes.push({ width: display.size.width, height: display.size.height })
+    sizes.push({ width: 1920, height: 1080 })
+
+    const wantedDisplayId = String(display.id)
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (attempt > 0) await new Promise((r) => setTimeout(r, 450))
+      for (const thumbnailSize of sizes) {
+        const raw = await desktopCapturer.getSources({
+          types: ['screen'],
+          thumbnailSize,
+          fetchWindowIcons: false
+        })
+        const match = raw.find((s) => s.display_id === wantedDisplayId) ?? (raw.length === 1 ? raw[0] : undefined)
+        if (!match) continue
+        const img = match.thumbnail
+        if (img.isEmpty()) continue
+        const { width, height } = img.getSize()
+        if (width < 2 || height < 2) continue
+        return { ok: true, image: img, display }
+      }
+    }
     return { ok: false, error: accessState() === 'granted' ? transientGrabError() : emptyGrabError() }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
