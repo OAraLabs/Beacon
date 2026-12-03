@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type CSSProperties } from 'react'
-import { isAuthError, type SkillDraftDTO } from '@shared/daemon-api'
+import { asList, isAuthError, type SkillDTO, type SkillDraftDTO } from '@shared/daemon-api'
+import { buildSkillRunGoal } from '@shared/lasso'
 import { formatRecordElapsed, idleSkillRecordState, type SkillRecordState } from '@shared/skill-record'
 import { NotAuthorized } from './NotAuthorized'
 
@@ -177,6 +178,7 @@ function DraftCard({ draft }: { draft: SkillDraftDTO }) {
 
 export function SkillsPanel() {
   const [drafts, setDrafts] = useState<SkillDraftDTO[]>([])
+  const [skills, setSkills] = useState<SkillDTO[]>([])
   const [authErr, setAuthErr] = useState(false)
   const [seen, setSeen] = useState(false)
   const [recOpen, setRecOpen] = useState(false)
@@ -199,6 +201,10 @@ export function SkillsPanel() {
         if (isAuthError(e)) setAuthErr(true)
         setSeen(true)
       })
+    void b.daemon
+      .get('/api/skills')
+      .then((d) => setSkills(asList<SkillDTO>(d)))
+      .catch(() => undefined)
   }, [])
 
   useEffect(() => {
@@ -349,6 +355,48 @@ export function SkillsPanel() {
         ) : (
           drafts.map((d) => <DraftCard key={d.draft_id} draft={d} />)
         )}
+
+        {skills.length > 0 ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+            <div
+              style={{
+                fontSize: 11,
+                fontWeight: 600,
+                letterSpacing: '0.14em',
+                textTransform: 'uppercase',
+                color: 'var(--c-text-faint)'
+              }}
+            >
+              Installed skills ({skills.length})
+            </div>
+            {skills.map((sk) => (
+              <div key={sk.name} style={card}>
+                <div style={{ ...cardHead, justifyContent: 'space-between' }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-text)' }}>{sk.name}</div>
+                    {sk.description ? (
+                      <div style={{ fontSize: 12, color: 'var(--c-text-dim)', marginTop: 2 }}>{sk.description}</div>
+                    ) : null}
+                  </div>
+                  <button
+                    style={btn('var(--sang)', isRecording)}
+                    disabled={isRecording}
+                    title="Draw a box over the target app to run this skill behind approvals"
+                    onClick={() =>
+                      void window.beacon?.lasso.start({
+                        mode: 'act',
+                        skillName: sk.name,
+                        seedGoal: buildSkillRunGoal(sk.name)
+                      })
+                    }
+                  >
+                    Run on screen
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
       </div>
     </div>
   )

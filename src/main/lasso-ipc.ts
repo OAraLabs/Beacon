@@ -64,6 +64,8 @@ interface ActiveLassoSession {
   imageWidth: number
   imageHeight: number
   mode: LassoStartMode
+  seedGoal?: string
+  skillName?: string
 }
 
 const QUICK_CAPTURE_W = 620
@@ -132,7 +134,9 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
       return { ok: true }
     }
 
-    const mode: LassoStartMode = opts?.mode === 'record' ? 'record' : 'default'
+    const mode: LassoStartMode = opts?.mode === 'record' ? 'record' : opts?.mode === 'act' ? 'act' : 'default'
+    const seedGoal = typeof opts?.seedGoal === 'string' ? opts.seedGoal.trim().slice(0, 400) : undefined
+    const skillName = typeof opts?.skillName === 'string' ? opts.skillName.trim().slice(0, 80) : undefined
     busy = true
     try {
       deps.hideTransientWindows()
@@ -159,7 +163,9 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
         dataUrl,
         imageWidth,
         imageHeight,
-        mode
+        mode,
+        seedGoal,
+        skillName
       }
 
       const b = display.bounds
@@ -234,7 +240,9 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
       imageHeight: active.imageHeight,
       scaleFactor: active.display.scaleFactor || 1,
       prefs: snapshot().prefs,
-      mode: active.mode
+      mode: active.mode,
+      seedGoal: active.seedGoal,
+      skillName: active.skillName
     }
   })
 
@@ -310,6 +318,9 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
     // Handoff to QuickCapture positioned right near the user's selection.
     const wire = fitToWire(cropped)
     if (!wire.ok) return { ok: false, error: wire.error }
+    const handoffMode: 'chat' | 'act' = req.mode === 'act' ? 'act' : 'chat'
+    // Hard invariant: Box-to-Act NEVER auto-executes from a box drag. The operator always
+    // reviews Goal + Text + Target App and then approves each action through SecurityGate.
     const handoff: LassoHandoff = {
       id: randomUUID(),
       base64: wire.base64,
@@ -318,8 +329,11 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
       height: wire.height,
       filename: screenshotFilename(Date.now(), wire.mimeType),
       prompt: formatLassoPrompt(req.prompt),
-      autoSend: req.autoSend === true,
-      label: (req.label || 'Ask').slice(0, 32)
+      autoSend: handoffMode === 'act' ? false : req.autoSend === true,
+      label: (req.label || (handoffMode === 'act' ? 'Act' : 'Ask')).slice(0, 32),
+      mode: handoffMode,
+      region: { ...req.rect },
+      skillName: typeof req.skillName === 'string' && req.skillName.trim() ? req.skillName.trim().slice(0, 80) : undefined
     }
     const pos = placeQuickCaptureNear(displayBounds, req.rect, QUICK_CAPTURE_W, QUICK_CAPTURE_H, workArea)
     deps.deliverToQuickCapture(handoff, pos)
