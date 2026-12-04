@@ -855,22 +855,26 @@ button {
 /* ── Composer controls (Composer-controls sprint): model switcher + Agent|Chat toggle ───── */
 .composer-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  justify-content: flex-start;
+  row-gap: 6px;
+  column-gap: 8px;
   margin-bottom: 2px;
 }
 .model-switcher {
   position: relative;
   display: inline-flex;
   min-width: 0;
+  max-width: 100%;
 }
 .model-switcher.is-readonly,
 .model-switcher-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  max-width: 240px;
+  min-width: 0;
+  max-width: min(240px, 100%);
   font: inherit;
   font-size: 12px;
   color: var(--text-dim);
@@ -3888,6 +3892,7 @@ body.is-resizing-panel {
 .composer-ctx {
   margin-left: auto;
   display: inline-flex;
+  flex-shrink: 0;
 }
 .ctx-composer {
   display: inline-flex;
@@ -4545,6 +4550,29 @@ body.is-resizing-panel {
 .model-switcher-topbar .model-switcher-btn svg:last-of-type,
 .model-switcher-autonomy .model-switcher-btn svg:last-of-type {
   color: var(--ink3);
+}
+/* Restricted toolsets chip in the composer: quiet neutral pill so ProfilePicker stays the one
+   sanguine autonomy accent, and unconstrained width so the full restriction summary wraps cleanly
+   instead of colliding with the right-aligned context meter. */
+.model-switcher-toolsets .model-switcher-btn {
+  height: 26px;
+  gap: 6px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 11px;
+  max-width: 100%;
+  color: var(--ink2);
+  background: transparent;
+  border: 1px solid var(--border);
+}
+.model-switcher-toolsets .model-switcher-btn:hover {
+  color: var(--ink);
+  border-color: var(--line);
+  background: var(--node);
+}
+.model-switcher-toolsets .model-switcher-btn svg {
+  color: var(--ink3);
+  flex-shrink: 0;
 }
 
 /* ── The approval card's two actions (match spec, step 12) ────────────────────────────────────
