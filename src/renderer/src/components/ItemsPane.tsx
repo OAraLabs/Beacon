@@ -16,6 +16,7 @@ import {
 import { usePreview } from '../preview-store'
 import { useDeviceRole } from './OwnerOnlyNote'
 import { Icon } from './Icon'
+import { FileTypeIcon } from './ServiceBadge'
 
 // Conversation Items pane (dock ⌘5): workspace folder, turn checkpoints, and recent artifacts right
 // beside the open conversation so you don't have to leave Chats to inspect files, undo turns, or
@@ -212,7 +213,7 @@ export function ItemsPane({
                       disabled={openingId === a.id}
                       title={`${a.path} (${fmtSize(a.size)})`}
                     >
-                      <Icon name="document" size={13} />
+                      <FileTypeIcon name={a.name} size={14} />
                       <span className="items-row-main">
                         <span className="items-card-title">{a.name}</span>
                         <span className="items-card-meta">

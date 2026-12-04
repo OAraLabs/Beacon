@@ -14,6 +14,7 @@ import {
 import { catalogAuthBadges, MODELS_CATALOG_PATH } from '@shared/model-auth'
 import { buildPlanPayload, currentPlanId, isCustomConflict, planChipText, planPinned, plansSupported, planWarnings, servicePlans, workspaceRegions } from '@shared/provider-plans'
 import { MainModelSection } from './MainModelSection'
+import { ServiceBadge } from './ServiceBadge'
 import { backendReading, defaultRowLabel, isCloudPrimary } from '@shared/backend-health'
 import { useBackendRecheck } from '../backend-recheck'
 import { useDeviceRole } from './OwnerOnlyNote'
@@ -69,6 +70,7 @@ const groupHead: CSSProperties = {
 const keyInput: CSSProperties = {
   flex: 1,
   minWidth: 220,
+  font: 'inherit',
   fontSize: 12,
   fontFamily: MONO,
   padding: '6px 9px',
@@ -76,10 +78,10 @@ const keyInput: CSSProperties = {
   border: '1px solid var(--c-line)',
   background: 'var(--c-inset)',
   color: 'var(--c-text)',
-  outline: 'none',
-  font: 'inherit'
+  outline: 'none'
 }
 const saveBtn = (disabled: boolean, ok: boolean): CSSProperties => ({
+  font: 'inherit',
   fontSize: 12,
   padding: '5px 14px',
   borderRadius: 6,
@@ -87,11 +89,11 @@ const saveBtn = (disabled: boolean, ok: boolean): CSSProperties => ({
   background: 'var(--c-raise)',
   color: disabled ? 'var(--c-text-faint)' : ok ? 'var(--c-ok)' : 'var(--c-text)',
   cursor: disabled ? 'not-allowed' : 'pointer',
-  flexShrink: 0,
-  font: 'inherit'
+  flexShrink: 0
 })
 // Disabled is a visible state (see DevicesPanel btn): the flag drives prop + style together.
 const removeBtn = (disabled = false): CSSProperties => ({
+  font: 'inherit',
   fontSize: 11,
   padding: '3px 9px',
   borderRadius: 6,
@@ -99,8 +101,7 @@ const removeBtn = (disabled = false): CSSProperties => ({
   background: 'transparent',
   color: disabled ? 'var(--c-text-faint)' : 'var(--c-err)',
   cursor: disabled ? 'not-allowed' : 'pointer',
-  flexShrink: 0,
-  font: 'inherit'
+  flexShrink: 0
 })
 const muted: CSSProperties = { color: 'var(--c-text-dim)', fontSize: 13 }
 const th: CSSProperties = { fontFamily: MONO, fontSize: 9, letterSpacing: 'var(--track-caps)', textTransform: 'uppercase', color: 'var(--ink3)', textAlign: 'left', padding: '0 8px 4px 0', fontWeight: 400, whiteSpace: 'nowrap' }
@@ -117,7 +118,7 @@ const stateChip = (tone: 'ok' | 'idle' | 'err' | 'none'): CSSProperties => ({
   color: tone === 'ok' ? 'var(--online-text)' : tone === 'idle' ? 'var(--idle-text)' : tone === 'err' ? 'var(--sang-text)' : 'var(--ink4)'
 })
 const dot = (tone: 'ok' | 'idle' | 'err' | 'none'): CSSProperties => ({ width: 6, height: 6, borderRadius: '50%', flex: 'none', background: tone === 'ok' ? 'var(--online)' : tone === 'idle' ? 'var(--idle)' : tone === 'err' ? 'var(--sang)' : 'var(--ink4)' })
-const countChip: CSSProperties = { fontFamily: MONO, fontSize: 10, color: 'var(--ink3)', background: 'var(--line3)', borderRadius: 4, padding: '1px 6px', border: 'none', cursor: 'pointer', font: 'inherit' }
+const countChip: CSSProperties = { font: 'inherit', fontFamily: MONO, fontSize: 10, color: 'var(--ink3)', background: 'var(--line3)', borderRadius: 4, padding: '1px 6px', border: 'none', cursor: 'pointer' }
 const linkBtn: CSSProperties = { background: 'transparent', border: 'none', padding: 0, font: 'inherit', fontSize: 12, color: 'var(--lapis-text)', cursor: 'pointer', flexShrink: 0 }
 const summaryBar = (trouble: boolean): CSSProperties => ({
   display: 'flex',
@@ -449,7 +450,8 @@ function ServiceRow({
 
   return (
     <div data-testid="provider-row" data-key-state={state}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, height: 32, borderTop: '1px solid var(--line3)', minWidth: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, height: 34, borderTop: '1px solid var(--line3)', minWidth: 0 }}>
+        <ServiceBadge name={`${svc.id} ${svc.label}`} size={13} />
         <span style={{ fontSize: 13, color: 'var(--ink)', width: 96, flexShrink: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{svc.label}</span>
         {hasVersionChoice(versions) ? (
           <VersionList versions={versions} open={versionsOpen} onToggle={() => setVersionsOpen((o) => !o)} />

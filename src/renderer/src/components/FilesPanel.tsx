@@ -2,6 +2,8 @@ import { useEffect, useState, type CSSProperties } from 'react'
 import { breadcrumbs, joinFilePath, parentFilePath, fmtBytes, asList, isAuthError, type FileEntry, type FileListDTO } from '@shared/daemon-api'
 import { NotAuthorized } from './NotAuthorized'
 import { usePreview } from '../preview-store'
+import { FileTypeIcon } from './ServiceBadge'
+import { Icon } from './Icon'
 
 // Files view (Phase 6 + Hermes) — the sandboxed workspace directory list over GET /api/files. Click a
 // folder to navigate in place; click a FILE to open it in the global Hermes preview pane (so the list
@@ -156,12 +158,12 @@ export function FilesPanel() {
                     }
                   }}
                 >
-                  <span style={{ width: 16 }}>{e.type === 'dir' ? '📁' : '📄'}</span>
+                  <FileTypeIcon name={e.name} isDir={e.type === 'dir'} size={14} />
                   <span style={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.name}</span>
                   {e.type === 'file' ? <span style={{ fontSize: 11, color: 'var(--c-text-faint)', flexShrink: 0 }}>{fmtBytes(e.size)}</span> : null}
                 </button>
-                <button style={copyBtn} title={`Copy path: ${rel}`} onClick={() => copyText(rel)}>
-                  ⧉
+                <button style={copyBtn} title={`Copy path: ${rel}`} aria-label={`Copy path: ${rel}`} onClick={() => copyText(rel)}>
+                  <Icon name="copy" size={12} />
                 </button>
               </div>
             )

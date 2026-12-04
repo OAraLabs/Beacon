@@ -18,6 +18,7 @@ import {
   type UrlTransport
 } from '@shared/connectors'
 import { DEVICES_PATH } from '@shared/device-role'
+import { ServiceBadge } from './ServiceBadge'
 
 // Config → Connectors — the management UI over the daemon's MCP client,
 // modeled on the Models tab: server cards with PROBED health, an add form, and per-tool
@@ -39,24 +40,24 @@ const card: CSSProperties = {
   maxWidth: 640
 }
 const btn = (danger = false): CSSProperties => ({
+  font: 'inherit',
   fontSize: 11,
   padding: '3px 9px',
   borderRadius: 6,
   border: '1px solid var(--c-line)',
   background: 'var(--c-raise)',
   color: danger ? 'var(--c-err)' : 'var(--c-text)',
-  cursor: 'pointer',
-  font: 'inherit'
+  cursor: 'pointer'
 })
 const input: CSSProperties = {
+  font: 'inherit',
   fontSize: 12,
   padding: '4px 8px',
   background: 'var(--c-inset)',
   border: '1px solid var(--c-line)',
   borderRadius: 6,
   color: 'var(--c-text)',
-  outline: 'none',
-  font: 'inherit'
+  outline: 'none'
 }
 
 const HEALTH_COLOR: Record<McpServer['health'], string> = {
@@ -90,7 +91,8 @@ function ServerCard({ s, onNote, note, reload, canWrite }: { s: McpServer; onNot
   return (
     <div style={card}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <span aria-hidden style={{ width: 8, height: 8, borderRadius: 4, background: HEALTH_COLOR[s.health], flexShrink: 0 }} />
+        <ServiceBadge name={`${s.id} ${s.name}`} size={13} />
+        <span aria-hidden style={{ width: 7, height: 7, borderRadius: 4, background: HEALTH_COLOR[s.health], flexShrink: 0 }} />
         <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-text)' }}>{s.name}</span>
         <span style={{ fontFamily: MONO, fontSize: 10, textTransform: 'uppercase', letterSpacing: 'var(--track-caps)', color: 'var(--c-text-faint)' }}>
           {s.transport}
