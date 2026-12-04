@@ -119,26 +119,42 @@ export function ToolsetsChip({
 
   if (!restricted && !open) return null
 
-  const hostCls = placement === 'composer' ? 'model-switcher model-switcher-toolsets' : 'model-switcher model-switcher-topbar'
+  const compact = placement === 'composer'
+  const hostCls = compact ? 'model-switcher model-switcher-toolsets' : 'model-switcher model-switcher-topbar'
+  const tip = offReasons
+    ? `${chipLabel}\nOff for this chat's next run:\n${offReasons}`
+    : compact
+      ? `${chipLabel} — click to inspect`
+      : "Which groups of tools this chat's next run is offered"
 
   return (
     <div className={hostCls} ref={ref} data-testid="toolsets-chip">
       <button
         ref={button}
-        className="model-switcher-btn"
+        className={`model-switcher-btn${compact ? ' is-icon-only' : ''}`}
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={offReasons ? `Off for this chat's next run:\n${offReasons}` : "Which groups of tools this chat's next run is offered"}
+        aria-label={chipLabel}
+        title={tip}
       >
-        <Icon name="code" size={11} />
-        <span className="model-switcher-label">{chipLabel}</span>
-        <Icon name="chevron-down" size={9} />
+        {compact ? (
+          <>
+            <Icon name="wrench" size={12} />
+            {restricted ? <span className="toolsets-dot" aria-hidden="true" /> : null}
+          </>
+        ) : (
+          <>
+            <Icon name="code" size={11} />
+            <span className="model-switcher-label">{chipLabel}</span>
+            <Icon name="chevron-down" size={9} />
+          </>
+        )}
       </button>
       {open ? (
         <div className="model-switcher-menu" role="dialog" aria-label="Tools this chat can use" data-testid="toolsets-menu" style={{ minWidth: 320, maxHeight: 440, overflowY: 'auto' }}>
           <div className="menu-foot" style={{ borderTop: 'none', borderBottom: '1px solid var(--c-line)' }}>
-            What this chat&apos;s next run can use
+            {restricted ? chipLabel : "What this chat's next run can use"}
           </div>
           {!answer ? (
             <div style={{ padding: '8px 12px', fontSize: 12, color: 'var(--c-text-dim)' }}>Loading…</div>
