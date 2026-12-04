@@ -744,6 +744,8 @@ button {
   padding: 0 14px;
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background var(--t-fast) var(--ease);
 }
