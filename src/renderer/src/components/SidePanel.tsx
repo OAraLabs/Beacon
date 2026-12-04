@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
 import { fitPanelWidth, paneInfo, type PanelPane } from '@shared/side-panel'
 import type { ApprovalDecision } from '@shared/ipc'
+import type { ViewId } from '@shared/views'
 import { PreviewPane } from './PreviewPane'
 import { BrowserPane } from '../browser/BrowserPane'
 import { TerminalPanel } from './TerminalPanel'
 import { ProgressPane } from './ProgressPane'
+import { ItemsPane } from './ItemsPane'
 import { Icon, type IconName } from './Icon'
 
 // The chat view's dock (@shared/side-panel, R3): a draggable divider, a header naming the pane and
@@ -33,7 +35,7 @@ import { Icon, type IconName } from './Icon'
 // sees itself covered and hides the view (zero rect) until the pointer is released, when the view
 // returns at the final width. One resize of the native view per drag, not sixty per second.
 
-const ICON: Record<PanelPane, IconName> = { inspector: 'toolfeed', browser: 'globe', terminal: 'terminal', progress: 'check' }
+const ICON: Record<PanelPane, IconName> = { inspector: 'toolfeed', browser: 'globe', terminal: 'terminal', progress: 'check', items: 'document' }
 
 export interface SidePanelProps {
   pane: PanelPane
@@ -45,6 +47,8 @@ export interface SidePanelProps {
   onSendToChat: (text: string) => void
   /** Inspector: a compaction summary's "Open session" (the preview's one navigation). */
   onOpenSession?: (id: string) => void
+  /** Items pane: jump to full Files / Checkpoints / Artifacts views. */
+  onOpenView?: (view: ViewId) => void
   /**
    * The conversation the dock is sitting beside, or null.
    *
@@ -74,7 +78,7 @@ export interface SidePanelProps {
   conversationMin?: number
 }
 
-export function SidePanel({ pane, width, onWidth, onClose, onSendToChat, onOpenSession, sessionId, view, pendingApprovalIds, onResolveApproval, approvalCardOnly, onShowApproval, conversationMin }: SidePanelProps): ReactElement {
+export function SidePanel({ pane, width, onWidth, onClose, onSendToChat, onOpenSession, onOpenView, sessionId, view, pendingApprovalIds, onResolveApproval, approvalCardOnly, onShowApproval, conversationMin }: SidePanelProps): ReactElement {
   const dividerRef = useRef<HTMLDivElement | null>(null)
   const [room, setRoom] = useState<number>(Number.POSITIVE_INFINITY)
   const [dragging, setDragging] = useState(false)
@@ -220,6 +224,7 @@ export function SidePanel({ pane, width, onWidth, onClose, onSendToChat, onOpenS
               onShowApproval={onShowApproval}
             />
           ) : null}
+          {pane === 'items' ? <ItemsPane sessionId={sessionId} onOpenView={onOpenView} /> : null}
         </div>
       </aside>
       {dragging ? <div className="side-panel-drag-shield" aria-hidden /> : null}

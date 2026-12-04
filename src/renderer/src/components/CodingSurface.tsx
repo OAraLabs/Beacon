@@ -15,7 +15,7 @@ import { Icon, type IconName } from './Icon'
 // to a diff, without being thrown back to the chat to get one.
 
 const MODE_ICON: Record<string, IconName> = { coding: 'code', 'loop-manager': 'refresh' }
-const PANE_ICON: Record<PanelPane, IconName> = { inspector: 'toolfeed', browser: 'globe', terminal: 'terminal', progress: 'check' }
+const PANE_ICON: Record<PanelPane, IconName> = { inspector: 'toolfeed', browser: 'globe', terminal: 'terminal', progress: 'check', items: 'document' }
 const LABEL = Object.fromEntries(NAV_VIEWS.map((v) => [v.id, v.label])) as Record<ViewId, string>
 
 /** The dock panes worth reaching from a coding run. The inspector is a thread thing — it inspects

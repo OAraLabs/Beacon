@@ -16,7 +16,7 @@
 // reporting a hole, which zeroes the view's rect) and never restarts the pty (the xterm detaches
 // and re-attaches with replay — the shell in main does not notice).
 
-export type PanelPane = 'inspector' | 'browser' | 'terminal' | 'progress'
+export type PanelPane = 'inspector' | 'browser' | 'terminal' | 'progress' | 'items'
 
 export interface PanelPaneInfo {
   id: PanelPane
@@ -56,7 +56,8 @@ export const PANEL_PANES: readonly PanelPaneInfo[] = [
   // inspector's standing defect (see the handoff); inheriting it for symmetry would have been a
   // new instance of a known bug. `showSessions` collapses CONDITIONALLY, so a wide window still
   // keeps the list: the flag costs nothing until the room actually runs out.
-  { id: 'progress', label: 'Progress', shortcut: '⌘4', defaultWidth: 320, minWidth: 280, collapsesSessions: true, widthGroup: 'progress' }
+  { id: 'progress', label: 'Progress', shortcut: '⌘4', defaultWidth: 320, minWidth: 280, collapsesSessions: true, widthGroup: 'progress' },
+  { id: 'items', label: 'Items', shortcut: '⌘5', defaultWidth: 320, minWidth: 280, collapsesSessions: true, widthGroup: 'items' }
 ]
 
 export function paneInfo(pane: PanelPane): PanelPaneInfo {
@@ -224,6 +225,30 @@ export function parsePanelState(openRaw: string | null | undefined, paneRaw: str
     open: openRaw === '1',
     pane: isPanelPane(paneRaw) ? paneRaw : DEFAULT_PANEL_STATE.pane
   }
+}
+
+/** Per-conversation dock state memory (bounded to the 64 most recently touched chats). Pure. */
+export type SessionDockMap = Readonly<Record<string, PanelState>>
+const MAX_REMEMBERED_SESSIONS = 64
+
+export function rememberSessionDock(map: SessionDockMap, sessionId: string | null | undefined, state: PanelState): SessionDockMap {
+  if (!sessionId) return map
+  const prev = map[sessionId]
+  if (prev && prev.open === state.open && prev.pane === state.pane) return map
+  const next: Record<string, PanelState> = { ...map }
+  delete next[sessionId]
+  next[sessionId] = { open: state.open, pane: state.pane }
+  const keys = Object.keys(next)
+  while (keys.length > MAX_REMEMBERED_SESSIONS) {
+    const oldest = keys.shift()
+    if (oldest) delete next[oldest]
+  }
+  return next
+}
+
+export function recallSessionDock(map: SessionDockMap, sessionId: string | null | undefined): PanelState | null {
+  if (!sessionId) return null
+  return map[sessionId] ?? null
 }
 
 // ── Width ────────────────────────────────────────────────────────────────────────────────────

@@ -113,3 +113,11 @@ check(rowIndicator(t, t.at + STALL_AFTER_MS + 1)?.kind === 'stalled', 'stalled p
 check(rowIndicator(t, t.at + FORGET_AFTER_MS + 1) === null, 'dropped past the forget threshold')
 check(pruneSessionActivity(base, t.at + 1000) === base, 'prune keeps a fresh turn (same object)')
 check(!pruneSessionActivity(base, t.at + FORGET_AFTER_MS + 1).a, 'prune removes a long-silent turn')
+
+// ── 6. worker-waiting state ────────────────────────────────────────────────────
+let wk: SessionActivity = {}
+wk = reduceSessionActivity(wk, ev('agent_state', { state: 'thinking', session_id: 'w' }, T0))
+wk = reduceSessionActivity(wk, ev('worker_started', { session_id: 'w' }, T0 + 1000))
+check(rowIndicator(wk.w, T0 + 2000)?.kind === 'waiting', 'worker_started switches row indicator to waiting (lapis)')
+wk = reduceSessionActivity(wk, ev('worker_done', { session_id: 'w' }, T0 + 3000))
+check(rowIndicator(wk.w, T0 + 4000)?.kind === 'working', 'worker_done returns row indicator to working')

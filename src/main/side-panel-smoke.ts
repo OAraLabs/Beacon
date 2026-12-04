@@ -62,8 +62,8 @@ console.log('[smoke] === side panel: toggle semantics ===')
   // Identity AND ORDER, as a literal: MainView dispatches ⌘n by POSITION into this array, so the
   // order is a contract, not a detail. A bare count would not have caught a pane INSERTED rather
   // than appended — which renumbers every chord already in the user's fingers.
-  assert(PANEL_PANES.map((p) => p.id).join(' ') === 'inspector browser terminal progress', 'the dock is inspector · browser · terminal · progress, in that order — new panes are APPENDED')
-  assert(PANEL_PANES.map((p) => p.shortcut).join(' ') === '⌘1 ⌘2 ⌘3 ⌘4', 'the chords are ⌘1 / ⌘2 / ⌘3 / ⌘4 in dock order')
+  assert(PANEL_PANES.map((p) => p.id).join(' ') === 'inspector browser terminal progress items', 'the dock is inspector · browser · terminal · progress · items, in that order — new panes are APPENDED')
+  assert(PANEL_PANES.map((p) => p.shortcut).join(' ') === '⌘1 ⌘2 ⌘3 ⌘4 ⌘5', 'the chords are ⌘1 / ⌘2 / ⌘3 / ⌘4 / ⌘5 in dock order')
   // THE CROSS-CHECK a count can never do: the shortcut string a human typed must agree with the
   // array position MainView actually dispatches by. Not a tautology — one side is hand-written
   // data, the other is the index. This catches a pane given a non-positional chord (count still
