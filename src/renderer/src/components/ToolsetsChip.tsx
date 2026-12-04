@@ -118,7 +118,7 @@ export function ToolsetsChip({
 
   if (!restricted && !open) return null
 
-  const hostCls = placement === 'composer' ? 'model-switcher model-switcher-autonomy' : 'model-switcher model-switcher-topbar'
+  const hostCls = placement === 'composer' ? 'model-switcher model-switcher-toolsets' : 'model-switcher model-switcher-topbar'
 
   return (
     <div className={hostCls} ref={ref} data-testid="toolsets-chip">
