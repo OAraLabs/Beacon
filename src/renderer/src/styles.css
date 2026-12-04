@@ -8129,3 +8129,108 @@ button.git-file:focus-visible {
   color: var(--ink3);
   line-height: 1.35;
 }
+
+/* ── Markdown Preview Reader (PreviewPane) ──────────────────────────────────────────────────── */
+.preview-md-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line2);
+}
+.preview-md-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.preview-md-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--node);
+  border: 1px solid var(--line2);
+}
+.preview-md-seg-btn {
+  padding: 2px 9px;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: var(--ink3);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.preview-md-seg-btn:hover {
+  color: var(--ink);
+}
+.preview-md-seg-btn.is-active {
+  background: var(--sang-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+.preview-md-doc {
+  font-family: var(--font-body);
+  padding: 4px 6px 24px;
+  user-select: text;
+}
+.preview-md-doc .md-body {
+  font-family: var(--font-body);
+  line-height: 1.65;
+}
+.preview-md-doc .md-body h1 {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--ink);
+  margin: 2px 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line2);
+}
+.preview-md-doc .md-body h2 {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 500;
+  color: var(--ink);
+  margin-top: 20px;
+}
+.preview-md-doc .md-body h3 {
+  font-family: var(--font-ui);
+  font-weight: 600;
+  color: var(--ink);
+  margin-top: 16px;
+}
+.preview-md-doc .md-body table {
+  font-family: var(--font-ui);
+  line-height: 1.45;
+  border-radius: 6px;
+  overflow-wrap: normal;
+}
+.preview-md-doc .md-body th {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.preview-md-doc .md-body td {
+  vertical-align: top;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+.preview-md-doc .md-body td:first-child {
+  white-space: nowrap;
+}
+.preview-md-note {
+  margin-top: 14px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink4);
+}

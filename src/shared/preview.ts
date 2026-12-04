@@ -64,6 +64,18 @@ export function previewTitle(t: PreviewTarget): string {
   return t.title
 }
 
+const MD_PREVIEW_RE = /\.(?:md|markdown|mdx)(?:\s*\([^)]*\))?$/i
+
+/** True when a preview target's text body is Markdown and should default to a rendered reading view
+ *  (with a Rendered ⇄ Source toggle). Covers workspace `.md` files, `.md` artifacts (including those
+ *  with a `(truncated …)` title suffix), `skill: …` definitions, and compaction summaries. */
+export function isMarkdownPreview(t: PreviewTarget): boolean {
+  if (t.kind === 'file') return MD_PREVIEW_RE.test(t.path)
+  if (t.kind === 'text') return MD_PREVIEW_RE.test(t.title) || t.title.startsWith('skill: ')
+  if (t.kind === 'summary') return true
+  return false
+}
+
 /**
  * The <img src> for an image preview target, or '' when it carries neither variant.
  *
