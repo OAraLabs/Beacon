@@ -4574,6 +4574,21 @@ body.is-resizing-panel {
   color: var(--ink3);
   flex-shrink: 0;
 }
+.model-switcher-toolsets .model-switcher-btn.is-icon-only {
+  position: relative;
+  width: 26px;
+  padding: 0;
+  justify-content: center;
+}
+.model-switcher-toolsets .toolsets-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--idle);
+}
 
 /* ── The approval card's two actions (match spec, step 12) ────────────────────────────────────
    Geometry from the spec; the COLOURS keep the card's own logic. `Approve once` takes the sang
