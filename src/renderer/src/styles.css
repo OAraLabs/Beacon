@@ -1320,6 +1320,10 @@ button {
 /* Mission (design handoff 2026-09-03, screen 2): two columns on the laid-lines, left 452px fixed
    (armilla + legend), right flex (the HUD). The page scrolls as one if it must; nothing inside
    scrolls on its own. */
+.mission-home {
+  container-type: inline-size;
+  height: 100%;
+}
 .mission-body {
   flex: 1;
   min-height: 0;
@@ -1334,7 +1338,7 @@ button {
   background-image: repeating-linear-gradient(0deg, var(--grid) 0 1px, transparent 1px 5px);
 }
 .mission-left {
-  width: 452px;
+  width: clamp(320px, 38%, 452px);
   flex: none;
   display: flex;
   flex-direction: column;
@@ -1355,6 +1359,22 @@ button {
 }
 .mission-pair > * {
   min-width: 0;
+}
+@container (max-width: 780px) {
+  .mission-body {
+    flex-direction: column;
+    padding: 16px;
+  }
+  .mission-left {
+    width: 100%;
+    max-width: 460px;
+    margin: 0 auto;
+  }
+}
+@container (max-width: 520px) {
+  .mission-pair {
+    grid-template-columns: 1fr;
+  }
 }
 /* R7: level chips are chrome — mono caps; task vs event get a tint, not a colour of their own. */
 .mission-level {
