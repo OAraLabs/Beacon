@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { asList, isAuthError, mergeSkillPins, type SkillDTO, type SkillDraftDTO, type SkillListDTO } from '@shared/daemon-api'
 import { usePreview } from '../preview-store'
 import { NotAuthorized } from './NotAuthorized'
+import { OaraHubBanner, SkillImportCard } from './OaraHubBanner'
 
 // Skills view (Gap 4): the GEPA skill-draft review loop, formerly Telegram-only. Polls the daemon's
 // pending drafts (GET /api/learning/skill-drafts), shows the proposed SKILL.md, and resolves it
@@ -160,6 +161,7 @@ export function SkillsPanel() {
   const [pinBusy, setPinBusy] = useState<string | null>(null)
   const [authErr, setAuthErr] = useState(false)
   const [seen, setSeen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
   const { open: openPreview } = usePreview()
 
   const loadInstalled = useCallback((): void => {
@@ -259,6 +261,8 @@ export function SkillsPanel() {
         </span>
       </div>
       <div style={body}>
+        <OaraHubBanner area="skills" importOpen={importOpen} onToggleImport={() => setImportOpen((o) => !o)} />
+        {importOpen ? <SkillImportCard onStaged={() => { poll(); loadInstalled() }} onClose={() => setImportOpen(false)} /> : null}
         {section === 'installed' ? (
           mergedSkills.length === 0 ? (
             <div style={empty}>

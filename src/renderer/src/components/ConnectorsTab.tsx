@@ -19,6 +19,7 @@ import {
 } from '@shared/connectors'
 import { DEVICES_PATH } from '@shared/device-role'
 import { ServiceBadge } from './ServiceBadge'
+import { OaraHubBanner } from './OaraHubBanner'
 
 // Config → Connectors — the management UI over the daemon's MCP client,
 // modeled on the Models tab: server cards with PROBED health, an add form, and per-tool
@@ -377,6 +378,9 @@ export function ConnectorsTab({ initial, reload }: { initial: unknown; reload: (
       <div style={{ fontSize: 12, color: 'var(--c-text-dim)', marginBottom: 10, maxWidth: 620 }}>
         MCP servers give the agent tools (Foundation §2.3a). Tools run on the daemon, not in Beacon; the per-tool
         checkboxes are the daemon’s <span style={{ fontFamily: MONO }}>allowed_tools</span> allowlist — an unchecked tool is never even registered.
+      </div>
+      <div style={{ maxWidth: 640, marginBottom: 12 }}>
+        <OaraHubBanner area="connectors" />
       </div>
       {servers.length === 0 ? <div style={{ fontSize: 13, color: 'var(--c-text-dim)', marginBottom: 10 }}>No servers configured yet.</div> : null}
       {notice ? (

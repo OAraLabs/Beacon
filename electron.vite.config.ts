@@ -123,6 +123,7 @@ export default defineConfig({
           'git-actions-smoke': resolve('src/main/git-actions-smoke.ts'),
           'git-daemon-smoke': resolve('src/main/git-daemon-smoke.ts'),
           'soul-smoke': resolve('src/main/soul-smoke.ts'),
+          'oara-hub-smoke': resolve('src/main/oara-hub-smoke.ts'),
           'approval-signal-smoke': resolve('src/main/approval-signal-smoke.ts'),
           'toolsets-smoke': resolve('src/main/toolsets-smoke.ts'),
           'model-choices-smoke': resolve('src/main/model-choices-smoke.ts'),

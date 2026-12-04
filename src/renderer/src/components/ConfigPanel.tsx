@@ -45,6 +45,7 @@ import {
 import { usePreview } from '../preview-store'
 import { ServiceBadge } from './ServiceBadge'
 import type { ServiceIconId } from '@shared/service-icons'
+import { OaraHubBanner, SkillImportCard } from './OaraHubBanner'
 import { ModelKeysTab } from './ModelKeysTab'
 import { ConnectorsTab } from './ConnectorsTab'
 import { DevicesPanel } from './DevicesPanel'
@@ -131,6 +132,7 @@ function SkillsTab({ data }: { data: unknown }) {
   const base = asList<SkillDTO>(data)
   const [pins, setPins] = useState<Record<string, { pinned: boolean; state?: string }>>({})
   const [busy, setBusy] = useState<string | null>(null)
+  const [importOpen, setImportOpen] = useState(false)
   const { open: openPreview } = usePreview()
 
   /** Slice 8: full skill definition (GET /api/skills/{name}) → the Hermes pane. */
@@ -177,10 +179,12 @@ function SkillsTab({ data }: { data: unknown }) {
   }
 
   const skills = mergeSkillPins(base, pins)
-  if (skills.length === 0) return <div style={muted}>No skills</div>
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <OaraHubBanner area="skills" importOpen={importOpen} onToggleImport={() => setImportOpen((o) => !o)} />
+      {importOpen ? <SkillImportCard onStaged={loadPins} onClose={() => setImportOpen(false)} /> : null}
+      {skills.length === 0 ? <div style={muted}>No skills</div> : null}
       {skills.map((s) => (
         <div key={s.name} style={{ background: 'var(--c-base)', border: '1px solid var(--c-line)', borderRadius: 8, padding: '8px 12px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

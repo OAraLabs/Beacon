@@ -8277,3 +8277,310 @@ button.git-file:focus-visible {
   color: var(--ink3);
   line-height: 1.35;
 }
+/* ── OAra Hub Discovery Banner & Local Markdown Skill Importer ──────────────────────────────── */
+.hub-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--line2);
+  background: var(--node);
+}
+.hub-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.hub-banner-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.hub-banner-sub {
+  font-size: 11.5px;
+  color: var(--ink3);
+}
+.hub-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.hub-btn,
+.hub-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 11.5px;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.hub-btn:hover,
+.hub-link-btn:hover {
+  border-color: var(--c-line-bright);
+  background: var(--node);
+}
+.hub-btn.is-active {
+  border-color: var(--sang);
+  background: var(--sang-soft);
+}
+.hub-import-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--node);
+  max-width: 720px;
+}
+.hub-import-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.hub-import-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.hub-dropzone {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px dashed var(--line);
+  background: var(--paper);
+}
+.hub-dropzone.is-drag {
+  border-color: var(--sang);
+  background: var(--sang-soft);
+}
+.hub-dropzone-text {
+  font-size: 12px;
+  color: var(--ink2);
+}
+.hub-code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--line3);
+  color: var(--ink);
+}
+.hub-review {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line2);
+}
+.hub-review-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.hub-review-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.hub-review-name {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--ink);
+}
+.hub-tag {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--line3);
+  color: var(--ink3);
+}
+.hub-review-desc {
+  font-size: 12px;
+  color: var(--ink2);
+}
+.hub-hash-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--paper);
+  border: 1px solid var(--line2);
+}
+.hub-hash-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.hub-hash-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--track-caps);
+  text-transform: uppercase;
+  color: var(--ink4);
+  flex-shrink: 0;
+}
+.hub-hash-val {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hub-verify-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.hub-verify-input {
+  flex: 1;
+  min-width: 200px;
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line2);
+  background: var(--node);
+  color: var(--ink);
+  outline: none;
+}
+.hub-verify-input:focus {
+  border-color: var(--line);
+}
+.hub-verify-badge {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink3);
+  flex-shrink: 0;
+}
+.hub-verify-badge.is-ok {
+  color: var(--online-text);
+}
+.hub-verify-badge.is-err {
+  color: var(--sang-text);
+}
+.hub-verify-badge.is-warn {
+  color: var(--idle-text);
+}
+.hub-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.hub-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--paper);
+  border: 1px solid var(--line2);
+}
+.hub-seg-btn {
+  padding: 2px 9px;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: var(--ink3);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.hub-seg-btn.is-active {
+  background: var(--sang-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+.hub-preview-body {
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--paper);
+  border: 1px solid var(--line2);
+}
+.hub-preview-pre {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.hub-stage-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.hub-stage-btn {
+  padding: 6px 14px;
+  border-radius: 7px;
+  border: 1px solid var(--sang);
+  background: var(--sang);
+  color: var(--on-sang);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.hub-stage-btn:disabled {
+  /* opacity-ok: WCAG 1.4.3 exempts inactive controls */
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.hub-stage-hint {
+  font-size: 11.5px;
+  color: var(--ink3);
+}
+.hub-alert {
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1.45;
+  border: 1px solid var(--line2);
+  background: var(--paper);
+  color: var(--ink);
+}
+.hub-alert.is-ok {
+  color: var(--online-text);
+}
+.hub-alert.is-err {
+  color: var(--sang-text);
+}
+.hub-alert.is-warn {
+  color: var(--idle-text);
+}
+.hub-fallback-row {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}

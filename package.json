@@ -48,6 +48,7 @@
     "smoke:git-actions": "ELECTRON_RUN_AS_NODE=1 electron out/main/git-actions-smoke.js",
     "smoke:git-daemon": "ELECTRON_RUN_AS_NODE=1 electron out/main/git-daemon-smoke.js",
     "smoke:soul": "ELECTRON_RUN_AS_NODE=1 electron out/main/soul-smoke.js",
+    "smoke:oara-hub": "ELECTRON_RUN_AS_NODE=1 electron out/main/oara-hub-smoke.js",
     "smoke:approval-signal": "ELECTRON_RUN_AS_NODE=1 electron out/main/approval-signal-smoke.js",
     "smoke:toolsets": "ELECTRON_RUN_AS_NODE=1 electron out/main/toolsets-smoke.js",
     "smoke:model-choices": "ELECTRON_RUN_AS_NODE=1 electron out/main/model-choices-smoke.js",
