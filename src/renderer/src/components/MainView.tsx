@@ -117,8 +117,11 @@ import {
   SESSION_LIST_WIDTH,
   SESSION_LIST_WIDTH_SETTING_KEY,
   togglePane as togglePaneState,
+  rememberSessionDock,
+  recallSessionDock,
   type PanelPane,
-  type PanelState
+  type PanelState,
+  type SessionDockMap
 } from '@shared/side-panel'
 import { Icon } from './Icon'
 import { PaneDropZones, type PaneDropZone } from './PaneDropZones'
@@ -875,6 +878,31 @@ export function MainView() {
   // rail groups. Opening it always lands on the chat view, because that is where it lives.
   const [panel, setPanel] = useState<PanelState>(DEFAULT_PANEL_STATE)
   const panelRef = useRef(panel)
+  // Per-conversation dock continuity: switching away from a chat and back restores the dock pane
+  // you had open for that conversation (in-memory, bounded to 64 sessions).
+  const dockBySessionRef = useRef<SessionDockMap>({})
+  const activeRefForDock = useRef<ChatTarget>(active)
+  activeRefForDock.current = active
+  const [outboxFailed, setOutboxFailed] = useState(0)
+  useEffect(() => {
+    const b = window.beacon
+    if (!b) return
+    let alive = true
+    const poll = (): void => {
+      void b.outbox
+        .status()
+        .then((s) => alive && setOutboxFailed(s.failed ?? 0))
+        .catch(() => undefined)
+    }
+    poll()
+    const iv = setInterval(poll, 15_000)
+    const off = b.connection.onStatus(() => poll())
+    return () => {
+      alive = false
+      clearInterval(iv)
+      off()
+    }
+  }, [])
   // Desired width per pane (R3: 300 for the inspector, 392 for browser/terminal until dragged).
   // Browser and terminal share one persisted width; the inspector keeps its own.
   const [panelWidths, setPanelWidths] = useState<Partial<Record<PanelPane, number>>>({})
@@ -919,6 +947,9 @@ export function MainView() {
   const applyPanel = useCallback((next: PanelState) => {
     panelRef.current = next
     setPanel(next)
+    if (viewRef.current === 'chat' && activeRefForDock.current) {
+      dockBySessionRef.current = rememberSessionDock(dockBySessionRef.current, activeRefForDock.current, next)
+    }
     const b = window.beacon
     if (b) {
       void b.settings.set(PANEL_OPEN_KEY, next.open ? '1' : '0').catch(() => undefined)
@@ -929,6 +960,18 @@ export function MainView() {
     // very adjacency defect R3 exists to kill.
     if (next.open && !canDock(viewRef.current)) setView('chat')
   }, [])
+  // Restore per-conversation dock state when switching between chats.
+  const prevActiveForDock = useRef<ChatTarget>(active)
+  useEffect(() => {
+    const prev = prevActiveForDock.current
+    prevActiveForDock.current = active
+    if (viewRef.current !== 'chat' || prev === active || !active) return
+    const recalled = recallSessionDock(dockBySessionRef.current, active)
+    if (!recalled) return
+    if (recalled.open === panelRef.current.open && recalled.pane === panelRef.current.pane) return
+    panelRef.current = recalled
+    setPanel(recalled)
+  }, [active])
   /** The dock is SHOWING only on a surface it can sit beside (the thread, or a coding run):
    *  `open` persists across views and launch lands on Mission, so the dock group's pressed state
    *  and the palette's verbs derive from this, not from `open` alone. */
@@ -2184,6 +2227,12 @@ export function MainView() {
                   onOpenBeside={(id) => openSessionBeside(id, 'right')}
                   canOpenBeside={canOpenBeside}
                   fitWidth={(w) => fitSessionListWidth(w, window.innerWidth, dockFootprint, conversationMin)}
+                  approvals={rowApprovals}
+                  approvalCardOnly={approvalRowCardOnly}
+                  onShowApproval={showApproval}
+                  onResolveApproval={(id, d) => void resolveApproval(id, d, 'row')}
+                  outboxFailed={outboxFailed}
+                  onReconnect={() => void window.beacon?.connection.reconnect()}
                 />
               ) : null}
               {/* THE PANES (@shared/split-panes): one conversation per pane, left to right, one focused.
@@ -2332,6 +2381,7 @@ export function MainView() {
                   onClose={closePanel}
                   onSendToChat={sendToChat}
                   onOpenSession={(id) => void select(id)}
+                  onOpenView={setView}
                   sessionId={active}
                   view={view}
                   pendingApprovalIds={pendingApprovalIds}

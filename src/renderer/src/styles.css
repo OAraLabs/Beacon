@@ -1856,6 +1856,10 @@ button {
   border-top-color: var(--sang);
   transition: transform var(--t-med) var(--ease);
 }
+.turn-ind.is-waiting {
+  border-color: var(--lapis-soft);
+  border-top-color: var(--lapis);
+}
 .turn-ind.is-stalled {
   border-color: var(--ink4);
   border-style: dashed;
@@ -7441,4 +7445,296 @@ button.git-file:focus-visible {
 }
 .git-actions .git-group-title {
   margin: 0;
+}
+
+/* ── Sidebar Triage Shelf ("NEEDS YOU") ─────────────────────────────────────────────────────── */
+.sidebar-triage {
+  margin: 0 2px 8px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  background: var(--node);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sidebar-triage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 2px;
+}
+.sidebar-triage-cap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: var(--track-caps);
+  text-transform: uppercase;
+  color: var(--sang-text);
+}
+.sidebar-triage-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sang);
+  flex: none;
+}
+.sidebar-triage-workers {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--lapis-text);
+}
+.sidebar-triage-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.sidebar-triage-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--sang-soft);
+}
+.sidebar-triage-text {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.sidebar-triage-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-triage-meta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink4);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-triage-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.sidebar-triage-btn {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--node);
+  color: var(--ink);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.sidebar-triage-btn.is-primary {
+  background: var(--sang);
+  border-color: var(--sang);
+  color: var(--on-sang);
+  font-weight: 600;
+}
+
+/* ── Conversation Items Dock Pane (⌘5) ──────────────────────────────────────────────────────── */
+.items-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.items-pane-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line2);
+  flex-shrink: 0;
+}
+.items-pane-sub {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--track-caps);
+  text-transform: uppercase;
+  color: var(--ink4);
+}
+.items-pane-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--line2);
+  background: transparent;
+  color: var(--ink3);
+  cursor: pointer;
+}
+.items-pane-refresh:hover {
+  background: var(--node);
+  color: var(--ink);
+}
+.items-pane-empty {
+  padding: 24px 16px;
+  font-size: 13px;
+  color: var(--ink2);
+  line-height: 1.5;
+}
+.items-pane-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.items-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.items-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.items-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--track-caps);
+  text-transform: uppercase;
+  color: var(--ink3);
+}
+.items-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink4);
+}
+.items-section-link {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--lapis-text);
+  cursor: pointer;
+}
+.items-muted {
+  font-size: 12px;
+  color: var(--ink4);
+  line-height: 1.45;
+}
+.items-note {
+  font-size: 11.5px;
+  color: var(--sang-text);
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--sang-soft);
+}
+.items-card {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--node);
+  border: 1px solid var(--line2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.items-card-mono {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.items-card-title {
+  font-size: 12.5px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.items-card-meta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink4);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.items-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.items-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--node);
+  border: 1px solid var(--line2);
+  min-width: 0;
+}
+.items-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.items-row-btn {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--lapis-text);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.items-artifact-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink3);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.items-artifact-btn:disabled {
+  cursor: progress;
+  color: var(--ink4);
 }

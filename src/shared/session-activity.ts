@@ -35,6 +35,8 @@ export interface SessionTurn {
   at: number
   /** Increments per frame; the row's spinner turns by it. */
   tick: number
+  /** True while this session is waiting on a delegated worker / subagent. */
+  waitingOnWorker?: boolean
 }
 
 export type SessionActivity = Readonly<Record<string, SessionTurn>>
@@ -43,9 +45,28 @@ export const STALL_AFTER_MS = 20_000
 export const FORGET_AFTER_MS = 120_000
 
 /** Frames that mean "this session's turn is alive". */
-const BEATS = new Set(['agent_progress', 'tool_call_start', 'tool_call_end'])
+const BEATS = new Set(['agent_progress', 'tool_call_start', 'tool_call_end', 'worker_started', 'worker_done', 'worker_completed'])
 /** Frames that end this session's turn. */
 const ENDS = new Set(['chat_done', 'error'])
+
+function isWorkerStart(ev: GatewayEvent): boolean {
+  if (ev.type === 'worker_started') return true
+  if (ev.type === 'agent_progress') {
+    return ev.payload.waiting_on_worker === true || ev.payload.stage === 'worker' || ev.payload.stage === 'subagent'
+  }
+  if (ev.type === 'tool_call_start') {
+    const name = ev.payload.tool ?? ev.payload.name
+    return typeof name === 'string' && /(?:worker|subagent|delegate)/i.test(name)
+  }
+  return false
+}
+
+function isWorkerEnd(ev: GatewayEvent): boolean {
+  if (ev.type === 'worker_done' || ev.type === 'worker_completed') return true
+  if (ev.type === 'tool_call_end') return true
+  if (ev.type === 'agent_progress' && ev.payload.waiting_on_worker === false) return true
+  return false
+}
 
 /** Fold one gateway frame in. Returns the SAME object for frames that change nothing, so a
  * consumer's state setter skips the re-render. */
@@ -65,7 +86,11 @@ export function reduceSessionActivity(prev: SessionActivity, ev: GatewayEvent): 
   }
   if (!beats) return prev
   const cur = prev[sid]
-  return { ...prev, [sid]: cur ? { since: cur.since, at: ev.ts, tick: cur.tick + 1 } : { since: ev.ts, at: ev.ts, tick: 0 } }
+  const waitingOnWorker = isWorkerStart(ev) ? true : isWorkerEnd(ev) ? false : cur?.waitingOnWorker ?? false
+  const nextTurn: SessionTurn = cur
+    ? { since: cur.since, at: ev.ts, tick: cur.tick + 1, ...(waitingOnWorker ? { waitingOnWorker: true } : {}) }
+    : { since: ev.ts, at: ev.ts, tick: 0, ...(waitingOnWorker ? { waitingOnWorker: true } : {}) }
+  return { ...prev, [sid]: nextTurn }
 }
 
 /** Drop turns whose pulse stopped long ago. Same object when nothing expired. */
@@ -82,6 +107,7 @@ export function pruneSessionActivity(prev: SessionActivity, now: number): Sessio
 
 export type RowIndicator =
   | { kind: 'working'; tick: number; label: string }
+  | { kind: 'waiting'; tick: number; label: string }
   | { kind: 'stalled'; label: string }
   | null
 
@@ -93,5 +119,7 @@ export function rowIndicator(turn: SessionTurn | undefined, now: number): RowInd
   if (quiet > FORGET_AFTER_MS) return null
   if (quiet > STALL_AFTER_MS) return { kind: 'stalled', label: `Working — no pulse for ${Math.round(quiet / 1000)}s` }
   const secs = Math.max(0, Math.round((now - turn.since) / 1000))
-  return { kind: 'working', tick: turn.tick, label: `Working · ${secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m${secs % 60}s`}` }
+  const dur = secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m${secs % 60}s`
+  if (turn.waitingOnWorker) return { kind: 'waiting', tick: turn.tick, label: `Waiting on worker · ${dur}` }
+  return { kind: 'working', tick: turn.tick, label: `Working · ${dur}` }
 }

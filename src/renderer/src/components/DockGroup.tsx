@@ -9,7 +9,7 @@ import { Icon, type IconName } from './Icon'
 // segment the user cannot see would close on the press meant to reveal it. Discovered by the
 // probe, not designed; do not "simplify" it back to the raw persisted flag.
 
-const ICON: Record<PanelPane, IconName> = { inspector: 'panel', browser: 'globe', terminal: 'terminal', progress: 'check' }
+const ICON: Record<PanelPane, IconName> = { inspector: 'panel', browser: 'globe', terminal: 'terminal', progress: 'check', items: 'document' }
 
 export function DockGroup({ pane, onToggle }: { pane: PanelPane | null; onToggle: (p: PanelPane) => void }) {
   return (
