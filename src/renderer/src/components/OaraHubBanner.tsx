@@ -4,6 +4,7 @@ import {
   importSkillErrorCopy,
   OARA_HUB_URL,
   parseImportedSkill,
+  parsePastedSkill,
   SKILL_DRAFT_IMPORT_PATH,
   skillDraftImportBody,
   verifySkillChecksum,
@@ -15,13 +16,16 @@ import { WikiPageBody } from './WikiPageBody'
 
 // OAra Hub discovery banner + local Markdown skill importer.
 // Zero background network: "Browse OAra Hub" opens https://oara.ai/hub/ in the user's browser,
-// and importing a `.md` skill reads the local file in the renderer, computes its SHA-256 via
-// WebCrypto, optionally checks it against a pasted Hub hash, and stages it into Prometheus's
-// two-tier SkillDraftStore (POST /api/learning/skill-drafts) only on explicit user action.
+// and importing `.md` skills (single file, multi-file Pack drop, or raw pasted Markdown) computes
+// SHA-256 locally via WebCrypto, optionally checks against a pasted Hub hash, and stages into
+// Prometheus's two-tier SkillDraftStore (POST /api/learning/skill-drafts) only on explicit action.
 
 interface LoadedSkill {
+  id: string
   parsed: ParsedImportedSkill
   sha256: string
+  expectedHash: string
+  staged: boolean
 }
 
 export function OaraHubBanner({
@@ -79,122 +83,266 @@ export function SkillImportCard({
   onClose?: () => void
 }) {
   const fileRef = useRef<HTMLInputElement>(null)
+  const [inputMode, setInputMode] = useState<'files' | 'paste'>('files')
+  const [pasteText, setPasteText] = useState('')
   const [dragging, setDragging] = useState(false)
-  const [loaded, setLoaded] = useState<LoadedSkill | null>(null)
+  const [items, setItems] = useState<LoadedSkill[]>([])
+  const [selectedId, setSelectedId] = useState<string | null>(null)
   const [parseErr, setParseErr] = useState<string | null>(null)
-  const [expectedHash, setExpectedHash] = useState('')
   const [previewMode, setPreviewMode] = useState<'rendered' | 'source'>('rendered')
   const [busy, setBusy] = useState(false)
   const [stagedNote, setStagedNote] = useState<string | null>(null)
   const [stageErr, setStageErr] = useState<{ text: string; daemonTooOld: boolean; manualPath: string } | null>(null)
   const [copied, setCopied] = useState(false)
 
-  const inspectFile = async (file: File): Promise<void> => {
+  const loaded = items.find((x) => x.id === selectedId) ?? items[0] ?? null
+
+  const inspectFiles = async (fileList: FileList | File[]): Promise<void> => {
+    const files = Array.from(fileList)
+    if (files.length === 0) return
     setParseErr(null)
     setStagedNote(null)
     setStageErr(null)
     setCopied(false)
-    try {
-      const buf = await file.arrayBuffer()
-      const text = new TextDecoder('utf-8', { fatal: false }).decode(buf)
-      const res = parseImportedSkill(file.name, text, buf.byteLength)
-      if (!res.ok) {
-        setLoaded(null)
-        setParseErr(res.error)
-        return
+
+    const next: LoadedSkill[] = []
+    const errors: string[] = []
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i]
+      try {
+        const buf = await file.arrayBuffer()
+        const text = new TextDecoder('utf-8', { fatal: false }).decode(buf)
+        const res = parseImportedSkill(file.name, text, buf.byteLength)
+        if (!res.ok) {
+          errors.push(`${file.name}: ${res.error}`)
+          continue
+        }
+        const digest = await crypto.subtle.digest('SHA-256', buf)
+        const sha256 = bytesToHex(new Uint8Array(digest))
+        next.push({
+          id: `${file.name}:${sha256.slice(0, 12)}:${i}`,
+          parsed: res.skill,
+          sha256,
+          expectedHash: res.skill.declaredSha256 ?? '',
+          staged: false
+        })
+      } catch {
+        errors.push(`${file.name}: Could not read that file locally.`)
       }
-      const digest = await crypto.subtle.digest('SHA-256', buf)
-      const sha256 = bytesToHex(new Uint8Array(digest))
-      setLoaded({ parsed: res.skill, sha256 })
-      setExpectedHash(res.skill.declaredSha256 ?? '')
-      setPreviewMode('rendered')
-    } catch {
-      setLoaded(null)
-      setParseErr('Could not read that file locally.')
     }
+
+    if (next.length > 0) {
+      setItems(next)
+      setSelectedId(next[0].id)
+      setPreviewMode('rendered')
+    } else {
+      setItems([])
+      setSelectedId(null)
+    }
+    if (errors.length > 0) {
+      setParseErr(errors.join(' · '))
+    }
+  }
+
+  const inspectPasted = async (): Promise<void> => {
+    setParseErr(null)
+    setStagedNote(null)
+    setStageErr(null)
+    setCopied(false)
+    const res = parsePastedSkill(pasteText)
+    if (!res.ok) {
+      setItems([])
+      setSelectedId(null)
+      setParseErr(res.error)
+      return
+    }
+    const bytes = new TextEncoder().encode(pasteText)
+    const digest = await crypto.subtle.digest('SHA-256', bytes)
+    const sha256 = bytesToHex(new Uint8Array(digest))
+    const entry: LoadedSkill = {
+      id: `pasted:${sha256.slice(0, 12)}`,
+      parsed: res.skill,
+      sha256,
+      expectedHash: res.skill.declaredSha256 ?? '',
+      staged: false
+    }
+    setItems([entry])
+    setSelectedId(entry.id)
+    setPreviewMode('rendered')
   }
 
   const onDrop = (e: DragEvent<HTMLDivElement>): void => {
     e.preventDefault()
     setDragging(false)
-    const file = e.dataTransfer.files?.[0]
-    if (file) void inspectFile(file)
+    if (e.dataTransfer.files?.length) void inspectFiles(e.dataTransfer.files)
   }
 
-  const checksumState = loaded ? verifySkillChecksum(loaded.sha256, expectedHash) : 'unverified'
-  const stageDisabled = !loaded || busy || checksumState === 'mismatch' || checksumState === 'invalid'
+  const updateExpectedHash = (id: string, val: string): void => {
+    setItems((prev) => prev.map((x) => (x.id === id ? { ...x, expectedHash: val } : x)))
+  }
 
-  const stage = async (): Promise<void> => {
-    if (!loaded || stageDisabled) return
+  const checksumState = loaded ? verifySkillChecksum(loaded.sha256, loaded.expectedHash) : 'unverified'
+  const anyChecksumBlocked = items.some((x) => {
+    const st = verifySkillChecksum(x.sha256, x.expectedHash)
+    return st === 'mismatch' || st === 'invalid'
+  })
+  const pendingItems = items.filter((x) => !x.staged)
+  const stageDisabled = pendingItems.length === 0 || busy || anyChecksumBlocked
+
+  const stageItems = async (): Promise<void> => {
+    if (stageDisabled) return
     const b = window.beacon
     if (!b) return
     setBusy(true)
     setStageErr(null)
     setStagedNote(null)
-    try {
-      const body = skillDraftImportBody(loaded.parsed, loaded.sha256)
-      await b.daemon.write(SKILL_DRAFT_IMPORT_PATH, body, 'POST')
-      setStagedNote(`Staged "${loaded.parsed.name}" as a pending draft for review.`)
-      onStaged?.()
-    } catch (e) {
-      setStageErr(importSkillErrorCopy(e, loaded.parsed.name))
-    } finally {
-      setBusy(false)
+    let okCount = 0
+    for (const item of pendingItems) {
+      try {
+        const body = skillDraftImportBody(item.parsed, item.sha256)
+        await b.daemon.write(SKILL_DRAFT_IMPORT_PATH, body, 'POST')
+        okCount++
+        setItems((prev) => prev.map((x) => (x.id === item.id ? { ...x, staged: true } : x)))
+      } catch (e) {
+        setStageErr(importSkillErrorCopy(e, item.parsed.name))
+        break
+      }
     }
+    if (okCount > 0) {
+      setStagedNote(
+        okCount === 1
+          ? `Staged "${pendingItems[0].parsed.name}" as a pending draft for review.`
+          : `Staged ${okCount} skills as pending drafts for review.`
+      )
+      onStaged?.()
+    }
+    setBusy(false)
   }
 
   const copyHash = (): void => {
     if (!loaded) return
-    void navigator.clipboard?.writeText(loaded.sha256).then(() => {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1800)
-    }).catch(() => undefined)
+    void navigator.clipboard
+      ?.writeText(loaded.sha256)
+      .then(() => {
+        setCopied(true)
+        setTimeout(() => setCopied(false), 1800)
+      })
+      .catch(() => undefined)
   }
 
   return (
     <section className="hub-import-card" data-testid="skill-import-card" aria-label="Import local Markdown skill">
       <div className="hub-import-head">
-        <span className="hub-import-title">Import local Markdown skill</span>
-        {onClose ? (
-          <button type="button" className="hub-btn" onClick={onClose} aria-label="Close skill importer">
-            Close
-          </button>
-        ) : null}
+        <span className="hub-import-title">Import Markdown skill</span>
+        <div className="hub-banner-actions">
+          <div className="hub-seg" role="tablist" aria-label="Skill import input method">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inputMode === 'files'}
+              className={`hub-seg-btn${inputMode === 'files' ? ' is-active' : ''}`}
+              data-testid="hub-mode-files"
+              onClick={() => setInputMode('files')}
+            >
+              Files
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inputMode === 'paste'}
+              className={`hub-seg-btn${inputMode === 'paste' ? ' is-active' : ''}`}
+              data-testid="hub-mode-paste"
+              onClick={() => setInputMode('paste')}
+            >
+              Paste Markdown
+            </button>
+          </div>
+          {onClose ? (
+            <button type="button" className="hub-btn" onClick={onClose} aria-label="Close skill importer">
+              Close
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <input
         ref={fileRef}
         type="file"
+        multiple
         accept=".md,.markdown,text/markdown"
         style={{ display: 'none' }}
         data-testid="skill-import-input"
         onChange={(e) => {
-          const f = e.target.files?.[0]
-          if (f) void inspectFile(f)
+          if (e.target.files?.length) void inspectFiles(e.target.files)
           e.target.value = ''
         }}
       />
 
-      <div
-        className={`hub-dropzone${dragging ? ' is-drag' : ''}`}
-        onDragOver={(e) => {
-          e.preventDefault()
-          setDragging(true)
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={onDrop}
-      >
-        <span className="hub-dropzone-text">
-          Drop a downloaded <code className="hub-code">.md</code> skill file here, or choose one from disk. Verified locally before staging.
-        </span>
-        <button type="button" className="hub-btn" onClick={() => fileRef.current?.click()}>
-          Choose .md file…
-        </button>
-      </div>
+      {inputMode === 'files' ? (
+        <div
+          className={`hub-dropzone${dragging ? ' is-drag' : ''}`}
+          onDragOver={(e) => {
+            e.preventDefault()
+            setDragging(true)
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={onDrop}
+        >
+          <span className="hub-dropzone-text">
+            Drop one or more <code className="hub-code">.md</code> skill files (or a whole Pack), or choose from disk. Verified locally before staging.
+          </span>
+          <button type="button" className="hub-btn" onClick={() => fileRef.current?.click()}>
+            Choose .md file(s)…
+          </button>
+        </div>
+      ) : (
+        <div className="hub-paste-box">
+          <textarea
+            value={pasteText}
+            onChange={(e) => setPasteText(e.target.value)}
+            placeholder={'---\nname: my-skill\ndescription: Paste raw SKILL.md Markdown from OAra Hub or GitHub…\n---\n\n# My Skill'}
+            className="hub-paste-area"
+            rows={5}
+            aria-label="Paste raw Markdown skill content"
+            data-testid="skill-paste-input"
+            spellCheck={false}
+          />
+          <div className="hub-stage-row">
+            <button
+              type="button"
+              className="hub-btn"
+              data-testid="skill-paste-inspect"
+              disabled={!pasteText.trim()}
+              onClick={() => void inspectPasted()}
+            >
+              Inspect pasted skill
+            </button>
+            <span className="hub-stage-hint">Computes SHA-256 locally and previews instructions before staging.</span>
+          </div>
+        </div>
+      )}
 
       {parseErr ? (
         <div className="hub-alert is-err" role="alert" data-testid="skill-import-error">
           {parseErr}
+        </div>
+      ) : null}
+
+      {items.length > 1 ? (
+        <div className="hub-file-pills" role="tablist" aria-label="Loaded skill files" data-testid="skill-import-batch-list">
+          {items.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={loaded?.id === item.id}
+              className={`hub-file-pill${loaded?.id === item.id ? ' is-active' : ''}${item.staged ? ' is-staged' : ''}`}
+              onClick={() => setSelectedId(item.id)}
+            >
+              <span>{item.parsed.name}</span>
+              {item.staged ? <span className="hub-pill-check">✓</span> : null}
+            </button>
+          ))}
         </div>
       ) : null}
 
@@ -206,6 +354,7 @@ export function SkillImportCard({
               {loaded.parsed.version ? <span className="hub-tag">v{loaded.parsed.version}</span> : null}
               <span className="hub-tag">{loaded.parsed.filename}</span>
               <span className="hub-tag">{fmtBytes(loaded.parsed.byteLength)}</span>
+              {loaded.staged ? <span className="hub-verify-badge is-ok">Staged</span> : null}
             </div>
             {loaded.parsed.description ? <div className="hub-review-desc">{loaded.parsed.description}</div> : null}
           </div>
@@ -223,8 +372,8 @@ export function SkillImportCard({
             <div className="hub-verify-row">
               <input
                 type="text"
-                value={expectedHash}
-                onChange={(e) => setExpectedHash(e.target.value)}
+                value={loaded.expectedHash}
+                onChange={(e) => updateExpectedHash(loaded.id, e.target.value)}
                 placeholder="Optional: paste SHA-256 from oara.ai/hub to verify"
                 className="hub-verify-input"
                 aria-label="Expected OAra Hub SHA-256 checksum"
@@ -287,9 +436,15 @@ export function SkillImportCard({
               className="hub-stage-btn"
               data-testid="skill-import-stage"
               disabled={stageDisabled}
-              onClick={() => void stage()}
+              onClick={() => void stageItems()}
             >
-              {busy ? 'Staging…' : 'Stage as Draft'}
+              {busy
+                ? 'Staging…'
+                : pendingItems.length === 0
+                  ? 'Staged'
+                  : pendingItems.length === 1
+                    ? 'Stage as Draft'
+                    : `Stage all ${pendingItems.length} as Drafts`}
             </button>
             <span className="hub-stage-hint">
               Stages into Prometheus&apos;s SkillDraftStore for review — never auto-activates.

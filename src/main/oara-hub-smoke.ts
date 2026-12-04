@@ -15,6 +15,7 @@ import {
   isMarkdownSkillFile,
   OARA_HUB_URL,
   parseImportedSkill,
+  parsePastedSkill,
   SKILL_DRAFT_IMPORT_PATH,
   SKILL_IMPORT_MAX_BYTES,
   skillDraftImportBody,
@@ -110,6 +111,9 @@ const connSrc = readFileSync(join(process.cwd(), 'src/renderer/src/components/Co
 check(!/\bfetch\s*\(/.test(bannerSrc) && !/XMLHttpRequest|WebSocket/.test(bannerSrc), 'OaraHubBanner never phones home (zero fetch/XHR/WS)')
 check(/crypto\.subtle\.digest\('SHA-256'/.test(bannerSrc) && /OARA_HUB_URL/.test(bannerSrc), 'OaraHubBanner computes SHA-256 locally and links to OARA_HUB_URL')
 check(/checksumState === 'mismatch'/.test(bannerSrc) && /disabled=\{stageDisabled\}/.test(bannerSrc), 'staging is blocked on checksum mismatch')
+const pasted = parsePastedSkill(sampleMd)
+check(pasted.ok && pasted.skill.name === 'release-checklist' && pasted.skill.filename === 'pasted-skill.md', 'parsePastedSkill parses raw pasted markdown without requiring a file on disk')
+check(/\bmultiple\b/.test(bannerSrc) && /Paste Markdown/.test(bannerSrc), 'importer supports multi-file Pack drops and Paste Markdown')
 check(/<OaraHubBanner\b/.test(skillsSrc) && /<SkillImportCard\b/.test(skillsSrc), 'Workspace → Skills mounts OAra Hub banner and local importer')
 check(/<OaraHubBanner\b/.test(configSrc) && /<SkillImportCard\b/.test(configSrc), 'Config → Skills mounts OAra Hub banner and local importer')
 check(/<OaraHubBanner\s+area="connectors"/.test(connSrc), 'Config → Connectors mounts OAra Hub banner')

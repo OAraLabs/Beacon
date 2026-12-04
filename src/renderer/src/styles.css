@@ -8335,6 +8335,61 @@ button.git-file:focus-visible {
   border-color: var(--sang);
   background: var(--sang-soft);
 }
+.hub-btn:disabled {
+  /* opacity-ok: WCAG 1.4.3 exempts inactive controls */
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.hub-paste-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hub-paste-area {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--line2);
+  background: var(--paper);
+  color: var(--ink);
+  outline: none;
+}
+.hub-paste-area:focus {
+  border-color: var(--line);
+}
+.hub-file-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.hub-file-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line2);
+  background: var(--paper);
+  color: var(--ink2);
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  cursor: pointer;
+}
+.hub-file-pill.is-active {
+  border-color: var(--sang);
+  background: var(--sang-soft);
+  color: var(--ink);
+}
+.hub-pill-check {
+  color: var(--online-text);
+}
 .hub-import-card {
   display: flex;
   flex-direction: column;

@@ -124,6 +124,11 @@ export function parseImportedSkill(
   }
 }
 
+/** Validate raw Markdown pasted straight into the importer (no file save required). Pure. */
+export function parsePastedSkill(rawText: string): ParseSkillResult {
+  return parseImportedSkill('pasted-skill.md', rawText)
+}
+
 /** Normalize and compare a user-pasted OAra Hub SHA-256 checksum against the locally computed hash. */
 export function verifySkillChecksum(actualHex: string, expectedInput: string): ChecksumState {
   const cleaned = expectedInput.trim().replace(/^sha256:\s*/i, '').replace(/\s+/g, '')
