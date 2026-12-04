@@ -8009,3 +8009,84 @@ button.git-file:focus-visible {
   color: var(--ink3);
   margin-bottom: 10px;
 }
+
+/* ── Typography Picker (Config → Appearance) ────────────────────────────────────────────────── */
+.font-picker-section {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line2);
+}
+.font-picker-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+.font-picker-title {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--ink);
+  margin: 0;
+}
+.font-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  max-width: 680px;
+}
+@media (max-width: 640px) {
+  .font-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.font-card {
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line2);
+  background: var(--node);
+  color: var(--ink);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.font-card:hover {
+  border-color: var(--line);
+}
+.font-card.is-active {
+  border-color: var(--sang);
+  background: var(--sang-soft);
+}
+.font-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.font-card-name {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.font-card-pair {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink3);
+  flex-shrink: 0;
+}
+.font-card-sample {
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.font-card-epithet {
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  color: var(--ink3);
+  line-height: 1.35;
+}
