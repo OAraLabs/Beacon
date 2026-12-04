@@ -5,6 +5,7 @@ import { fmtBytes, isAuthError, type FileReadDTO } from '@shared/daemon-api'
 import { NotAuthorized } from './NotAuthorized'
 import { RunInspector } from './RunInspector'
 import { WikiPageBody } from './WikiPageBody'
+import { FileTypeIcon } from './ServiceBadge'
 
 // Hermes preview pane (Phase 7). Renders the one open PreviewTarget (file / image / text / render /
 // summary). On the chat view it is EMBEDDED as the dock's inspector pane (R3: one dock slot on the
@@ -311,19 +312,23 @@ export function PreviewPane({ onOpenSession, embedded = false }: { onOpenSession
       </div>
     )
   }
+  const title = previewTitle(target)
+  const showFileIcon = target.kind === 'file' || target.kind === 'text' || target.kind === 'render'
   return (
     <aside style={embedded ? { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 } : pane} data-embedded={embedded || undefined}>
-      <div style={header}>
-        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-text)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {previewTitle(target)}
+      <div className={embedded ? 'preview-subhead' : undefined} style={embedded ? undefined : header}>
+        {showFileIcon ? <FileTypeIcon name={title} size={14} /> : null}
+        <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--c-text)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {title}
         </span>
         <button
           onClick={close}
           title={embedded ? 'Clear the inspector' : 'Close preview'}
           aria-label={embedded ? 'Clear the inspector' : 'Close preview'}
-          style={{ background: 'transparent', border: 'none', color: 'var(--c-text-dim)', cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0 }}
+          className={embedded ? 'preview-clear-btn' : undefined}
+          style={embedded ? undefined : { background: 'transparent', border: 'none', color: 'var(--c-text-dim)', cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0 }}
         >
-          ✕
+          {embedded ? 'Clear' : '✕'}
         </button>
       </div>
       <div style={bodyStyle}>

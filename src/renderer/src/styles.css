@@ -7870,6 +7870,9 @@ button.git-file:focus-visible {
 }
 .config-nav-item {
   width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   text-align: left;
   padding: 6px 10px;
   border-radius: 7px;
@@ -7880,6 +7883,13 @@ button.git-file:focus-visible {
   font-size: 12.5px;
   cursor: pointer;
   transition: background var(--t-fast) var(--ease);
+}
+.config-nav-item svg {
+  color: var(--ink4);
+}
+.config-nav-item:hover svg,
+.config-nav-item.is-active svg {
+  color: var(--ink2);
 }
 .config-nav-item:hover {
   background: var(--node);
@@ -8233,4 +8243,61 @@ button.git-file:focus-visible {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--ink4);
+}
+.wiki-memory-card .md-body {
+  font-family: var(--font-body);
+  line-height: 1.6;
+}
+
+/* ── PreviewPane embedded sub-header (avoids duplicate X beside SidePanel header) ───────────── */
+.preview-subhead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line2);
+  background: var(--paper);
+  flex-shrink: 0;
+}
+.preview-clear-btn {
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--line2);
+  background: transparent;
+  color: var(--ink3);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.preview-clear-btn:hover {
+  background: var(--node);
+  color: var(--ink);
+  border-color: var(--line);
+}
+
+/* ── Service, Provider, Extension & File-Type Icon Badges ───────────────────────────────────── */
+.service-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--node);
+  border: 1px solid var(--line2);
+  color: var(--ink2);
+  flex-shrink: 0;
+}
+.file-type-icon {
+  color: var(--ink3);
+}
+.file-type-icon.is-dir {
+  color: var(--lapis-text);
+}
+.file-type-icon.is-md {
+  color: var(--sang-text);
+}
+.file-type-icon.is-code {
+  color: var(--ink2);
 }

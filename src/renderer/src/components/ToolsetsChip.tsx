@@ -11,6 +11,7 @@ import {
   type ToolsetsAnswer
 } from '@shared/toolsets'
 import { Icon } from './Icon'
+import { ServiceBadge } from './ServiceBadge'
 
 /**
  * Which groups of tools this chat's next run is offered (Prometheus PR 988, GET /api/sessions/{id}/toolsets).
@@ -163,9 +164,10 @@ export function ToolsetsChip({
               const isOpen = expanded === g.id
               const body = (
                 <>
+                  <ServiceBadge name={`${g.id} ${g.label}`} size={12} />
                   <span
                     aria-hidden
-                    style={{ width: 7, height: 7, borderRadius: 4, marginTop: 5, flexShrink: 0, background: g.enabled ? 'var(--c-ok)' : 'var(--c-text-faint)' }}
+                    style={{ width: 7, height: 7, borderRadius: 4, marginTop: 7, flexShrink: 0, background: g.enabled ? 'var(--c-ok)' : 'var(--c-text-faint)' }}
                   />
                   <span className="opt-main">
                     <span className="opt-label">

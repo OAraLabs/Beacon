@@ -13,6 +13,7 @@ import { homeEntryVisible } from '@shared/home-devices'
 import { refreshHomeCapability, useHomeCapability } from '../home-capability-store'
 import { useDeviceRole } from './OwnerOnlyNote'
 import { VoiceSection } from './VoiceSection'
+import { ServiceBadge } from './ServiceBadge'
 
 // Integrations — the GENERIC control-surface tab (contract v0.1). Every view
 // here renders purely from manifest + wire schemas; there is deliberately no
@@ -443,6 +444,7 @@ export function IntegrationsPanel() {
             <div data-testid="integration-row" data-health="home">
               <div onClick={() => { setSelected(HOME_ID); setTab(0) }} style={listRow(selected === HOME_ID)} role="button" tabIndex={0} aria-pressed={selected === HOME_ID}
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelected(HOME_ID); setTab(0) } }}>
+                <ServiceBadge id="home" size={13} />
                 <span style={badge('var(--c-text-faint)')} />
                 <span style={{ fontSize: 13, width: 160, flexShrink: 0, ...ellipsis }}>Home</span>
                 <span style={{ ...dim, fontSize: 11, flex: 1, ...ellipsis }}>What Prometheus can touch in the house</span>
@@ -456,6 +458,7 @@ export function IntegrationsPanel() {
                 style={listRow(selected === s.entry.id)}
                 title={s.health.state === 'version-mismatch' ? 'contract mismatch — integration disabled (loud by design)' : 'degraded' in s.health && s.health.degraded.length ? s.health.degraded.map((d) => `${d.component}: ${d.reason}`).join('\n') : healthLabel(s.health)}
               >
+                <ServiceBadge name={`${s.entry.id} ${s.entry.name}`} size={13} />
                 <span style={badge(healthColor(s.health))} />
                 <span style={{ fontSize: 13, width: 160, flexShrink: 0, ...ellipsis }}>{s.entry.name}</span>
                 <span style={{ ...mono, fontSize: 11, color: healthy(s.health) ? 'var(--c-text-dim)' : healthTextColor(s.health), width: 150, flexShrink: 0, ...ellipsis }}>{healthLabel(s.health)}</span>

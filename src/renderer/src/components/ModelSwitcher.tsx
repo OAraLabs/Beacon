@@ -13,6 +13,7 @@ import { authTitleSuffix } from '@shared/model-auth'
 import { paidBadge, paidBy, planNamesByService, PROVIDER_KEYS_PATH } from '@shared/model-paid'
 import { canTakeOtherModel, modelChoicesFill, modelNameProblem, MODEL_CHOICES_COPY as MC } from '@shared/model-choices'
 import { Icon } from './Icon'
+import { ServiceBadge } from './ServiceBadge'
 
 // Per-session model switcher (Composer-controls sprint). UI over the live model REST
 // (Prometheus #71): the current effective model for the session + a dropdown of the catalog;
@@ -150,6 +151,7 @@ export function ModelSwitcher({
                     if (o.key !== currentKey) onSelect(o.key)
                   }}
                 >
+                  <ServiceBadge name={`${o.provider ?? ''} ${o.label} ${o.model ?? ''}`} size={12} />
                   <span className="opt-main">
                     <span className="opt-label">{o.label}</span>
                     {o.model ? <span className="opt-sub">{o.model}</span> : null}
