@@ -30,7 +30,8 @@ export function ToolsetsChip({
   refreshKey,
   open,
   onOpenChange,
-  returnFocus
+  returnFocus,
+  placement = 'topbar'
 }: {
   sessionId: string
   refreshKey?: unknown
@@ -38,6 +39,8 @@ export function ToolsetsChip({
   onOpenChange: (open: boolean) => void
   /** Where focus goes when the panel closes and the chip hides with it (the ⋯ button that opened it). */
   returnFocus?: () => void
+  /** 'topbar' opens downward right-aligned; 'composer' opens upward beside ProfilePicker. */
+  placement?: 'topbar' | 'composer'
 }) {
   const setOpen = (v: boolean | ((o: boolean) => boolean)): void => onOpenChange(typeof v === 'function' ? v(open) : v)
   const [answer, setAnswer] = useState<ToolsetsAnswer | null>(null)
@@ -115,8 +118,10 @@ export function ToolsetsChip({
 
   if (!restricted && !open) return null
 
+  const hostCls = placement === 'composer' ? 'model-switcher model-switcher-autonomy' : 'model-switcher model-switcher-topbar'
+
   return (
-    <div className="model-switcher model-switcher-topbar" ref={ref} data-testid="toolsets-chip">
+    <div className={hostCls} ref={ref} data-testid="toolsets-chip">
       <button
         ref={button}
         className="model-switcher-btn"

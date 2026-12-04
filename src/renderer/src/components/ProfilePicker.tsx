@@ -24,13 +24,16 @@ export function ProfilePicker({
   state,
   names,
   onSelect,
-  disabled
+  disabled,
+  placement = 'topbar'
 }: {
   state: SessionProfile
   names: { name: string; description?: string }[]
   onSelect: (choice: string) => void
   /** No profile store on the daemon → render read-only rather than a menu that cannot apply. */
   disabled?: boolean
+  /** 'topbar' opens downward right-aligned; 'composer' sits beside ModelSwitcher and opens upward. */
+  placement?: 'topbar' | 'composer'
 }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -47,17 +50,18 @@ export function ProfilePicker({
   const label = profileLabel(state)
   const tip = profileTooltip(state)
   const current = selectedChoice(state)
+  const hostCls = placement === 'composer' ? 'model-switcher model-switcher-autonomy' : 'model-switcher model-switcher-topbar'
 
   if (disabled || names.length === 0) {
     return (
-      <span className="model-switcher model-switcher-topbar is-readonly" title={tip}>
+      <span className={`${hostCls} is-readonly`} title={tip}>
         <span className="model-switcher-label">{label}</span>
       </span>
     )
   }
 
   return (
-    <div className="model-switcher model-switcher-topbar" ref={ref}>
+    <div className={hostCls} ref={ref}>
       <button
         className="model-switcher-btn"
         onClick={() => setOpen((o) => !o)}

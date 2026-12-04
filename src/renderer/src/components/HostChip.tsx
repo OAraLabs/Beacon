@@ -25,10 +25,9 @@ const STATUS_LABEL: Record<ConnectionStatus['state'], string> = {
  *  telemetry, and a chip that re-renders every second draws the eye to a fact that never moves. */
 const LATENCY_POLL_MS = 15_000
 
-export function HostChip() {
+/** Sample the median gateway round-trip latency (ms) every 15s; null until a sample lands. */
+export function useGatewayLatency(): { status: ConnectionStatus; latencyMs: number | null } {
   const [status, setStatus] = useState<ConnectionStatus>({ state: 'idle', gateway: null })
-  /** The MEDIAN of the last few timed round trips — see @shared/gateway-latency for why not the
-   *  latest, and why not a mean. Null until a sample lands; the divider and value then appear. */
   const [latencyMs, setLatencyMs] = useState<number | null>(null)
 
   useEffect(() => {
@@ -40,9 +39,6 @@ export function HostChip() {
   const limitedRef = useRef(false)
   limitedRef.current = status.role === 'limited'
 
-  // Time the round trip to the gateway. `/api/status` is the cheapest route the daemon serves and
-  // one the app hits anyway. A failed or timed-out call contributes NO sample: an error is not a
-  // slow reply, and folding one in as a huge number makes a broken link look merely distant.
   useEffect(() => {
     const b = window.beacon
     if (!b) return
@@ -51,7 +47,6 @@ export function HostChip() {
     const sample = async (): Promise<void> => {
       const t0 = performance.now()
       try {
-        // An approved device may not read /api/status (Prometheus refuses it): it times GET /api/devices, which every device may.
         await b.daemon.get(limitedRef.current ? DEVICES_PATH : '/api/status')
       } catch {
         return
@@ -60,7 +55,6 @@ export function HostChip() {
       window_ = pushSample(window_, performance.now() - t0, LATENCY_WINDOW)
       setLatencyMs(medianMs(window_))
     }
-    // The first sample waits for the connection's status, so an approved device's first ping is one it may make.
     void b.connection
       .status()
       .then((st) => {
@@ -74,6 +68,12 @@ export function HostChip() {
       clearInterval(timer)
     }
   }, [])
+
+  return { status, latencyMs }
+}
+
+export function HostChip() {
+  const { status, latencyMs } = useGatewayLatency()
 
   return (
     <div

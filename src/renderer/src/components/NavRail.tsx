@@ -43,9 +43,7 @@ const rail: CSSProperties = {
   flexShrink: 0
 }
 
-// Rail labels are WORDS, not identifiers. `Mission` is not a value, so it is not mono — serif 9px,
-// per the match spec's font table. (Everything a rail label could be confused with — counts,
-// times, hosts — lives elsewhere and IS mono.)
+// Rail labels use mono at 9px so tiny vertical destinations stay razor-sharp on dark and light plates.
 function rowStyle(active: boolean, foot = false): CSSProperties {
   return {
     display: 'flex',
@@ -61,7 +59,7 @@ function rowStyle(active: boolean, foot = false): CSSProperties {
     color: active ? 'var(--c-arc)' : 'var(--ink3)',
     cursor: 'pointer',
     font: 'inherit',
-    fontFamily: 'var(--font-body)',
+    fontFamily: 'var(--font-mono)',
     fontSize: 9,
     letterSpacing: '0.02em',
     marginTop: foot ? 'auto' : undefined,
