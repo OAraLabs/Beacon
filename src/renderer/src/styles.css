@@ -7738,3 +7738,224 @@ button.git-file:focus-visible {
   cursor: progress;
   color: var(--ink4);
 }
+
+/* ── Config Grouped Left Sidebar (replaces 15-tab horizontal strip) ────────────────────────── */
+.config-shell {
+  display: flex;
+  flex-direction: row;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.config-nav {
+  width: 220px;
+  flex: none;
+  overflow-y: auto;
+  padding: 16px 12px;
+  border-right: 1px solid var(--line2);
+  background: var(--paper);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.config-nav-head {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 500;
+  color: var(--ink);
+  margin: 0 8px 2px;
+}
+.config-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.config-nav-title {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: var(--track-caps);
+  text-transform: uppercase;
+  color: var(--ink4);
+  padding: 0 8px 4px;
+}
+.config-nav-item {
+  width: 100%;
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--ink2);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease);
+}
+.config-nav-item:hover {
+  background: var(--node);
+  color: var(--ink);
+}
+.config-nav-item.is-active {
+  background: var(--sang-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+.config-main {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+}
+.config-main-head {
+  margin-bottom: 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line2);
+}
+.config-main-title {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 500;
+  color: var(--ink);
+  margin: 0;
+}
+
+/* ── Routines Starter Templates ─────────────────────────────────────────────────────────────── */
+.routine-templates {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.routine-template-card {
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line2);
+  background: var(--node);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color var(--t-fast) var(--ease);
+}
+.routine-template-card:hover {
+  border-color: var(--line);
+}
+.routine-template-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.routine-template-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.routine-template-cadence {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--lapis-text);
+  flex-shrink: 0;
+}
+.routine-template-desc {
+  font-size: 11.5px;
+  color: var(--ink4);
+  line-height: 1.4;
+}
+
+/* ── Activity Telemetry Rollup Strip ────────────────────────────────────────────────────────── */
+.activity-telemetry-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 16px;
+  border-bottom: 1px solid var(--line2);
+  background: var(--paper);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink3);
+  flex-shrink: 0;
+}
+.activity-telemetry-total strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+.activity-telemetry-chip {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--node);
+  border: 1px solid var(--line2);
+  color: var(--ink2);
+  font-size: 10.5px;
+}
+
+/* ── Unified Knowledge & Skills Section Bar ─────────────────────────────────────────────────── */
+.wiki-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line2);
+  background: var(--node);
+  flex-shrink: 0;
+}
+.wiki-mode-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--paper);
+  border: 1px solid var(--line2);
+}
+.wiki-mode-btn {
+  padding: 4px 11px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--ink2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.wiki-mode-btn.is-active {
+  background: var(--sang-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+.wiki-mode-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink4);
+}
+.wiki-memory-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 22px;
+}
+.wiki-memory-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+  max-width: 1040px;
+}
+.wiki-memory-card {
+  padding: 16px 18px;
+  border-radius: 10px;
+  background: var(--node);
+  border: 1px solid var(--line2);
+}
+.wiki-memory-cap {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--track-caps);
+  text-transform: uppercase;
+  color: var(--ink3);
+  margin-bottom: 10px;
+}

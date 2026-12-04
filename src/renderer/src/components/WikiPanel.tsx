@@ -24,6 +24,7 @@ import {
 } from '@shared/wiki'
 import { WikiPageBody } from './WikiPageBody'
 import { Icon } from './Icon'
+import type { MemoryDTO, WikiStatsDTO } from '@shared/daemon-api'
 
 // Wiki explorer — roadmap item 9, the Beacon half of Prometheus PR 288.
 //
@@ -128,6 +129,11 @@ function errText(e: unknown): string {
 }
 
 export function WikiPanel() {
+  const [knowledgeMode, setKnowledgeMode] = useState<'wiki' | 'memory'>('wiki')
+  const [wikiStats, setWikiStats] = useState<WikiStatsDTO | null>(null)
+  const [memory, setMemory] = useState<MemoryDTO | null>(null)
+  const [memLoading, setMemLoading] = useState(false)
+
   const [dir, setDir] = useState('')
   const [listing, setListing] = useState<WikiListing | null>(null)
   const [listErr, setListErr] = useState<string | null>(null)
@@ -144,6 +150,38 @@ export function WikiPanel() {
   const [pageBusy, setPageBusy] = useState(false)
 
   const searching_ = query.trim().length >= WIKI_SEARCH_MIN_QUERY
+
+  useEffect(() => {
+    const b = window.beacon
+    if (!b) return
+    let alive = true
+    void b.daemon
+      .get('/api/wiki/stats')
+      .then((d) => alive && setWikiStats((d as WikiStatsDTO) ?? null))
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (knowledgeMode !== 'memory') return
+    const b = window.beacon
+    if (!b) return
+    let alive = true
+    setMemLoading(true)
+    void b.daemon
+      .get('/api/memory/current')
+      .then((d) => {
+        if (!alive) return
+        setMemory((d as MemoryDTO) ?? null)
+        setMemLoading(false)
+      })
+      .catch(() => alive && setMemLoading(false))
+    return () => {
+      alive = false
+    }
+  }, [knowledgeMode])
 
   const loadDir = useCallback((path: string): void => {
     setListErr(null)
@@ -223,9 +261,59 @@ export function WikiPanel() {
     if (isOpenable(e)) openPage(childPath(dir, e.name))
   }
 
+  if (knowledgeMode === 'memory') {
+    const memText = memory?.memory?.content ?? ''
+    const userText = memory?.user?.content ?? ''
+    return (
+      <div style={{ ...panel, flexDirection: 'column' }}>
+        <div className="wiki-mode-bar">
+          <div className="wiki-mode-seg" role="tablist" aria-label="Knowledge sections">
+            <button role="tab" aria-selected={false} className="wiki-mode-btn" onClick={() => setKnowledgeMode('wiki')}>
+              Wiki{wikiStats?.page_count !== undefined ? ` · ${wikiStats.page_count}` : ''}
+            </button>
+            <button role="tab" aria-selected={true} className="wiki-mode-btn is-active" onClick={() => setKnowledgeMode('memory')}>
+              Memory
+            </button>
+          </div>
+          <span className="wiki-mode-meta">Durable agent memory (editable in Config → Memory)</span>
+        </div>
+        <div className="wiki-memory-scroll">
+          {memLoading ? (
+            <div style={{ color: 'var(--c-text-dim)', fontSize: 13 }}>Reading memory…</div>
+          ) : (
+            <div className="wiki-memory-grid">
+              <section className="wiki-memory-card">
+                <div className="wiki-memory-cap">MEMORY.md</div>
+                {memText.trim() ? <WikiPageBody content={memText} /> : <div style={{ color: 'var(--c-text-dim)', fontSize: 13 }}>No durable memory entries yet.</div>}
+              </section>
+              <section className="wiki-memory-card">
+                <div className="wiki-memory-cap">USER.md</div>
+                {userText.trim() ? <WikiPageBody content={userText} /> : <div style={{ color: 'var(--c-text-dim)', fontSize: 13 }}>No user profile notes yet.</div>}
+              </section>
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  }
+
   return (
-    <div style={panel}>
-      <div style={rail}>
+    <div style={{ ...panel, flexDirection: 'column' }}>
+      <div className="wiki-mode-bar">
+        <div className="wiki-mode-seg" role="tablist" aria-label="Knowledge sections">
+          <button role="tab" aria-selected={true} className="wiki-mode-btn is-active" onClick={() => setKnowledgeMode('wiki')}>
+            Wiki{wikiStats?.page_count !== undefined ? ` · ${wikiStats.page_count}` : ''}
+          </button>
+          <button role="tab" aria-selected={false} className="wiki-mode-btn" onClick={() => setKnowledgeMode('memory')}>
+            Memory
+          </button>
+        </div>
+        {wikiStats?.last_compiled ? (
+          <span className="wiki-mode-meta">compiled {fmtWikiTime(wikiStats.last_compiled)}</span>
+        ) : null}
+      </div>
+      <div style={panel}>
+        <div style={rail}>
         <div style={railHead}>
           <input
             style={input}
@@ -433,6 +521,7 @@ export function WikiPanel() {
             </div>
           </>
         )}
+      </div>
       </div>
     </div>
   )
