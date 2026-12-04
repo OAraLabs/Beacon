@@ -37,9 +37,9 @@
 
   /* ===== Type (Codex) ===== */
   --font-display: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
-  --font-body: 'EB Garamond', Georgia, 'Times New Roman', serif;
+  --font-body: 'Iowan Old Style', 'Literata Variable', Georgia, 'Times New Roman', serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-  --font-ui: var(--font-body); /* Codex: the UI body voice is the serif */
+  --font-ui: 'Optima', 'Ysabeau Variable', -apple-system, BlinkMacSystemFont, sans-serif;
 
   --fs-0: 11px;
   --fs-1: 12px;

@@ -1990,62 +1990,32 @@ export function ChatShell({
           </div>
         </div>
         <div className="thread-tools">
-          {/* Screen 1's right cluster, in order: AUTONOMY CHIP · host chip · read-aloud · dock
-              group · overflow. The autonomy chip is this ProfilePicker — it renders `full · auto`,
-              which is exactly what the design labels it; moving it to the overflow briefly took
-              the chip out of the header the design requires. The SKIN picker did move, to
-              Config → Skin, because the handoff says the plate belongs where you change it. */}
-          {limited ? null : (
-            <ProfilePicker
-              state={profileState}
-              names={profileNames}
-              onSelect={(c) => void onSelectProfile(c)}
-              disabled={profileState.effective === null}
-            />
-          )}
-          {/* Which groups of tools this chat's next run is offered (Prometheus PR 988). Asked for this device's own
-              chats too: the route answers a scoped device for its own sessions. Read again when a turn ends or the
-              profile changes, since either can change what the next run gets. */}
-          {!roleHeard ? null : (
-            <ToolsetsChip
-              sessionId={sessionId}
-              refreshKey={profileState.effective === null ? `${turnsEnded}` : `${turnsEnded}:${profileState.effective}`}
-              open={toolsOpen}
-              onOpenChange={setToolsOpen}
-              returnFocus={() => moreButton.current?.focus()}
-            />
-          )}
-          {/* The folder this conversation is working in, always shown where the conversation is
-              (@shared/work-folder). Not for an approved device, and not before main has said
-              which this is: the workspace routes are the owner's, and nothing is asked that
-              would be refused. */}
+          {/* Per-conversation workspace context (folder + git branch). Autonomy & toolsets moved to
+              the composer row beside ModelSwitcher so what governs the next turn lives together;
+              HostChip shows here only when the link is not connected (when connected, the sidebar's
+              Your Prometheus row carries the live ping). */}
           {limited || !roleHeard ? null : <WorkFolderChip sessionId={sessionId} where={otherComputerName(hostDisplayName(status.gateway))} refreshKey={turnsEnded} />}
           {limited || !roleHeard ? null : <GitChip sessionId={sessionId} refreshKey={turnsEnded} onAsk={askAssistant} />}
-          {/* One chip for state, host and distance — shared with Mission's banner. */}
-          <HostChip />
-          <button
-            className={`thread-speak${readAloud ? ' is-on' : ''}`}
-            onClick={() => setReadAloud((on) => !on)}
-            disabled={!speechOk}
-            aria-pressed={readAloud}
-            title={
-              speechOk
-                ? readAloud
-                  ? 'Reading replies aloud — click to stop'
-                  : 'Read replies aloud as they finish'
-                : 'Read replies aloud — this build has no speech synthesiser'
-            }
-            aria-label="Read replies aloud"
-          >
-            <Icon name="speaker" size={13} />
-          </button>
-          {onToggleDock ? <DockGroup pane={dockPane} onToggle={onToggleDock} /> : null}
-          {onPopOut || onPopIn ? (
+          {status.state !== 'connected' ? <HostChip /> : null}
+          {readAloud ? (
             <button
-              className={`thread-popout${onPopIn ? ' is-popped' : ''}`}
-              onClick={() => (onPopIn ? onPopIn() : onPopOut?.())}
-              title={onPopIn ? 'Return this conversation to the main window' : 'Open this conversation in its own window'}
-              aria-label={onPopIn ? 'Return to main window' : 'Open in its own window'}
+              className="thread-speak is-on"
+              onClick={() => setReadAloud(false)}
+              disabled={!speechOk}
+              aria-pressed={true}
+              title="Reading replies aloud — click to stop"
+              aria-label="Stop reading replies aloud"
+            >
+              <Icon name="speaker" size={13} />
+            </button>
+          ) : null}
+          {onToggleDock ? <DockGroup pane={dockPane} onToggle={onToggleDock} /> : null}
+          {onPopIn ? (
+            <button
+              className="thread-popout is-popped"
+              onClick={() => onPopIn()}
+              title="Return this conversation to the main window"
+              aria-label="Return to main window"
             >
               <Icon name="popout" size={13} />
             </button>
@@ -2063,7 +2033,7 @@ export function ChatShell({
                 setExportNote('')
                 setExportOpen((o) => !o)
               }}
-              title="More — rename, pin, export, delete"
+              title="More — rename, pin, read aloud, export, delete"
               aria-label="More"
               aria-expanded={exportOpen}
             >
@@ -2110,6 +2080,19 @@ export function ChatShell({
                     }}
                   >
                     {onPopIn ? 'Return to main window' : 'Open in its own window'}
+                  </button>
+                ) : null}
+                {speechOk ? (
+                  <button
+                    className="export-choice"
+                    role="menuitemcheckbox"
+                    aria-checked={readAloud}
+                    onClick={() => {
+                      setExportOpen(false)
+                      setReadAloud((on) => !on)
+                    }}
+                  >
+                    {readAloud ? 'Stop reading replies aloud' : 'Read replies aloud'}
                   </button>
                 ) : null}
                 {/* The Tools chip shows only when something is held back; this row always opens its panel. */}
@@ -2651,6 +2634,25 @@ export function ChatShell({
               error={modelError}
               defaultKey={modelDefaultKey}
               fallbackLabel={agentInfo?.model}
+            />
+          )}
+          {limited ? null : (
+            <ProfilePicker
+              placement="composer"
+              state={profileState}
+              names={profileNames}
+              onSelect={(c) => void onSelectProfile(c)}
+              disabled={profileState.effective === null}
+            />
+          )}
+          {!roleHeard ? null : (
+            <ToolsetsChip
+              sessionId={sessionId}
+              placement="composer"
+              refreshKey={profileState.effective === null ? `${turnsEnded}` : `${turnsEnded}:${profileState.effective}`}
+              open={toolsOpen}
+              onOpenChange={setToolsOpen}
+              returnFocus={() => moreButton.current?.focus()}
             />
           )}
           {/* NO TOOL CHIP, and NO `Search` BUTTON.

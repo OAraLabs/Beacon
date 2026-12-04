@@ -29,8 +29,7 @@ body {
     radial-gradient(900px 760px at 92% 96%, var(--glow2), transparent 62%),
     var(--paper);
   color: var(--ink);
-  font: var(--fs-3) / var(--lh-body) var(--font-body);
-  -webkit-font-smoothing: antialiased;
+  font: var(--fs-3) / var(--lh-body) var(--font-ui);
 }
 
 .app {
@@ -307,7 +306,8 @@ body {
 .msg-body {
   white-space: pre-wrap;
   word-break: break-word;
-  font-size: 15.5px;
+  font-family: var(--font-body);
+  font-size: 14px;
   line-height: 1.62; /* both roles */
   color: var(--ink-soft);
 }
@@ -4493,7 +4493,8 @@ body.is-resizing-panel {
    It is the one header control that states what the agent may do unattended, so
    it carries the primary accent rather than the neutral border every other pill
    uses — that difference is the point, not decoration. */
-.model-switcher-topbar .model-switcher-btn {
+.model-switcher-topbar .model-switcher-btn,
+.model-switcher-autonomy .model-switcher-btn {
   height: 26px;
   gap: 6px;
   padding: 0 9px;
@@ -4503,17 +4504,20 @@ body.is-resizing-panel {
   background: var(--sang-soft);
   border: 1px solid color-mix(in srgb, var(--sang) 30%, transparent);
 }
-.model-switcher-topbar .model-switcher-btn:hover {
+.model-switcher-topbar .model-switcher-btn:hover,
+.model-switcher-autonomy .model-switcher-btn:hover {
   background: color-mix(in srgb, var(--sang) 20%, transparent);
   border-color: color-mix(in srgb, var(--sang) 45%, transparent);
   color: var(--sang);
 }
 /* The bolt takes the accent; the chevron stays brass so the chip reads as one
    control with a menu, not two coloured glyphs. */
-.model-switcher-topbar .model-switcher-btn svg:first-of-type {
+.model-switcher-topbar .model-switcher-btn svg:first-of-type,
+.model-switcher-autonomy .model-switcher-btn svg:first-of-type {
   color: var(--sang);
 }
-.model-switcher-topbar .model-switcher-btn svg:last-of-type {
+.model-switcher-topbar .model-switcher-btn svg:last-of-type,
+.model-switcher-autonomy .model-switcher-btn svg:last-of-type {
   color: var(--ink3);
 }
 
@@ -6020,6 +6024,13 @@ body.is-resizing-panel {
   white-space: nowrap;
   font-size: 11px;
   color: var(--text-dim);
+}
+.instance-ping {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--online-text);
 }
 .instance-warn {
   flex: none;
