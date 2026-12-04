@@ -25,6 +25,7 @@ import {
   THEMES,
   type Theme
 } from '@shared/theme'
+import { coerceFontPreset, DEFAULT_FONT_PRESET, FONT_PRESETS, FONT_PRESET_META } from '@shared/typography'
 
 let failures = 0
 let checks = 0
@@ -39,7 +40,7 @@ if (typeof nextTheme !== 'function' || typeof coerceTheme !== 'function') {
   process.exit(1)
 }
 
-const FIXED = 24
+const FIXED = 27
 
 function main(): void {
   assert(DEFAULT_THEME === 'dark', 'default theme is NOX (dark) — matches pre-reskin app, no startup flash')
@@ -76,6 +77,10 @@ function main(): void {
   assert(coerceTheme(SYSTEM_CHOICE) === DEFAULT_THEME, 'the OLD coerceTheme degrades the sentinel to NOX — an older build reading a newer persisted choice lands on the reference dark, no invalid data-theme')
   assert((THEMES as readonly string[]).includes(SYSTEM_CHOICE) === false, 'the sentinel is NOT in THEMES — the cycle, the picker grid, and every plate-keyed Record stay nine strong')
   assert((THEMES as readonly string[]).includes(effectiveTheme(coerceThemeChoice(SYSTEM_CHOICE), true)), 'the sentinel resolves to a REAL plate for any OS state — data-theme never receives a value tokens.css has no block for')
+
+  assert(DEFAULT_FONT_PRESET === 'editorial' && FONT_PRESETS.includes('classic'), 'default typography is editorial while classic EB Garamond remains selectable')
+  assert(FONT_PRESET_META.length === FONT_PRESETS.length && FONT_PRESET_META.every((m) => !!m.label && !!m.sample), 'every typography preset has metadata and a live sample')
+  assert(coerceFontPreset('classic') === 'classic' && coerceFontPreset('sans') === 'sans' && coerceFontPreset('bogus') === DEFAULT_FONT_PRESET && coerceFontPreset(null) === DEFAULT_FONT_PRESET, 'coerceFontPreset preserves valid presets and falls back cleanly to editorial')
 
   if (checks !== FIXED) {
     console.error(`[theme-smoke] FAIL — ran ${checks} checks but expected ${FIXED}.`)

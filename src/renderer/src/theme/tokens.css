@@ -641,3 +641,21 @@
     linear-gradient(90deg, var(--grid2) 1px, transparent 1px);
   background-size: 30px 30px;
 }
+
+/* ===== Typography presets (Config → Appearance) ===== */
+[data-font='editorial'] {
+  --font-ui: 'Optima', 'Ysabeau Variable', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-body: 'Iowan Old Style', 'Literata Variable', Georgia, 'Times New Roman', serif;
+}
+[data-font='classic'] {
+  --font-ui: 'EB Garamond', Georgia, 'Times New Roman', serif;
+  --font-body: 'EB Garamond', Georgia, 'Times New Roman', serif;
+}
+[data-font='sans'] {
+  --font-ui: 'Inter Variable', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-body: 'Inter Variable', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+[data-font='mono'] {
+  --font-ui: 'Optima', 'Ysabeau Variable', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-body: 'IBM Plex Mono', 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, monospace;
+}

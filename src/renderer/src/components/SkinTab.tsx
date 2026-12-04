@@ -8,8 +8,9 @@ import {
   type Theme,
   type ThemeChoice
 } from '@shared/theme'
+import { FONT_PRESET_META, type FontPreset } from '@shared/typography'
 import { useEffect, useState } from 'react'
-import { currentThemeChoice, setThemeChoice } from '../theme/apply-theme'
+import { currentFontPreset, currentThemeChoice, setFontPreset, setThemeChoice } from '../theme/apply-theme'
 
 // Config → Skin. The handoff is explicit: "the skin label belongs in Config, not the header of
 // every session", so the plate moved off the thread header and this is where it landed. Screen 4
@@ -27,10 +28,12 @@ import { currentThemeChoice, setThemeChoice } from '../theme/apply-theme'
 export function SkinTab() {
   const [choice, setLocal] = useState<ThemeChoice>(() => currentThemeChoice() ?? THEMES[0])
   const [worn, setWorn] = useState<Theme>(() => (document.documentElement.getAttribute('data-theme') as Theme) ?? THEMES[0])
+  const [font, setFontLocal] = useState<FontPreset>(() => currentFontPreset())
 
   useEffect(() => {
     setLocal(currentThemeChoice() ?? THEMES[0])
     setWorn((document.documentElement.getAttribute('data-theme') as Theme) ?? THEMES[0])
+    setFontLocal(currentFontPreset())
   }, [])
 
   // While SYSTEMA is worn, an OS flip changes the resolved plate — apply-theme re-skins the document,
@@ -48,6 +51,11 @@ export function SkinTab() {
     // Read the worn plate back from the pick: `worn` drives SYSTEMA's preview, and only an OS flip
     // updated it, so right after picking SYSTEMA the preview showed the plate worn before it.
     void setThemeChoice(c).then(setWorn)
+  }
+
+  const pickFont = (f: FontPreset): void => {
+    setFontLocal(f)
+    void setFontPreset(f)
   }
   return (
     <div className="skin-tab">
@@ -91,6 +99,36 @@ export function SkinTab() {
           </button>
         ))}
       </div>
+
+      <section className="font-picker-section" aria-labelledby="font-picker-heading">
+        <div className="font-picker-head">
+          <h3 id="font-picker-heading" className="font-picker-title">Typography</h3>
+          <p className="skin-tab-lede">
+            Choose how Beacon sets interface chrome and reply prose. Display headings and code telemetry stay consistent across every choice.
+          </p>
+        </div>
+        <div className="font-grid" role="radiogroup" aria-label="Typography" data-testid="font-picker">
+          {FONT_PRESET_META.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              className={`font-card${font === preset.id ? ' is-active' : ''}`}
+              data-font={preset.id}
+              data-testid={`font-card-${preset.id}`}
+              role="radio"
+              aria-checked={font === preset.id}
+              onClick={() => pickFont(preset.id)}
+            >
+              <span className="font-card-head">
+                <span className="font-card-name">{preset.label}</span>
+                <span className="font-card-pair">{preset.pair}</span>
+              </span>
+              <span className="font-card-sample">{preset.sample}</span>
+              <span className="font-card-epithet">{preset.epithet}</span>
+            </button>
+          ))}
+        </div>
+      </section>
     </div>
   )
 }
