@@ -1,6 +1,6 @@
 import { GitMark } from './GitMark'
 import { useCallback, useEffect, useRef, useState, type DragEvent as RDragEvent, type ReactNode } from 'react'
-import type { ApprovalDecision, ApprovalRequest, SessionSummary } from '@shared/ipc'
+import type { ApprovalRequest, SessionSummary } from '@shared/ipc'
 import { composeAttention } from '@shared/attention'
 import { clearStall, useStalls } from '../attention-store'
 import { InstanceList } from './InstanceList'
@@ -166,11 +166,9 @@ interface Props {
   /** Open a session in a new pane beside the focused one. `canOpenBeside` false: no room for another. */
   onOpenBeside?: (id: string) => void
   canOpenBeside?: boolean
-  /** Triage shelf: pending approvals, stalls (from attention-store), and failed outbox sends. */
-  approvals?: ApprovalRequest[]
-  approvalCardOnly?: (requestId: string) => boolean
-  onShowApproval?: (requestId: string) => void
-  onResolveApproval?: (requestId: string, decision: ApprovalDecision) => void
+  /** Triage shelf: pending approvals (review-only: always opens the full card), stalls, and failed outbox sends. */
+  pendingApprovals?: ApprovalRequest[]
+  onReviewApproval?: (requestId: string) => void
   outboxFailed?: number
   onReconnect?: () => void
 }
@@ -305,13 +303,13 @@ function matches(s: SessionSummary, q: string, override?: string): boolean {
   return s.id.toLowerCase().includes(ql) || (override ?? '').toLowerCase().includes(ql)
 }
 
-export function Sidebar({ sessions, active, unread, onSelect, onForget, titles, onRename, onNew, pinned, onTogglePin, onManage, onOpenStatus, width, onWidth, fitWidth, popped, onPopOut, onReturnHere, onScreen, onOpenBeside, canOpenBeside, approvals, approvalCardOnly, onShowApproval, onResolveApproval, outboxFailed, onReconnect }: Props) {
+export function Sidebar({ sessions, active, unread, onSelect, onForget, titles, onRename, onNew, pinned, onTogglePin, onManage, onOpenStatus, width, onWidth, fitWidth, popped, onPopOut, onReturnHere, onScreen, onOpenBeside, canOpenBeside, pendingApprovals, onReviewApproval, outboxFailed, onReconnect }: Props) {
   const [query, setQuery] = useState('')
   // The list's width while its divider is being dragged; null otherwise (then `width` renders).
   const [liveWidth, setLiveWidth] = useState<number | null>(null)
   const { sessionActivity, activityNow } = useGateway()
   const stalls = useStalls()
-  const attention = composeAttention(approvals ?? [], stalls, outboxFailed ?? 0)
+  const attention = composeAttention(pendingApprovals ?? [], stalls, outboxFailed ?? 0)
   const activeWorkers = Object.values(sessionActivity).filter((t) => rowIndicator(t, activityNow)?.kind === 'waiting').length
   const searchRef = useRef<HTMLInputElement>(null)
   // ⌘F focuses the filter — because the field now SAYS `⌘F`, and a hint for a chord that does
@@ -776,32 +774,13 @@ export function Sidebar({ sessions, active, unread, onSelect, onForget, titles, 
                       {item.approval.description ? <span className="sidebar-triage-meta">{item.approval.description}</span> : null}
                     </div>
                     <div className="sidebar-triage-actions">
-                      {(approvalCardOnly?.(item.approval.requestId) ?? true) ? (
-                        <button
-                          className="sidebar-triage-btn is-primary"
-                          onClick={() => onShowApproval?.(item.approval.requestId)}
-                          aria-label={`Review ${item.approval.toolName}`}
-                        >
-                          Review
-                        </button>
-                      ) : (
-                        <>
-                          <button
-                            className="sidebar-triage-btn is-primary"
-                            onClick={() => onResolveApproval?.(item.approval.requestId, { kind: 'approve', scope: 'once' })}
-                            aria-label={`Approve once: ${item.approval.toolName}`}
-                          >
-                            Allow
-                          </button>
-                          <button
-                            className="sidebar-triage-btn"
-                            onClick={() => onResolveApproval?.(item.approval.requestId, { kind: 'deny' })}
-                            aria-label={`Deny: ${item.approval.toolName}`}
-                          >
-                            Deny
-                          </button>
-                        </>
-                      )}
+                      <button
+                        className="sidebar-triage-btn is-primary"
+                        onClick={() => onReviewApproval?.(item.approval.requestId)}
+                        aria-label={`Review ${item.approval.toolName}`}
+                      >
+                        Review
+                      </button>
                     </div>
                   </li>
                 ) : item.kind === 'stall' ? (

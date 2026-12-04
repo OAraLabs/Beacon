@@ -2289,10 +2289,8 @@ export function MainView() {
                   onOpenBeside={(id) => openSessionBeside(id, 'right')}
                   canOpenBeside={canOpenBeside}
                   fitWidth={(w) => fitSessionListWidth(w, window.innerWidth, dockFootprint, conversationMin)}
-                  approvals={rowApprovals}
-                  approvalCardOnly={approvalRowCardOnly}
-                  onShowApproval={showApproval}
-                  onResolveApproval={(id, d) => void resolveApproval(id, d, 'row')}
+                  pendingApprovals={rowApprovals}
+                  onReviewApproval={showApproval}
                   outboxFailed={outboxFailed}
                   onReconnect={() => void window.beacon?.connection.reconnect()}
                 />
