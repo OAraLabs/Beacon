@@ -1,5 +1,6 @@
 import { SoulTab } from './SoulTab'
 import { configTabInMode, configTabVisible } from '@shared/ui-mode'
+import { ROUTINE_TEMPLATES, humanizeCron } from '@shared/routines'
 import { useUiMode } from '../ui-mode-store'
 import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import {
@@ -54,34 +55,41 @@ import { OwnerOnlyNote, useDeviceRole } from './OwnerOnlyNote'
 // sentinel / wiki / cron / config / profiles), each seeded via the scoped daemon.get. Models (keys),
 // Skills (pins) and Cron (CRUD) also write through the scoped daemon.write.
 
-/** R14 grouping of CONFIG_TABS: capability · observability · system. Every tab id appears once;
- *  a tab missing from every group would be unreachable, so the strip also appends any leftover. */
-const CONFIG_TAB_GROUPS: string[][] = (() => {
-  const groups = [
-    ['models', 'connectors', 'skills', 'profiles', 'grants', 'devices'],
-    ['telemetry', 'usage', 'memory', 'soul', 'sentinel'],
-    ['wiki', 'cron', 'config', 'skin']
+/** Grouped left Settings navigation over CONFIG_TABS. Every tab id appears once; any leftover tab
+ *  is appended to a trailing group so nothing in CONFIG_TABS can ever become unreachable. */
+interface ConfigNavGroup {
+  title: string
+  ids: string[]
+}
+
+const CONFIG_NAV_GROUPS: ConfigNavGroup[] = (() => {
+  const base: ConfigNavGroup[] = [
+    { title: 'Agent', ids: ['models', 'soul', 'profiles', 'skills'] },
+    { title: 'Routines & Knowledge', ids: ['cron', 'memory', 'wiki'] },
+    { title: 'Connections & Access', ids: ['connectors', 'devices', 'grants'] },
+    { title: 'Observability & Daemon', ids: ['usage', 'telemetry', 'sentinel', 'skin', 'config'] }
   ]
-  const placed = new Set(groups.flat())
+  const placed = new Set(base.flatMap((g) => g.ids))
   const rest = CONFIG_TABS.map((t) => t.id).filter((id) => !placed.has(id))
-  return rest.length ? [...groups, rest] : groups
+  return rest.length ? [...base, { title: 'Other', ids: rest }] : base
 })()
 
+/** Clearer sidebar labels for a few historical CONFIG_TABS ids (e.g. avoid "Config → Config"). */
+const CONFIG_DISPLAY_LABEL: Record<string, string> = {
+  cron: 'Routines',
+  wiki: 'Wiki stats',
+  skin: 'Appearance',
+  config: 'Daemon'
+}
+
+function configNavLabel(id: string, fallback: string): string {
+  return CONFIG_DISPLAY_LABEL[id] ?? fallback
+}
+
 const MONO = 'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)'
-const panel: CSSProperties = { flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }
-const head: CSSProperties = { padding: '10px 16px 0', borderBottom: '1px solid var(--c-line)', background: 'var(--c-raise)', flexShrink: 0 }
-const body: CSSProperties = { flex: 1, overflowY: 'auto', padding: 16 }
+const panel: CSSProperties = { flex: 1, minWidth: 0, minHeight: 0, display: 'flex', overflow: 'hidden' }
+const body: CSSProperties = { flex: 1, overflowY: 'auto', padding: '18px 24px' }
 const pre: CSSProperties = { margin: 0, fontFamily: MONO, fontSize: 12, color: 'var(--c-text)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', background: 'var(--c-base)', border: '1px solid var(--c-line)', borderRadius: 8, padding: 12, maxHeight: '70vh', overflow: 'auto' }
-const tab = (active: boolean): CSSProperties => ({
-  padding: '7px 12px',
-  fontSize: 12,
-  background: 'transparent',
-  border: 'none',
-  borderBottom: `2px solid ${active ? 'var(--c-arc)' : 'transparent'}`,
-  color: active ? 'var(--c-text)' : 'var(--c-text-dim)',
-  cursor: 'pointer',
-  font: 'inherit'
-})
 const muted: CSSProperties = { color: 'var(--c-text-dim)', fontSize: 13 }
 const badge: CSSProperties = { fontSize: 10, padding: '1px 6px', borderRadius: 4, background: 'var(--c-inset)', color: 'var(--c-text-dim)' }
 const pinBtn = (pinned: boolean, disabled: boolean): CSSProperties => ({
@@ -439,33 +447,58 @@ function CronTab({ data }: { data: unknown }) {
 
   return (
     <div>
+      <div className="routine-templates" aria-label="Starter routines">
+        {ROUTINE_TEMPLATES.map((tpl) => (
+          <button
+            key={tpl.id}
+            type="button"
+            className="routine-template-card"
+            onClick={() => {
+              setName(tpl.name)
+              setSchedule(tpl.schedule)
+              setCommand(tpl.command)
+              setErr(null)
+            }}
+            title={`Fill form with ${tpl.label} (${tpl.schedule})`}
+          >
+            <div className="routine-template-head">
+              <span className="routine-template-name">{tpl.label}</span>
+              <span className="routine-template-cadence">{tpl.cadence}</span>
+            </div>
+            <div className="routine-template-desc">{tpl.summary}</div>
+          </button>
+        ))}
+      </div>
       <div style={cronForm}>
-        <input style={cronInput(120)} placeholder="name" value={name} onChange={(e) => setName(e.target.value)} />
-        <input style={cronInput(150)} placeholder="*/5 * * * *" value={schedule} onChange={(e) => setSchedule(e.target.value)} />
-        <input style={{ ...cronInput(120), flex: 1, minWidth: 160 }} placeholder="command" value={command} onChange={(e) => setCommand(e.target.value)} />
-        <button style={addBtn(!ready || busy)} disabled={!ready || busy} onClick={add} title="Create cron job">
-          Add
+        <input style={cronInput(130)} placeholder="routine-name" value={name} onChange={(e) => setName(e.target.value)} />
+        <input style={cronInput(140)} placeholder="30 7 * * *" value={schedule} onChange={(e) => setSchedule(e.target.value)} />
+        <input style={{ ...cronInput(120), flex: 1, minWidth: 160 }} placeholder="what Prometheus should do" value={command} onChange={(e) => setCommand(e.target.value)} />
+        <button style={addBtn(!ready || busy)} disabled={!ready || busy} onClick={add} title="Create routine">
+          Add routine
         </button>
       </div>
       {err ? <div style={{ color: 'var(--c-err)', fontSize: 12, marginBottom: 8 }}>{err}</div> : null}
       {jobs.length === 0 ? (
-        <div style={muted}>No cron jobs</div>
+        <div style={muted}>No routines scheduled yet — pick a starter template above or enter a schedule.</div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {jobs.map((j) => {
             const st = cronJobStatus(j)
+            const human = humanizeCron(j.schedule)
             return (
               <div key={j.name} style={{ background: 'var(--c-base)', border: '1px solid var(--c-line)', borderRadius: 8, padding: '8px 12px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <span style={{ fontFamily: MONO, fontSize: 13, color: 'var(--c-text)' }}>{j.name}</span>
                   <span style={{ ...badge, color: st.ok ? 'var(--c-ok)' : 'var(--c-err)' }}>{st.label}</span>
-                  <span style={{ fontFamily: MONO, fontSize: 11, color: 'var(--c-text-dim)' }}>{j.schedule}</span>
+                  <span style={{ fontFamily: MONO, fontSize: 11, color: 'var(--c-text-dim)' }} title={j.schedule}>
+                    {human && human !== j.schedule ? `${human} (${j.schedule})` : j.schedule}
+                  </span>
                   <span style={{ flex: 1 }} />
                   <button style={cronAction} onClick={() => run(j.name)} title="Run now (fire-and-forget)">
-                    ▶ Run
+                    ▶ Run now
                   </button>
-                  <button style={cronAction} onClick={() => toggleEnabled(j)} title={j.enabled === false ? 'Enable' : 'Disable'}>
-                    {j.enabled === false ? 'Enable' : 'Disable'}
+                  <button style={cronAction} onClick={() => toggleEnabled(j)} title={j.enabled === false ? 'Resume routine' : 'Pause routine'}>
+                    {j.enabled === false ? 'Resume' : 'Pause'}
                   </button>
                   <button style={{ ...cronAction, color: 'var(--c-err)' }} onClick={() => del(j.name)} title="Delete">
                     Delete
@@ -946,23 +979,27 @@ export function ConfigPanel({ initialTab }: { initialTab?: string }) {
     }
   }, [active, nonce, noted, waiting])
 
+  const activeTabDef = CONFIG_TABS.find((t) => t.id === active)
+  const activeTitle = activeTabDef ? configNavLabel(activeTabDef.id, activeTabDef.label) : 'Config'
+
   return (
-    <div style={panel}>
-      <div style={head}>
-        <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 20, fontWeight: 500, color: 'var(--ink)', margin: '0 0 6px' }}>Config</h1>
-        {/* R14: twelve siblings are ONE level, grouped by spacing — capability · observability ·
-            system — never divided into a second bar. CONFIG_TABS stays the registry (its order
-            and count are a tested contract); this only decides where the gaps go. */}
-        <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap' }} data-testid="config-tab-groups">
-          {CONFIG_TAB_GROUPS.filter((group) => group.some((id) => configTabVisible(id, mode))).map((group) => (
-            <div key={group.join(',')} style={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
-              {group.map((id) => CONFIG_TABS.find((t) => t.id === id)).filter((t): t is (typeof CONFIG_TABS)[number] => !!t && configTabVisible(t.id, mode)).map((t) => (
+    <div className="config-shell" style={panel}>
+      <nav className="config-nav" aria-label="Configuration sections" data-testid="config-tab-groups">
+        <h1 className="config-nav-head">Config</h1>
+        {CONFIG_NAV_GROUPS.map((group) => {
+          const items = group.ids
+            .map((id) => CONFIG_TABS.find((t) => t.id === id))
+            .filter((t): t is (typeof CONFIG_TABS)[number] => !!t && configTabVisible(t.id, mode))
+          if (items.length === 0) return null
+          return (
+            <div key={group.title} className="config-nav-group">
+              <div className="config-nav-title">{group.title}</div>
+              {items.map((t) => (
                 <button
                   key={t.id}
-                  style={tab(t.id === active)}
+                  className={`config-nav-item${t.id === active ? ' is-active' : ''}`}
+                  aria-current={t.id === active ? 'page' : undefined}
                   onClick={() => {
-                    // The tab already showing: nothing to change. Resetting here set "Loading…" with no read to clear it (the read runs
-                    // when `active` changes, and it did not), so a click on the current tab hung it.
                     if (t.id === active) return
                     setActive(t.id)
                     setLoading(true)
@@ -970,14 +1007,17 @@ export function ConfigPanel({ initialTab }: { initialTab?: string }) {
                     setAuthErr(false)
                   }}
                 >
-                  {t.label}
+                  {configNavLabel(t.id, t.label)}
                 </button>
               ))}
             </div>
-          ))}
+          )
+        })}
+      </nav>
+      <div className="config-main" style={body}>
+        <div className="config-main-head">
+          <h2 className="config-main-title">{activeTitle}</h2>
         </div>
-      </div>
-      <div style={body}>
         {noted ? (
           <OwnerOnlyNote area={active} />
         ) : authErr ? (

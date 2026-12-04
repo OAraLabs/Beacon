@@ -1,5 +1,5 @@
-import { successPct, rateColor } from '@shared/daemon-api'
-import { useState, type CSSProperties } from 'react'
+import { successPct, rateColor, toolCallsReading, toolStatRows, type TelemetryDTO } from '@shared/daemon-api'
+import { useEffect, useState, type CSSProperties } from 'react'
 import { useGateway } from '../gateway-store'
 import { fmtLatency, type ToolCallRecord } from '@shared/gateway-events'
 
@@ -120,6 +120,19 @@ function ToolCallRow({ tc }: { tc: ToolCallRecord }) {
 export function ToolCallFeed() {
   const { toolCalls } = useGateway()
   const [filter, setFilter] = useState('')
+  const [telemetry, setTelemetry] = useState<TelemetryDTO | null>(null)
+  useEffect(() => {
+    const b = window.beacon
+    if (!b) return
+    let alive = true
+    void b.daemon
+      .get('/api/telemetry')
+      .then((d) => alive && setTelemetry((d as TelemetryDTO) ?? null))
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [])
   const filtered = filter ? toolCalls.filter((tc) => tc.toolName.toLowerCase().includes(filter.toLowerCase())) : toolCalls
   const ok = toolCalls.filter((tc) => tc.success === true).length
   const err = toolCalls.filter((tc) => tc.success === false).length
@@ -127,6 +140,8 @@ export function ToolCallFeed() {
 
   const done = ok + err
   const okPct = successPct(ok, done)
+  const daemonReading = telemetry ? toolCallsReading(telemetry.total_calls, telemetry.overall_success_rate) : { kind: 'none' as const }
+  const topTools = telemetry ? toolStatRows(telemetry.tools).slice(0, 4) : []
 
   // HUD stat cell (Slice 4): caps label over a mono tabular value.
   const stat = (label: string, value: string, color = 'var(--c-text)') => (
@@ -159,6 +174,21 @@ export function ToolCallFeed() {
         </div>
         <input style={input} placeholder="Filter tools…" value={filter} onChange={(e) => setFilter(e.target.value)} />
       </div>
+      {daemonReading.kind === 'calls' || topTools.length > 0 ? (
+        <div className="activity-telemetry-strip" aria-label="Daemon tool telemetry">
+          {daemonReading.kind === 'calls' ? (
+            <span className="activity-telemetry-total">
+              daemon total: <strong>{daemonReading.calls.toLocaleString()}</strong>
+              {daemonReading.pct !== null ? ` (${daemonReading.pct}% ok)` : ''}
+            </span>
+          ) : null}
+          {topTools.map((t) => (
+            <span key={t.name} className="activity-telemetry-chip">
+              {t.name}{t.calls !== undefined ? ` · ${t.calls}` : ''}
+            </span>
+          ))}
+        </div>
+      ) : null}
       <div style={{ flex: 1, overflowY: 'auto' }}>
         {filtered.length === 0 ? (
           <div style={{ textAlign: 'center', padding: '64px 16px', color: 'var(--c-text-dim)', fontSize: 13 }}>

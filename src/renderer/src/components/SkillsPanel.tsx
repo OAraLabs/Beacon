@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type CSSProperties } from 'react'
-import { isAuthError, type SkillDraftDTO } from '@shared/daemon-api'
+import { asList, isAuthError, mergeSkillPins, type SkillDTO, type SkillDraftDTO, type SkillListDTO } from '@shared/daemon-api'
+import { usePreview } from '../preview-store'
 import { NotAuthorized } from './NotAuthorized'
 
 // Skills view (Gap 4): the GEPA skill-draft review loop, formerly Telegram-only. Polls the daemon's
@@ -152,9 +153,30 @@ function DraftCard({ draft }: { draft: SkillDraftDTO }) {
 }
 
 export function SkillsPanel() {
+  const [section, setSection] = useState<'installed' | 'drafts'>('installed')
   const [drafts, setDrafts] = useState<SkillDraftDTO[]>([])
+  const [installed, setInstalled] = useState<SkillDTO[]>([])
+  const [pins, setPins] = useState<Record<string, { pinned: boolean; state?: string }>>({})
+  const [pinBusy, setPinBusy] = useState<string | null>(null)
   const [authErr, setAuthErr] = useState(false)
   const [seen, setSeen] = useState(false)
+  const { open: openPreview } = usePreview()
+
+  const loadInstalled = useCallback((): void => {
+    const b = window.beacon
+    if (!b) return
+    void Promise.all([
+      b.daemon.get('/api/skills').catch(() => []),
+      b.daemon.get('/api/skills/list').catch(() => null)
+    ]).then(([rawSkills, rawList]) => {
+      setInstalled(asList<SkillDTO>(rawSkills))
+      const map: Record<string, { pinned: boolean; state?: string }> = {}
+      for (const s of asList<SkillListDTO>(rawList)) {
+        map[s.name] = { pinned: !!s.pinned, state: s.state }
+      }
+      setPins(map)
+    })
+  }, [])
 
   const poll = useCallback((): void => {
     const b = window.beacon
@@ -174,30 +196,110 @@ export function SkillsPanel() {
   }, [])
 
   useEffect(() => {
+    loadInstalled()
     poll()
     const id = setInterval(poll, 5000)
     return () => clearInterval(id)
-  }, [poll])
+  }, [loadInstalled, poll])
+
+  const mergedSkills = mergeSkillPins(installed, pins)
+
+  const togglePin = async (name: string, pinned: boolean): Promise<void> => {
+    const b = window.beacon
+    if (!b) return
+    setPinBusy(name)
+    setPins((p) => ({ ...p, [name]: { ...p[name], pinned: !pinned } }))
+    try {
+      await b.daemon.write(`/api/skills/${encodeURIComponent(name)}/pin`, undefined, pinned ? 'DELETE' : 'POST')
+      loadInstalled()
+    } catch {
+      loadInstalled()
+    } finally {
+      setPinBusy(null)
+    }
+  }
+
+  const viewSkill = (name: string): void => {
+    const b = window.beacon
+    if (!b) return
+    void b.daemon
+      .get(`/api/skills/${encodeURIComponent(name)}`)
+      .then((d) => {
+        const s = (d ?? {}) as { content?: string }
+        openPreview({ kind: 'text', title: `skill: ${name}`, body: s.content || '(empty skill file)' })
+      })
+      .catch(() => openPreview({ kind: 'text', title: `skill: ${name}`, body: '(could not load the definition)' }))
+  }
 
   if (authErr)
     return (
       <div style={panel}>
         <div style={head}>
-          <p style={{ fontSize: 12, color: 'var(--c-text-dim)', margin: 0 }}>GEPA skill-draft review</p>
+          <p style={{ fontSize: 12, color: 'var(--c-text-dim)', margin: 0 }}>Skills</p>
         </div>
-        <NotAuthorized what="skill drafts" />
+        <NotAuthorized what="skills" />
       </div>
     )
 
   return (
     <div style={panel}>
-      <div style={head}>
-        <p style={{ fontSize: 12, color: 'var(--c-text-dim)', margin: 0 }}>
-          Proposed skill drafts awaiting review — accept to install under skills/auto/, reject to discard
-        </p>
+      <div className="wiki-mode-bar">
+        <div className="wiki-mode-seg" role="tablist" aria-label="Skills sections">
+          <button role="tab" aria-selected={section === 'installed'} className={`wiki-mode-btn${section === 'installed' ? ' is-active' : ''}`} onClick={() => setSection('installed')}>
+            Installed &amp; Pinned · {mergedSkills.length}
+          </button>
+          <button role="tab" aria-selected={section === 'drafts'} className={`wiki-mode-btn${section === 'drafts' ? ' is-active' : ''}`} onClick={() => setSection('drafts')}>
+            Proposed Drafts{drafts.length > 0 ? ` · ${drafts.length}` : ''}
+          </button>
+        </div>
+        <span className="wiki-mode-meta">
+          {section === 'installed'
+            ? 'Active skills on this Prometheus — pin auto-skills to keep them loaded'
+            : 'Proposed drafts awaiting review — accept to install under skills/auto/'}
+        </span>
       </div>
       <div style={body}>
-        {seen && drafts.length === 0 ? (
+        {section === 'installed' ? (
+          mergedSkills.length === 0 ? (
+            <div style={empty}>
+              No skills installed on this Prometheus yet.
+              <br />
+              Skills you accept from drafts or add to your Prometheus skills directory appear here.
+            </div>
+          ) : (
+            mergedSkills.map((s) => (
+              <div key={s.name} style={card}>
+                <div style={cardHead}>
+                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: 13, color: 'var(--c-text)' }}>{s.name}</span>
+                  {s.pinned ? (
+                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--c-warn-text)' }}>pinned</span>
+                  ) : null}
+                  {s.source ? (
+                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--c-text-faint)' }}>{s.source}</span>
+                  ) : null}
+                  <span style={{ flex: 1 }} />
+                  {s.pinnable ? (
+                    <button
+                      style={btn(s.pinned ? 'var(--c-warn)' : 'var(--c-text-dim)', pinBusy === s.name)}
+                      disabled={pinBusy === s.name}
+                      onClick={() => void togglePin(s.name, !!s.pinned)}
+                    >
+                      {s.pinned ? 'Unpin' : 'Pin'}
+                    </button>
+                  ) : null}
+                  <button style={btn('var(--c-text-dim)')} onClick={() => viewSkill(s.name)}>
+                    Inspect
+                  </button>
+                </div>
+                {s.description ? (
+                  <div style={cardBody}>
+                    <p style={{ margin: 0, fontSize: 12.5, color: 'var(--c-text-dim)', lineHeight: 1.5 }}>{s.description}</p>
+                  </div>
+                ) : null}
+              </div>
+            ))
+          )
+        ) : seen && drafts.length === 0 ? (
           <div style={empty}>
             No pending skill drafts.
             <br />

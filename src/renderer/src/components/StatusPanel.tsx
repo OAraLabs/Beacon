@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { useGateway } from '../gateway-store'
 import { fmtUptime, contextUsage, segmentsAreLegible, isAuthError, type AgentStatusDTO, type ProfileDTO, type LcmStateDTO, type SentinelDTO } from '@shared/daemon-api'
+import { coverageSentence, fmtTokens, parseUsage, usagePath, type UsageReport } from '@shared/usage'
 import { NotAuthorized } from './NotAuthorized'
 
 // Status view (Phase 5b) = AgentStatus + ContextInspector + Sentinel + Profiles. Polls the daemon's
@@ -44,6 +45,7 @@ export function StatusPanel({ sessionId }: { sessionId: string }) {
   const [profiles, setProfiles] = useState<ProfileDTO[]>([])
   const [lcm, setLcm] = useState<LcmStateDTO | null>(null)
   const [sentinel, setSentinel] = useState<SentinelDTO | null>(null)
+  const [usage30d, setUsage30d] = useState<UsageReport | null>(null)
   const [busy, setBusy] = useState(false)
   const [authErr, setAuthErr] = useState(false)
 
@@ -64,6 +66,19 @@ export function StatusPanel({ sessionId }: { sessionId: string }) {
       setBusy(false)
     }
   }
+
+  useEffect(() => {
+    const b = window.beacon
+    if (!b) return
+    let alive = true
+    void b.daemon
+      .get(usagePath(30))
+      .then((d) => alive && setUsage30d(parseUsage(d)))
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [])
 
   useEffect(() => {
     const b = window.beacon
@@ -176,6 +191,15 @@ export function StatusPanel({ sessionId }: { sessionId: string }) {
           <KV label="State">{sentinel?.state ?? '—'}</KV>
           <KV label="Dreams">{sentinel?.dream_count ?? 0}</KV>
         </div>
+
+        {usage30d ? (
+          <div style={card}>
+            <div style={cardTitle}>Usage · Last 30 days</div>
+            <KV label="Runs">{usage30d.totals.runs.toLocaleString()}</KV>
+            <KV label="Tokens">{fmtTokens(usage30d.totals.inputTokens + usage30d.totals.outputTokens)}</KV>
+            <KV label="Spend">{coverageSentence(usage30d.totals) || '—'}</KV>
+          </div>
+        ) : null}
 
         <div style={card}>
           <div style={cardTitle}>Profiles</div>
