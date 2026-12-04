@@ -132,6 +132,8 @@ import { ChatHome, type HomeStart } from './ChatHome'
 import type { PendingFile } from '../attachments-io'
 import { noteView } from '../view-trail-store'
 import { initialViewHistory, pushViewHistory, stepViewBack, stepViewForward, type ViewHistory } from '@shared/view-history'
+import { FONT_PRESET_META } from '@shared/typography'
+import { setFontPreset } from '../theme/apply-theme'
 import { DEFAULT_VIEW, NAV_VIEWS, usesPillRow as usesPillRowIn, viewLabel, type ViewId } from '@shared/views'
 import { configTabVisible, homeLabel, navTreeFor, viewInMode, viewVisible } from '@shared/ui-mode'
 import { setUiMode, useUiMode } from '../ui-mode-store'
@@ -2168,6 +2170,13 @@ export function MainView() {
       group: 'action',
       run: () => setUiMode(uiMode === 'everyday' ? 'full' : 'everyday')
     },
+    ...FONT_PRESET_META.map<PaletteCommand>((preset) => ({
+      id: `action:font:${preset.id}`,
+      label: `Font: ${preset.label} (${preset.pair})`,
+      hint: 'appearance',
+      group: 'action',
+      run: () => void setFontPreset(preset.id)
+    })),
     // Saved prompts and starters, AFTER the fixed actions: the palette shows five rows a group, so
     // rows put first would push Reconnect and Settings out of the list it opens on. Choosing one
     // opens the chat view with its text in the message box; it is never sent from here.
