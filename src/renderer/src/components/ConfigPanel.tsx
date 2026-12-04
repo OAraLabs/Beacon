@@ -64,8 +64,8 @@ interface ConfigNavGroup {
 
 const CONFIG_NAV_GROUPS: ConfigNavGroup[] = (() => {
   const base: ConfigNavGroup[] = [
-    { title: 'Agent', ids: ['models', 'soul', 'profiles', 'skills'] },
-    { title: 'Routines & Knowledge', ids: ['cron', 'memory', 'wiki'] },
+    { title: 'Agent', ids: ['models', 'memory', 'soul', 'profiles', 'skills'] },
+    { title: 'Routines & Knowledge', ids: ['cron', 'wiki'] },
     { title: 'Connections & Access', ids: ['connectors', 'devices', 'grants'] },
     { title: 'Observability & Daemon', ids: ['usage', 'telemetry', 'sentinel', 'skin', 'config'] }
   ]
