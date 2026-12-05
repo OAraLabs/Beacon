@@ -139,10 +139,7 @@ export function ToolsetsChip({
         title={tip}
       >
         {compact ? (
-          <>
-            <Icon name="wrench" size={12} />
-            {restricted ? <span className="toolsets-dot" aria-hidden="true" /> : null}
-          </>
+          <Icon name="wrench" size={12} />
         ) : (
           <>
             <Icon name="code" size={11} />
