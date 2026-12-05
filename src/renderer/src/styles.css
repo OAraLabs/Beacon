@@ -457,6 +457,7 @@ body {
   user-select: text;
 }
 .msg-role,
+.msg-actions,
 .topbar,
 nav[aria-label='Views'],
 .session-list,
@@ -2105,29 +2106,61 @@ button {
   color: var(--c-err);
 }
 
-/* ── Slice 3: per-message copy affordance + jump-to-latest chip ── */
+/* ── Slice 3: per-message bottom action bar + jump-to-latest chip ── */
 .msg-role {
   display: flex;
   align-items: center;
   gap: 6px;
 }
+.msg-role:has(.msg-prov, .msg-untrusted) {
+  margin-bottom: 4px;
+}
+.msg-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  min-height: 22px;
+}
+.msg-user .msg-actions {
+  justify-content: flex-end;
+}
+.msg-assistant .msg-actions {
+  justify-content: flex-start;
+}
 .msg-copy {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   background: transparent;
-  border: none;
-  padding: 0 2px;
+  border: 1px solid transparent;
+  border-radius: var(--r-1);
+  padding: 3px 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
   color: var(--c-text-faint);
   cursor: pointer;
   opacity: 0;
-  transition: opacity var(--t-fast) var(--ease);
+  transition: opacity var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.msg-assistant .msg-actions .msg-copy {
+  opacity: 1;
 }
 .msg:hover .msg-copy,
-.msg-copy:focus-visible {
+.msg:focus-within .msg-copy,
+.msg-copy:focus-visible,
+.msg-copy.is-copied {
   opacity: 1;
 }
 .msg-copy:hover {
-  color: var(--c-arc);
+  color: var(--c-text);
+  background: var(--c-hover);
+  border-color: var(--c-line);
+}
+.msg-copy.is-copied {
+  color: var(--c-ok-text);
 }
 /* Provenance badge (Prometheus P9.3): names WHO wrote a non-operator turn. Neutral signal token —
    it is information, not a warning, so --c-warn (idle/queued) not --c-arc. */

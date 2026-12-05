@@ -59,6 +59,7 @@ check('.msg-body is selectable (user-select: text)', declares('.msg-body', /user
 check('a user-select: none group exists', !!noneGroup)
 for (const sel of [
   '.msg-role', // USER / ASSISTANT labels excluded from copied range
+  '.msg-actions', // bottom action buttons excluded from copied range
   '.topbar',
   "nav[aria-label='Views']", // the nav rail (inline-styled <nav>)
   '.session-list',
@@ -72,7 +73,7 @@ for (const sel of [
 check('.messages:has(.empty) keeps the empty state centered', declares('.messages:has(.empty)', /justify-content:\s*center/))
 check('.show-earlier re-centered under block (margin-inline: auto)', declares('.show-earlier', /margin-inline:\s*auto/))
 
-const expected = 16
+const expected = 17
 console.log('\n[selection-smoke] ===================== RESULT =====================')
 console.log(`[selection-smoke] checks=${expected} failures=${failures}`)
 console.log(

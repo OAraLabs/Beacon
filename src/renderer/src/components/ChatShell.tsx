@@ -2303,113 +2303,6 @@ export function ChatShell({
                         untrusted
                       </span>
                     ) : null}
-                    {flatText(shown) ? (
-                      <button
-                        className="msg-copy"
-                        onClick={() => copyMessage(item.m.key, shown)}
-                        title="Copy message"
-                        aria-label="Copy message text"
-                      >
-                        <Icon name={copiedKey === item.m.key ? 'check' : 'copy'} size={12} />
-                      </button>
-                    ) : null}
-                    {/* Edit into a branch (B4). USER rows only, and only where something durable
-                        precedes them — a fork of nothing is not a fork, and the daemon 404s on
-                        it, so the control says why instead of failing on click. */}
-                    {isOperatorTurn(item.m) ? (
-                      <button
-                        className="msg-copy"
-                        onClick={() => {
-                          setEditKey(item.m.key)
-                          setEditDraft(flatText(shown))
-                          setForkNotice('')
-                        }}
-                        disabled={!canEditIntoBranch(rendered, item.m.key) || sending || forking}
-                        title={editUnavailableReason(rendered, item.m.key) ?? 'Edit this message into a new branch'}
-                        aria-label="Edit this message into a new branch"
-                      >
-                        <Icon name="code" size={12} />
-                      </button>
-                    ) : null}
-                    {item.m.key === lastUserKey ? (
-                      <>
-                        <button
-                          className="msg-copy"
-                          onClick={() => void retryLast()}
-                          disabled={sending}
-                          title="Retry — send this message again"
-                          aria-label="Retry last message"
-                        >
-                          <Icon name="refresh" size={12} />
-                        </button>
-                        <span style={{ position: 'relative', display: 'inline-flex' }}>
-                          <button
-                            className="msg-copy"
-                            onClick={() => setRetryMenuOpen((o) => !o)}
-                            disabled={sending || modelCatalog.length === 0}
-                            title="Retry with a different model"
-                            aria-label="Retry with a different model"
-                            aria-expanded={retryMenuOpen}
-                          >
-                            ⇄
-                          </button>
-                          {retryMenuOpen ? (
-                            <div
-                              role="menu"
-                              aria-label="Retry with model"
-                              style={{
-                                position: 'absolute',
-                                top: '100%',
-                                right: 0,
-                                zIndex: 30,
-                                minWidth: 190,
-                                background: 'var(--c-raise)',
-                                border: '1px solid var(--c-line)',
-                                borderRadius: 8,
-                                padding: 4,
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: 2
-                              }}
-                            >
-                              {modelCatalog.map((m) => (
-                                <button
-                                  key={m.key}
-                                  role="menuitem"
-                                  disabled={m.available === false}
-                                  onClick={() => {
-                                    setRetryMenuOpen(false)
-                                    void retryWithModel(m.key)
-                                  }}
-                                  style={{
-                                    textAlign: 'left',
-                                    fontSize: 12,
-                                    padding: '4px 8px',
-                                    borderRadius: 6,
-                                    border: 'none',
-                                    background: m.key === currentModelKey ? 'var(--c-arc-soft)' : 'transparent',
-                                    color: m.available === false ? 'var(--c-text-faint)' : 'var(--c-text)',
-                                    cursor: m.available === false ? 'not-allowed' : 'pointer',
-                                    font: 'inherit'
-                                  }}
-                                >
-                                  {m.label}
-                                  {m.key === currentModelKey ? ' · current' : ''}
-                                </button>
-                              ))}
-                            </div>
-                          ) : null}
-                        </span>
-                        <button
-                          className="msg-copy"
-                          onClick={editLast}
-                          title="Edit — copy back into the composer"
-                          aria-label="Edit last message"
-                        >
-                          ✎
-                        </button>
-                      </>
-                    ) : null}
                   </div>
                   {editKey === item.m.key ? (
                     <div className="msg-body" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -2486,6 +2379,119 @@ export function ChatShell({
                     <span className="msg-interrupted" title="You stopped this turn — the agent kept what it had already produced">
                       stopped
                     </span>
+                  ) : null}
+                  {editKey !== item.m.key && (!item.m.pending || item.m.role !== 'assistant') &&
+                    (flatText(shown) || isOperatorTurn(item.m) || item.m.key === lastUserKey) ? (
+                    <div className="msg-actions">
+                      {flatText(shown) ? (
+                        <button
+                          className={`msg-copy${copiedKey === item.m.key ? ' is-copied' : ''}`}
+                          onClick={() => copyMessage(item.m.key, shown)}
+                          title="Copy message"
+                          aria-label="Copy message text"
+                        >
+                          <Icon name={copiedKey === item.m.key ? 'check' : 'copy'} size={12} />
+                          {copiedKey === item.m.key ? <span>Copied</span> : null}
+                        </button>
+                      ) : null}
+                      {/* Edit into a branch (B4). USER rows only, and only where something durable
+                          precedes them — a fork of nothing is not a fork, and the daemon 404s on
+                          it, so the control says why instead of failing on click. */}
+                      {isOperatorTurn(item.m) ? (
+                        <button
+                          className="msg-copy"
+                          onClick={() => {
+                            setEditKey(item.m.key)
+                            setEditDraft(flatText(shown))
+                            setForkNotice('')
+                          }}
+                          disabled={!canEditIntoBranch(rendered, item.m.key) || sending || forking}
+                          title={editUnavailableReason(rendered, item.m.key) ?? 'Edit this message into a new branch'}
+                          aria-label="Edit this message into a new branch"
+                        >
+                          <Icon name="code" size={12} />
+                        </button>
+                      ) : null}
+                      {item.m.key === lastUserKey ? (
+                        <>
+                          <button
+                            className="msg-copy"
+                            onClick={() => void retryLast()}
+                            disabled={sending}
+                            title="Retry — send this message again"
+                            aria-label="Retry last message"
+                          >
+                            <Icon name="refresh" size={12} />
+                          </button>
+                          <span style={{ position: 'relative', display: 'inline-flex' }}>
+                            <button
+                              className="msg-copy"
+                              onClick={() => setRetryMenuOpen((o) => !o)}
+                              disabled={sending || modelCatalog.length === 0}
+                              title="Retry with a different model"
+                              aria-label="Retry with a different model"
+                              aria-expanded={retryMenuOpen}
+                            >
+                              ⇄
+                            </button>
+                            {retryMenuOpen ? (
+                              <div
+                                role="menu"
+                                aria-label="Retry with model"
+                                style={{
+                                  position: 'absolute',
+                                  top: '100%',
+                                  right: 0,
+                                  zIndex: 30,
+                                  minWidth: 190,
+                                  background: 'var(--c-raise)',
+                                  border: '1px solid var(--c-line)',
+                                  borderRadius: 8,
+                                  padding: 4,
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: 2
+                                }}
+                              >
+                                {modelCatalog.map((m) => (
+                                  <button
+                                    key={m.key}
+                                    role="menuitem"
+                                    disabled={m.available === false}
+                                    onClick={() => {
+                                      setRetryMenuOpen(false)
+                                      void retryWithModel(m.key)
+                                    }}
+                                    style={{
+                                      textAlign: 'left',
+                                      fontSize: 12,
+                                      padding: '4px 8px',
+                                      borderRadius: 6,
+                                      border: 'none',
+                                      background: m.key === currentModelKey ? 'var(--c-arc-soft)' : 'transparent',
+                                      color: m.available === false ? 'var(--c-text-faint)' : 'var(--c-text)',
+                                      cursor: m.available === false ? 'not-allowed' : 'pointer',
+                                      font: 'inherit'
+                                    }}
+                                  >
+                                    {m.label}
+                                    {m.key === currentModelKey ? ' · current' : ''}
+                                  </button>
+                                ))}
+                              </div>
+                            ) : null}
+                          </span>
+                          <button
+                            className="msg-copy"
+                            onClick={editLast}
+                            title="Edit — copy back into the composer"
+                            aria-label="Edit last message"
+                          >
+                            ✎
+                          </button>
+                        </>
+                      ) : null}
+                    </div>
                   ) : null}
                   </div>
                 </div>
