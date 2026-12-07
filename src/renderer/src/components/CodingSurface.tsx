@@ -14,7 +14,7 @@ import { Icon, type IconName } from './Icon'
 // on the surface the pane opens beside, which is exactly the adjacency R3 asks for — a shell next
 // to a diff, without being thrown back to the chat to get one.
 
-const MODE_ICON: Record<string, IconName> = { coding: 'code', 'loop-manager': 'refresh' }
+const MODE_ICON: Record<string, IconName> = { coding: 'code', 'loop-manager': 'refresh', handoffs: 'send', blackboard: 'board' }
 const PANE_ICON: Record<PanelPane, IconName> = { inspector: 'toolfeed', browser: 'globe', terminal: 'terminal', progress: 'check' }
 const LABEL = Object.fromEntries(NAV_VIEWS.map((v) => [v.id, v.label])) as Record<ViewId, string>
 

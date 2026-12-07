@@ -71,6 +71,7 @@
     "smoke:artifacts": "ELECTRON_RUN_AS_NODE=1 electron out/main/artifacts-smoke.js",
     "smoke:pane-link": "ELECTRON_RUN_AS_NODE=1 electron out/main/pane-link-smoke.js",
     "smoke:checkpoints": "ELECTRON_RUN_AS_NODE=1 electron out/main/checkpoints-smoke.js",
+    "smoke:handoffs-blackboard": "ELECTRON_RUN_AS_NODE=1 electron out/main/handoffs-blackboard-smoke.js",
     "smoke:usage": "ELECTRON_RUN_AS_NODE=1 electron out/main/usage-smoke.js",
     "smoke:wiki": "ELECTRON_RUN_AS_NODE=1 electron out/main/wiki-smoke.js",
     "smoke:wiki-frontmatter": "ELECTRON_RUN_AS_NODE=1 electron out/main/wiki-frontmatter-smoke.js",

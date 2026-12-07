@@ -146,6 +146,7 @@ export default defineConfig({
           'artifacts-smoke': resolve('src/main/artifacts-smoke.ts'),
           'pane-link-smoke': resolve('src/main/pane-link-smoke.ts'),
           'checkpoints-smoke': resolve('src/main/checkpoints-smoke.ts'),
+          'handoffs-blackboard-smoke': resolve('src/main/handoffs-blackboard-smoke.ts'),
           'wiki-smoke': resolve('src/main/wiki-smoke.ts'),
           'wiki-frontmatter-smoke': resolve('src/main/wiki-frontmatter-smoke.ts'),
           'session-title-smoke': resolve('src/main/session-title-smoke.ts'),

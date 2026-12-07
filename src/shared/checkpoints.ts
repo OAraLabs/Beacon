@@ -493,3 +493,71 @@ export function clearOutcomeText(roots: string[] | undefined): string {
   const where = rs.length === 0 ? 'the daemon’s own configuration' : rootsPhrase(rs.length)
   return `Workspace cleared — the write boundary widens back to ${where}, and checkpoints stop. ${NEXT_TURN_CLAUSE}`
 }
+
+// ── Turn unified diff (Prometheus #1015) ─────────────────────────────────────────────────────
+
+export interface UnifiedDiffFileDTO {
+  path: string
+  status: 'added' | 'modified' | 'deleted' | string
+  binary?: boolean
+  truncated?: boolean
+  additions?: number
+  deletions?: number
+  hunks?: string
+}
+
+/** GET /api/sessions/{session_id}/checkpoints/{checkpoint_id}/unified-diff(?to=...) */
+export interface UnifiedDiffDTO {
+  from_checkpoint?: string
+  to_checkpoint?: string | null
+  source?: 'checkpoints' | 'git_diff_fallback' | string
+  workspace_missing?: boolean
+  fallback_reason?: string | null
+  truncated?: boolean
+  uncaptured?: string[]
+  files?: UnifiedDiffFileDTO[]
+  git_diff?: string | null
+}
+
+export type UnifiedDiffLineKind = 'add' | 'del' | 'hunk' | 'meta' | 'ctx'
+
+export interface UnifiedDiffLine {
+  kind: UnifiedDiffLineKind
+  text: string
+}
+
+export function unifiedDiffPath(sessionId: string, fromCid: string, toCid?: string | null): string {
+  const base = `/api/sessions/${encodeURIComponent(sessionId)}/checkpoints/${encodeURIComponent(fromCid)}/unified-diff`
+  const cleanTo = (toCid ?? '').trim()
+  return cleanTo ? `${base}?to=${encodeURIComponent(cleanTo)}` : base
+}
+
+export function splitUnifiedDiffLines(hunks: string | null | undefined): UnifiedDiffLine[] {
+  if (!hunks) return []
+  return hunks.split('\n').map((text) => {
+    let kind: UnifiedDiffLineKind = 'ctx'
+    if (text.startsWith('@@')) kind = 'hunk'
+    else if (text.startsWith('+++') || text.startsWith('---') || text.startsWith('diff --git')) kind = 'meta'
+    else if (text.startsWith('+')) kind = 'add'
+    else if (text.startsWith('-')) kind = 'del'
+    return { kind, text }
+  })
+}
+
+export function fmtUnifiedDiffSummary(dto: UnifiedDiffDTO | null | undefined): string {
+  if (!dto) return ''
+  if (dto.workspace_missing) return 'Workspace directory is missing on disk.'
+  const files = Array.isArray(dto.files) ? dto.files : []
+  const adds = files.reduce((acc, f) => acc + (typeof f.additions === 'number' ? f.additions : 0), 0)
+  const dels = files.reduce((acc, f) => acc + (typeof f.deletions === 'number' ? f.deletions : 0), 0)
+  const base =
+    files.length === 0
+      ? 'No file differences'
+      : `${files.length} file${files.length === 1 ? '' : 's'} · +${adds} / -${dels}`
+  const extras: string[] = []
+  if (dto.source === 'git_diff_fallback') extras.push('git diff fallback (checkpoint cap exceeded)')
+  if (dto.truncated) extras.push('truncated')
+  const uncap = Array.isArray(dto.uncaptured) ? dto.uncaptured.length : 0
+  if (uncap > 0) extras.push(`${uncap} uncaptured`)
+  return extras.length > 0 ? `${base} (${extras.join(', ')})` : base
+}
