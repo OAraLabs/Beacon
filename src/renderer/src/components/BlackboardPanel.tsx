@@ -5,8 +5,10 @@ import {
   BLACKBOARD_REPO_KEY,
   acceptanceCommandOf,
   blackboardBoardPath,
+  blackboardPillarRevokePath,
   buildMissionCreateBody,
   classifyBlackboardError,
+  extractBlackboardPillars,
   itemStatusLabel,
   itemStatusTone,
   parseAgentAllowlist,
@@ -16,7 +18,7 @@ import {
   type BlackboardItemDTO,
   type BlackboardLiveWorktreeDTO,
   type BlackboardOverlayDTO,
-  type BlackboardPillarCreatedDTO,
+  type BlackboardPillarStatusDTO,
   type BlackboardTone
 } from '@shared/blackboard'
 import { NotAuthorized } from './NotAuthorized'
@@ -24,7 +26,7 @@ import { NotAuthorized } from './NotAuthorized'
 // Blackboard B3 Mission Overlay & Owner Controls (Phase 2, Prometheus PR 1023 and PR 1024).
 // Displays git-verified mission status computed by Prometheus open code (never a mutable status
 // column): roadmap DAG, stale evidence, open escalations, live worktrees, pinned mission.md,
-// append-only interpretations, plus owner-only mission init, roadmap amend, and D22 pillar tokens.
+// append-only interpretations, plus owner-only mission init, roadmap amend, and pillar status/revoke.
 
 const MONO = 'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)'
 
@@ -92,16 +94,28 @@ export function BlackboardPanel() {
   const [newAllowedAgents, setNewAllowedAgents] = useState('')
   const [newProjectId, setNewProjectId] = useState('')
   const [amendRoadmapMd, setAmendRoadmapMd] = useState('')
-  const [pillarName, setPillarName] = useState('mission-coordinator')
-  const [mintedPillar, setMintedPillar] = useState<BlackboardPillarCreatedDTO['pillar'] | null>(null)
-  const [revokePillarId, setRevokePillarId] = useState('')
+  const [pillars, setPillars] = useState<BlackboardPillarStatusDTO[]>([])
+  const [pillarsLoading, setPillarsLoading] = useState(false)
   const [drawerBusy, setDrawerBusy] = useState(false)
+
+  const loadPillars = useCallback(async () => {
+    setPillarsLoading(true)
+    try {
+      const res = await bridge().daemon.get('/api/devices')
+      setPillars(extractBlackboardPillars(res))
+    } catch {
+      // Non-fatal: keep existing pillar list when /api/devices is temporarily unavailable.
+    } finally {
+      setPillarsLoading(false)
+    }
+  }, [])
 
   useEffect(() => {
     void (bridge().daemon.get('/api/chat-projects') as Promise<{ projects?: ChatProjectChoice[] }>)
       .then((res) => setProjects(asList<ChatProjectChoice>(res?.projects)))
       .catch(() => undefined)
-  }, [])
+    void loadPillars()
+  }, [loadPillars])
 
   const loadBoard = useCallback(
     async (r: string = repo, mid: string = missionId) => {
@@ -235,36 +249,24 @@ export function BlackboardPanel() {
     }
   }, [repo, missionId, amendRoadmapMd, newAllowedAgents, newProjectId, loadBoard])
 
-  const handleMintPillar = useCallback(async () => {
-    setDrawerBusy(true)
-    setActionBanner(null)
-    setMintedPillar(null)
-    try {
-      const res = (await bridge().daemon.write('/api/blackboard/pillars', { name: pillarName.trim() || 'mission-coordinator' }, 'POST')) as BlackboardPillarCreatedDTO
-      setMintedPillar(res?.pillar ?? null)
-      if (res?.pillar?.id) setRevokePillarId(res.pillar.id)
-    } catch (e) {
-      setActionBanner({ ok: false, text: classifyBlackboardError(e).message })
-    } finally {
-      setDrawerBusy(false)
-    }
-  }, [pillarName])
-
-  const handleRevokePillar = useCallback(async () => {
-    const clean = revokePillarId.trim()
-    if (!clean) return
-    setDrawerBusy(true)
-    setActionBanner(null)
-    try {
-      await bridge().daemon.write(`/api/blackboard/pillars/${encodeURIComponent(clean)}`, undefined, 'DELETE')
-      setActionBanner({ ok: true, text: `Revoked pillar credential "${clean}".` })
-      if (mintedPillar?.id === clean) setMintedPillar(null)
-    } catch (e) {
-      setActionBanner({ ok: false, text: classifyBlackboardError(e).message })
-    } finally {
-      setDrawerBusy(false)
-    }
-  }, [revokePillarId, mintedPillar])
+  const handleRevokePillar = useCallback(
+    async (pillarId: string, pillarLabel: string) => {
+      const clean = pillarId.trim()
+      if (!clean) return
+      setDrawerBusy(true)
+      setActionBanner(null)
+      try {
+        await bridge().daemon.write(blackboardPillarRevokePath(clean), undefined, 'DELETE')
+        setActionBanner({ ok: true, text: `Revoked pillar "${pillarLabel}" (${clean}).` })
+        await loadPillars()
+      } catch (e) {
+        setActionBanner({ ok: false, text: classifyBlackboardError(e).message })
+      } finally {
+        setDrawerBusy(false)
+      }
+    },
+    [loadPillars]
+  )
 
   if (authErr) return <NotAuthorized what="Blackboard" />
 
@@ -285,8 +287,15 @@ export function BlackboardPanel() {
         <button style={btn(!board, drawer === 'amend' ? 'primary' : 'default')} disabled={!board} onClick={() => setDrawer(drawer === 'amend' ? 'none' : 'amend')}>
           Amend roadmap…
         </button>
-        <button style={btn(false, drawer === 'pillars' ? 'primary' : 'default')} onClick={() => setDrawer(drawer === 'pillars' ? 'none' : 'pillars')}>
-          Pillars…
+        <button
+          style={btn(false, drawer === 'pillars' ? 'primary' : 'default')}
+          onClick={() => {
+            const next = drawer === 'pillars' ? 'none' : 'pillars'
+            setDrawer(next)
+            if (next === 'pillars') void loadPillars()
+          }}
+        >
+          Pillar status…
         </button>
       </div>
 
@@ -411,35 +420,65 @@ export function BlackboardPanel() {
           </div>
         ) : null}
 
-        {/* Owner Pillar Credentials Drawer */}
+        {/* Owner Pillar Status & Revocation Drawer */}
         {drawer === 'pillars' ? (
           <div style={card}>
-            <strong style={{ fontSize: 13, color: 'var(--c-text)' }}>D22-Scoped Blackboard Pillar Credentials</strong>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'end', flexWrap: 'wrap' }}>
-              <label style={{ ...labelStyle, flex: 1, minWidth: 200 }}>
-                Pillar name
-                <input value={pillarName} onChange={(e) => setPillarName(e.target.value)} style={monoField} />
-              </label>
-              <button style={btn(drawerBusy, 'primary')} disabled={drawerBusy} onClick={() => void handleMintPillar()}>
-                Mint D22 token
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <strong style={{ fontSize: 13, color: 'var(--c-text)' }}>Blackboard Pillar Status</strong>
+              <button style={btn(pillarsLoading)} disabled={pillarsLoading} onClick={() => void loadPillars()}>
+                {pillarsLoading ? 'Refreshing…' : 'Refresh'}
               </button>
             </div>
-            {mintedPillar ? (
-              <div style={{ padding: 10, borderRadius: 6, border: '1px solid var(--c-ok)', background: 'var(--c-ok-soft)', color: 'var(--c-ok-text)', fontSize: 12, fontFamily: MONO, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <div>Minted pillar `{mintedPillar.name}` (id: {mintedPillar.id}, scope: {mintedPillar.platform})</div>
-                <div style={{ wordBreak: 'break-all' }}>token: {mintedPillar.token}</div>
-                <div>Store in a `0600` file (`PROMETHEUS_BLACKBOARD_TOKEN_FILE`) — shown once.</div>
+            <div style={{ fontSize: 12, color: 'var(--c-text-dim)', lineHeight: 1.5 }}>
+              Pillar credentials are minted and delivered exclusively by Prometheus&apos;s launcher via a private
+              <span style={{ fontFamily: MONO }}> 0600 </span>
+              scratch file (never displayed or stored by hand) and revoked automatically on stop, restart, and Pause.
+            </div>
+            {pillars.length === 0 ? (
+              <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
+                No Blackboard pillar is currently active or enrolled on this Prometheus.
               </div>
-            ) : null}
-            <div style={{ display: 'flex', gap: 8, alignItems: 'end', flexWrap: 'wrap' }}>
-              <label style={{ ...labelStyle, flex: 1, minWidth: 200 }}>
-                Revoke pillar ID
-                <input value={revokePillarId} onChange={(e) => setRevokePillarId(e.target.value)} placeholder="pillar-id" style={monoField} />
-              </label>
-              <button style={btn(drawerBusy || !revokePillarId.trim(), 'danger')} disabled={drawerBusy || !revokePillarId.trim()} onClick={() => void handleRevokePillar()}>
-                Revoke credential
-              </button>
-            </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {pillars.map((p) => {
+                  const revoked = Boolean(p.revoked_at)
+                  return (
+                    <div
+                      key={p.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        padding: '8px 10px',
+                        borderRadius: 6,
+                        border: '1px solid var(--c-border)',
+                        background: 'var(--c-raise)',
+                        flexWrap: 'wrap'
+                      }}
+                    >
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--c-text)' }}>{p.name}</span>
+                          <span style={badge(revoked ? 'warn' : 'ok')}>{revoked ? 'Revoked' : 'Active'}</span>
+                        </div>
+                        <div style={{ fontSize: 11, fontFamily: MONO, color: 'var(--c-text-dim)' }}>
+                          id: {p.id}
+                          {p.last_seen_at ? ` · last seen: ${String(p.last_seen_at)}` : ''}
+                        </div>
+                      </div>
+                      <button
+                        style={btn(drawerBusy || revoked, 'danger')}
+                        disabled={drawerBusy || revoked}
+                        onClick={() => void handleRevokePillar(p.id, p.name)}
+                      >
+                        {revoked ? 'Revoked' : 'Revoke'}
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
           </div>
         ) : null}
 

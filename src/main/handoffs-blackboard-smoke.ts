@@ -4,6 +4,7 @@
  *
  * Run: npm run build && npm run smoke:handoffs-blackboard
  */
+import { readFileSync } from 'node:fs'
 import { fmtUnifiedDiffSummary, splitUnifiedDiffLines, unifiedDiffPath } from '@shared/checkpoints'
 import {
   buildCreateDraftBody,
@@ -17,8 +18,10 @@ import {
 import {
   acceptanceCommandOf,
   blackboardBoardPath,
+  blackboardPillarRevokePath,
   buildMissionCreateBody,
   classifyBlackboardError,
+  extractBlackboardPillars,
   itemStatusLabel,
   itemStatusTone,
   parseAgentAllowlist,
@@ -149,6 +152,30 @@ console.log('\n[handoffs-blackboard-smoke] === 3. Phase 2 Blackboard B3 Overlay 
   assert(classifyBlackboardError(new Error('HTTP 403: GET /api/blackboard/board — {"error":"blackboard_routes_disabled"}')).kind === 'disabled', 'classifies blackboard_routes_disabled calmly')
   assert(classifyBlackboardError(new Error('HTTP 409: POST /api/blackboard/run — {"error":"roadmap_pin_mismatch"}')).kind === 'pin-mismatch', 'classifies roadmap_pin_mismatch')
   assert(classifyBlackboardError(new Error('HTTP 403: POST /api/blackboard/run — {"error":"blackboard_policy_refused"}')).kind === 'policy-refused', 'classifies blackboard_policy_refused')
+
+  const pillars = extractBlackboardPillars([
+    { id: 'phone-1', name: 'Phone', platform: 'ios', revoked_at: null },
+    { id: 'pil-old', name: 'Old Coord', platform: 'pillar:blackboard', revoked_at: '2026-12-01T00:00:00Z' },
+    { id: 'pil-live', name: 'Live Coord', platform: 'pillar:blackboard', last_seen_at: '2026-12-07T18:00:00Z', revoked_at: null }
+  ])
+  assert(
+    pillars.length === 2 &&
+      pillars[0].id === 'pil-live' &&
+      !pillars[0].revoked_at &&
+      pillars[1].id === 'pil-old' &&
+      Boolean(pillars[1].revoked_at) &&
+      !('token' in (pillars[0] as unknown as Record<string, unknown>)),
+    'extractBlackboardPillars filters pillar:blackboard rows, sorts active first, and never carries tokens'
+  )
+  assert(blackboardPillarRevokePath('pil-live') === '/api/blackboard/pillars/pil-live', 'blackboardPillarRevokePath builds revoke URL')
+
+  const panelSrc = readFileSync('src/renderer/src/components/BlackboardPanel.tsx', 'utf8')
+  assert(
+    !panelSrc.includes('Mint D22 token') &&
+      !panelSrc.includes('PROMETHEUS_BLACKBOARD_TOKEN_FILE') &&
+      !panelSrc.includes("'/api/blackboard/pillars'"),
+    'BlackboardPanel never mints or displays pillar tokens (launcher delivers 0600 scratch file only)'
+  )
 }
 
 console.log('\n[handoffs-blackboard-smoke] === 4. Owner-only & Coding surface placement ===')

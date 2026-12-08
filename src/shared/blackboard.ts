@@ -7,8 +7,9 @@
 // - Every status shown in the B3 overlay is computed by Prometheus open code from git refs +
 //   post-merge acceptance results (never a mutable status column).
 // - Owner-only actions: create mission (with optional allowed_acp_agents + project_id), amend
-//   roadmap (re-pins canonical SHA-256 while keeping mission.md immutable), and mint/revoke
-//   D22-scoped pillar tokens.
+//   roadmap (re-pins canonical SHA-256 while keeping mission.md immutable), and inspect/revoke
+//   D22-scoped pillar credentials (tokens are minted and delivered exclusively by the launcher's
+//   0600 scratch file — never displayed or stored by hand).
 
 import { daemonErrorSentence, httpStatusFromError } from './daemon-api'
 
@@ -113,13 +114,46 @@ export interface BlackboardBoardResponseDTO {
   board?: BlackboardOverlayDTO
 }
 
-export interface BlackboardPillarCreatedDTO {
-  pillar?: {
-    id: string
-    name: string
-    platform: string
-    token: string
+export const BLACKBOARD_PILLAR_PLATFORM = 'pillar:blackboard'
+
+export interface BlackboardPillarStatusDTO {
+  id: string
+  name: string
+  platform: string
+  created_at?: string | number | null
+  last_seen_at?: string | number | null
+  revoked_at?: string | number | null
+}
+
+/** Extract D22 Blackboard pillar credentials from GET /api/devices (active first, never includes any token). */
+export function extractBlackboardPillars(devicesRaw: unknown): BlackboardPillarStatusDTO[] {
+  if (!Array.isArray(devicesRaw)) return []
+  const out: BlackboardPillarStatusDTO[] = []
+  for (const row of devicesRaw) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) continue
+    const r = row as Record<string, unknown>
+    if (r.platform !== BLACKBOARD_PILLAR_PLATFORM) continue
+    const id = typeof r.id === 'string' ? r.id.trim() : ''
+    if (!id) continue
+    out.push({
+      id,
+      name: typeof r.name === 'string' && r.name.trim() ? r.name : id,
+      platform: BLACKBOARD_PILLAR_PLATFORM,
+      created_at: typeof r.created_at === 'string' || typeof r.created_at === 'number' ? r.created_at : null,
+      last_seen_at: typeof r.last_seen_at === 'string' || typeof r.last_seen_at === 'number' ? r.last_seen_at : null,
+      revoked_at: typeof r.revoked_at === 'string' || typeof r.revoked_at === 'number' ? r.revoked_at : null
+    })
   }
+  return out.sort((a, b) => {
+    const aRev = a.revoked_at ? 1 : 0
+    const bRev = b.revoked_at ? 1 : 0
+    if (aRev !== bRev) return aRev - bRev
+    return a.name.localeCompare(b.name)
+  })
+}
+
+export function blackboardPillarRevokePath(pillarId: string): string {
+  return `/api/blackboard/pillars/${encodeURIComponent(pillarId.trim())}`
 }
 
 export interface BlackboardOverlaySummary {
