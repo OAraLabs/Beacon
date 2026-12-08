@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { asList, isAuthError } from '@shared/daemon-api'
 import {
   buildCreateDraftBody,
@@ -33,7 +33,7 @@ interface ChatProjectChoice {
   folder?: string
 }
 
-const panel: CSSProperties = { flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }
+const panel: CSSProperties = { position: 'relative', flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }
 const head: CSSProperties = { padding: '10px 16px', borderBottom: '1px solid var(--c-line)', background: 'var(--c-raise)', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }
 const bodyWrap: CSSProperties = { flex: 1, overflow: 'auto', padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }
 const card: CSSProperties = { border: '1px solid var(--c-line)', borderRadius: 8, padding: 14, background: 'var(--c-raise)', display: 'flex', flexDirection: 'column', gap: 10 }
@@ -145,24 +145,34 @@ export function HandoffsPanel() {
     return () => clearInterval(t)
   }, [hasRunning])
 
+  const egressReqRef = useRef(0)
+
   const loadEgress = useCallback(async (pid: string) => {
+    const reqId = ++egressReqRef.current
     const clean = pid.trim()
     if (!clean) {
       setEgress(null)
       setEgressErr(null)
+      setEgressBusy(false)
       return
     }
     setEgressBusy(true)
     setEgressErr(null)
     try {
       const st = (await bridge().daemon.get(`/api/handoffs/egress/${encodeURIComponent(clean)}`)) as ProjectEgressDTO
+      if (reqId !== egressReqRef.current) return
       setEgress(st)
       if (st.folder) setCwd((prev) => prev || st.folder || '')
     } catch (e) {
+      if (reqId !== egressReqRef.current) return
+      if (isAuthError(e)) {
+        setAuthErr(true)
+        return
+      }
       setEgress(null)
       setEgressErr(handoffErrorLine(e))
     } finally {
-      setEgressBusy(false)
+      if (reqId === egressReqRef.current) setEgressBusy(false)
     }
   }, [])
 
@@ -170,6 +180,7 @@ export function HandoffsPanel() {
     async (allowExternal: boolean) => {
       const clean = projectId.trim()
       if (!clean) return
+      if (allowExternal && (egress?.restricted || !cwd.trim())) return
       setEgressBusy(true)
       setEgressErr(null)
       setConfirmEnableEgress(false)
@@ -179,12 +190,16 @@ export function HandoffsPanel() {
         const st = (await bridge().daemon.write(`/api/handoffs/egress/${encodeURIComponent(clean)}`, payload, 'PUT')) as ProjectEgressDTO
         setEgress(st)
       } catch (e) {
+        if (isAuthError(e)) {
+          setAuthErr(true)
+          return
+        }
         setEgressErr(handoffErrorLine(e))
       } finally {
         setEgressBusy(false)
       }
     },
-    [projectId, cwd]
+    [projectId, cwd, egress]
   )
 
   const compileDraft = useCallback(async () => {
@@ -222,7 +237,7 @@ export function HandoffsPanel() {
     try {
       const updated = (await bridge().daemon.write(
         `/api/handoffs/${encodeURIComponent(rec.id)}/send`,
-        { brief_sha256: rec.brief_sha256 },
+        { brief_sha256: (rec.brief_sha256 ?? '').trim() },
         'POST'
       )) as HandoffRecordDTO
       setHandoffs((prev) => prev.map((h) => (h.id === updated.id ? updated : h)))
@@ -354,7 +369,9 @@ export function HandoffsPanel() {
                   style={btn(false)}
                   onClick={() => {
                     setProjectId(p.id)
-                    if (p.folder) setCwd(p.folder)
+                    setEgress(null)
+                    setConfirmEnableEgress(false)
+                    setCwd(p.folder ?? '')
                     void loadEgress(p.id)
                   }}
                 >

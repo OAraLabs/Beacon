@@ -11,7 +11,6 @@ import {
   extractBlackboardPillars,
   itemStatusLabel,
   itemStatusTone,
-  parseAgentAllowlist,
   summarizeOverlay,
   type BlackboardBoardResponseDTO,
   type BlackboardEscalationDTO,
@@ -229,8 +228,6 @@ export function BlackboardPanel() {
         repo: repo.trim(),
         roadmap_md: amendRoadmapMd
       }
-      if (newAllowedAgents.trim()) body.allowed_acp_agents = parseAgentAllowlist(newAllowedAgents)
-      if (newProjectId.trim()) body.project_id = newProjectId.trim()
       const res = (await bridge().daemon.write(
         `/api/blackboard/missions/${encodeURIComponent(missionId.trim())}/amend`,
         body,
@@ -247,7 +244,7 @@ export function BlackboardPanel() {
     } finally {
       setDrawerBusy(false)
     }
-  }, [repo, missionId, amendRoadmapMd, newAllowedAgents, newProjectId, loadBoard])
+  }, [repo, missionId, amendRoadmapMd, loadBoard])
 
   const handleRevokePillar = useCallback(
     async (pillarId: string, pillarLabel: string) => {
@@ -452,7 +449,7 @@ export function BlackboardPanel() {
                         gap: 10,
                         padding: '8px 10px',
                         borderRadius: 6,
-                        border: '1px solid var(--c-border)',
+                        border: '1px solid var(--c-line)',
                         background: 'var(--c-raise)',
                         flexWrap: 'wrap'
                       }}

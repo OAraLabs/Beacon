@@ -176,6 +176,13 @@ console.log('\n[handoffs-blackboard-smoke] === 3. Phase 2 Blackboard B3 Overlay 
       !panelSrc.includes("'/api/blackboard/pillars'"),
     'BlackboardPanel never mints or displays pillar tokens (launcher delivers 0600 scratch file only)'
   )
+  const amendBlock = panelSrc.slice(panelSrc.indexOf('handleAmendRoadmap'), panelSrc.indexOf('handleRevokePillar'))
+  assert(
+    amendBlock.includes('roadmap_md: amendRoadmapMd') &&
+      !amendBlock.includes('newAllowedAgents') &&
+      !amendBlock.includes('newProjectId'),
+    'handleAmendRoadmap amends roadmap_md only without leaking hidden create-mission policy state'
+  )
 }
 
 console.log('\n[handoffs-blackboard-smoke] === 4. Owner-only & Coding surface placement ===')
