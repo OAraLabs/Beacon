@@ -126,7 +126,7 @@ console.log('2. the everyday rail')
 
 console.log('3. what each mode shows, and where a put-away view sends you')
 {
-  const hidden: ViewId[] = ['coding', 'loop-manager', 'handoffs', 'blackboard', 'board', 'checkpoints', 'skills', 'integrations', 'activity', 'toolfeed', 'status', 'gym']
+  const hidden: ViewId[] = ['coding', 'loop-manager', 'handoffs', 'blackboard', 'board', 'checkpoints', 'skills', 'integrations', 'activity', 'toolfeed', 'status', 'gym', 'bots']
   for (const v of hidden) {
     check(!viewVisible(v, 'everyday') && viewVisible(v, 'full'), `${v} is put away in everyday mode and there in full`)
     check(viewInMode(v, 'everyday') === 'mission' && viewInMode(v, 'full') === v, `asking for ${v} in everyday mode shows the home`)

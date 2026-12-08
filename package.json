@@ -182,6 +182,7 @@
     "smoke:session-pins": "ELECTRON_RUN_AS_NODE=1 electron out/main/session-pins-smoke.js",
     "smoke:provenance": "ELECTRON_RUN_AS_NODE=1 electron out/main/provenance-smoke.js",
     "smoke:workers": "ELECTRON_RUN_AS_NODE=1 electron out/main/workers-smoke.js",
+    "smoke:bots": "ELECTRON_RUN_AS_NODE=1 electron out/main/bots-smoke.js",
     "smoke:retire-optimistic": "ELECTRON_RUN_AS_NODE=1 electron out/main/retire-optimistic-smoke.js",
     "smoke:context-meter": "node scripts/context-meter-smoke.mjs",
     "smoke:drafts": "node scripts/drafts-smoke.mjs",

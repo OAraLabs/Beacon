@@ -15,6 +15,7 @@ export type ViewId =
   | 'toolfeed'
   | 'status'
   | 'gym'
+  | 'bots'
   | 'sessions'
   | 'board'
   | 'files'
@@ -42,6 +43,7 @@ export const NAV_VIEWS: NavView[] = [
   { id: 'toolfeed', label: 'Tool Feed' },
   { id: 'status', label: 'Status' },
   { id: 'gym', label: 'Gym' }, // a fine-tuning gym's status, read-only (@shared/gym)
+  { id: 'bots', label: 'Bots' }, // declarative bots roster, daily spend, and bot-scoped grants (@shared/bots)
   { id: 'sessions', label: 'Sessions' },
   { id: 'board', label: 'Board' },
   { id: 'files', label: 'Files' },
@@ -136,8 +138,8 @@ export const NAV_TREE: NavEntry[] = [
   // what you have queued, and at the tail of a nine-pill row they were the two nobody found.
   // Devices left for Config (a setting, not a place); Integrations stayed, so this is 8 pills.
   { kind: 'group', group: { id: 'grp:workspace', label: 'Workspace', children: ['files', 'artifacts', 'board', 'documents', 'wiki', 'checkpoints', 'skills', 'integrations'] } },
-  // "What's happening": Live · Tool Feed · Status · Gym.
-  { kind: 'group', group: { id: 'grp:activity', label: 'Activity', children: ['activity', 'toolfeed', 'status', 'gym'] } },
+  // "What's happening": Live · Tool Feed · Status · Gym · Bots.
+  { kind: 'group', group: { id: 'grp:activity', label: 'Activity', children: ['activity', 'toolfeed', 'status', 'gym', 'bots'] } },
   // Config is a destination, not a group — it navigates directly.
   { kind: 'view', id: 'config' }
 ]
