@@ -152,7 +152,7 @@ export function fitSessionListWidth(desired: number, viewport: number, dock = 0,
  * one place that opens a pane somewhere you were not. Every other surface still routes to chat,
  * because there is nothing there to sit beside.
  */
-export const DOCK_VIEWS: readonly string[] = ['chat', 'coding', 'loop-manager']
+export const DOCK_VIEWS: readonly string[] = ['chat', 'coding', 'loop-manager', 'handoffs', 'blackboard']
 export function canDock(view: string): boolean {
   return DOCK_VIEWS.includes(view)
 }

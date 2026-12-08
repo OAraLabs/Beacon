@@ -99,9 +99,9 @@ console.log('[smoke] === side panel: toggle semantics ===')
   assert(new Set(reps.flatMap((r) => panesSharingWidth(r))).size === PANEL_PANES.length, 'and those reads between them cover EVERY pane — none starts at its default forever')
   // 2026-09-03: the dock may sit beside a coding run too. Being thrown back to the chat to get a
   // shell is the same "control here, pane over there" defect R3 names about the rail.
-  assert(canDock('chat') && canDock('coding') && canDock('loop-manager'), 'the dock opens beside the thread AND a coding run')
+  assert(canDock('chat') && canDock('coding') && canDock('loop-manager') && canDock('handoffs') && canDock('blackboard'), 'the dock opens beside the thread AND every coding surface view')
   assert(!canDock('mission') && !canDock('config') && !canDock('files'), 'every other surface still routes to the chat — there is nothing there to sit beside')
-  assert(DOCK_VIEWS.length === 3, 'exactly three dockable surfaces (adding one is a decision, not a default)')
+  assert(DOCK_VIEWS.length === 5, 'exactly five dockable surfaces (chat + four Coding surface views)')
   assert(showSessions('coding', b) === false && showSessions('coding', closed) === false, 'the session list is a CHAT thing — a coding run never grows one')
   // R3's REASON is "the thread keeps its reading width", so the collapse is conditional on there
   // actually being a squeeze. Wide window: the list stays. Narrow: it yields. No measurement

@@ -18,10 +18,13 @@ import {
   fmtCheckpointLabel,
   fmtCheckpointStats,
   fmtCheckpointTime,
+  fmtUnifiedDiffSummary,
   restoreBody,
   restorePlan,
   restorePlanSentence,
   sortCheckpoints,
+  splitUnifiedDiffLines,
+  unifiedDiffPath,
   workspaceCandidates,
   type BoundaryEffect,
   type CheckpointDetailDTO,
@@ -30,6 +33,9 @@ import {
   type CheckpointsUnavailable,
   type RestoreResultDTO,
   type SessionWorkspaceDTO,
+  type UnifiedDiffDTO,
+  type UnifiedDiffFileDTO,
+  type UnifiedDiffLineKind,
   type WorkspaceWriteDTO
 } from '@shared/checkpoints'
 import { parseForkOrigin } from '@shared/session-fork'
@@ -173,6 +179,18 @@ async function fetchDetail(sessionId: string, cid: string): Promise<CheckpointDe
   return (await bridge().daemon.get(`/api/sessions/${encodeURIComponent(sessionId)}/checkpoints/${encodeURIComponent(cid)}`)) as CheckpointDetailDTO
 }
 
+async function fetchUnifiedDiff(sessionId: string, fromCid: string, toCid?: string | null): Promise<UnifiedDiffDTO> {
+  return (await bridge().daemon.get(unifiedDiffPath(sessionId, fromCid, toCid))) as UnifiedDiffDTO
+}
+
+function diffLineStyle(kind: UnifiedDiffLineKind): CSSProperties {
+  if (kind === 'add') return { color: 'var(--c-ok-text)', background: 'var(--c-ok-soft)' }
+  if (kind === 'del') return { color: 'var(--c-err-text)', background: 'var(--c-err-soft)' }
+  if (kind === 'hunk') return { color: 'var(--c-arc)' }
+  if (kind === 'meta') return { color: 'var(--c-text-dim)' }
+  return { color: 'var(--c-text)' }
+}
+
 async function postRestore(sessionId: string, cid: string, dryRun: boolean): Promise<RestoreResultDTO> {
   return (await bridge().daemon.write(
     `/api/sessions/${encodeURIComponent(sessionId)}/checkpoints/${encodeURIComponent(cid)}/restore`,
@@ -246,6 +264,10 @@ export function CheckpointsPanel({ sessions, active }: { sessions: SessionSummar
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [outcome, setOutcome] = useState<{ text: string; ok: boolean } | null>(null)
+  const [diffTarget, setDiffTarget] = useState<string>('') // '' = live workspace, or another checkpoint id
+  const [unifiedDiff, setUnifiedDiff] = useState<UnifiedDiffDTO | null>(null)
+  const [diffBusy, setDiffBusy] = useState(false)
+  const [diffErr, setDiffErr] = useState<string | null>(null)
   const [nonce, setNonce] = useState(0)
   // The folder can also be changed from the conversation's header (WorkFolderChip): read again
   // when it says so for the conversation this panel is showing.
@@ -288,6 +310,9 @@ export function CheckpointsPanel({ sessions, active }: { sessions: SessionSummar
     setPlan(null)
     setPlanErr(null)
     setConfirming(false)
+    setDiffTarget('')
+    setUnifiedDiff(null)
+    setDiffErr(null)
     // `workspace` MUST be cleared here. It was the one piece of state this effect did not reset,
     // so between sessions the strip kept showing the previous session's bound path — and offered
     // Clear… against it. The write would have gone to the right session with the wrong sentence on
@@ -344,11 +369,27 @@ export function CheckpointsPanel({ sessions, active }: { sessions: SessionSummar
       setPlanErr(null)
       setOutcome(null)
       setConfirming(false)
+      setDiffTarget('')
+      setUnifiedDiff(null)
+      setDiffErr(null)
       void fetchDetail(active, cid)
         .then(setDetail)
         .catch((e) => setPlanErr(errText(e)))
     },
     [active]
+  )
+
+  const loadUnifiedDiff = useCallback(
+    (targetCid: string = diffTarget) => {
+      if (!selected) return
+      setDiffBusy(true)
+      setDiffErr(null)
+      void fetchUnifiedDiff(active, selected, targetCid || null)
+        .then(setUnifiedDiff)
+        .catch((e) => setDiffErr(refusalText(e)))
+        .finally(() => setDiffBusy(false))
+    },
+    [active, selected, diffTarget]
   )
 
   const preview = useCallback(() => {
@@ -688,8 +729,73 @@ export function CheckpointsPanel({ sessions, active }: { sessions: SessionSummar
             <button style={btn(busy || !dryPlan || dryPlan.noop, true)} disabled={busy || !dryPlan || dryPlan.noop} onClick={() => setConfirming(true)}>
               Restore…
             </button>
+            <select
+              aria-label="Compare checkpoint against"
+              value={diffTarget}
+              onChange={(e) => {
+                const next = e.target.value
+                setDiffTarget(next)
+                setUnifiedDiff(null)
+                setDiffErr(null)
+              }}
+              style={{ fontSize: 12, padding: '5px 8px', borderRadius: 4, border: '1px solid var(--c-line)', background: 'var(--c-void)', color: 'var(--c-text)', fontFamily: MONO }}
+            >
+              <option value="">vs live workspace</option>
+              {rows
+                .filter((r) => r.id !== selected)
+                .map((r) => (
+                  <option key={r.id} value={r.id}>
+                    vs {r.id.slice(0, 8)} ({fmtCheckpointTime(r)})
+                  </option>
+                ))}
+            </select>
+            <button style={btn(diffBusy)} disabled={diffBusy} onClick={() => loadUnifiedDiff(diffTarget)}>
+              {diffBusy ? 'Diffing…' : 'Turn diff'}
+            </button>
             {!dryPlan ? <span style={{ fontSize: 12, color: 'var(--c-text-faint)' }}>Preview first — the daemon computes what would change.</span> : null}
           </div>
+          {diffErr ? <div style={{ ...err, padding: 0 }}>{diffErr}</div> : null}
+          {unifiedDiff ? (
+            <div style={{ border: '1px solid var(--c-line)', borderRadius: 6, padding: 10, background: 'var(--c-base)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontSize: 12, fontFamily: MONO, color: 'var(--c-text-dim)' }}>{fmtUnifiedDiffSummary(unifiedDiff)}</div>
+              {unifiedDiff.source === 'git_diff_fallback' ? (
+                <div style={{ fontSize: 12, color: 'var(--c-err-text)', background: 'var(--c-err-soft)', padding: '6px 8px', borderRadius: 4 }}>
+                  Checkpoint size cap was exceeded — showing read-only git diff fallback so uncaptured edits stay visible.
+                </div>
+              ) : null}
+              {asList<UnifiedDiffFileDTO>(unifiedDiff.files).map((f) => (
+                <div key={f.path} style={{ border: '1px solid var(--c-line)', borderRadius: 4, overflow: 'hidden' }}>
+                  <div style={{ padding: '4px 8px', background: 'var(--c-raise)', fontSize: 12, fontFamily: MONO, display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                    <span style={{ color: 'var(--c-text)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      [{f.status}] {f.path}
+                    </span>
+                    <span style={{ color: 'var(--c-text-dim)', flexShrink: 0 }}>
+                      {f.binary ? 'binary' : `+${f.additions ?? 0} / -${f.deletions ?? 0}`}
+                      {f.truncated ? ' (truncated)' : ''}
+                    </span>
+                  </div>
+                  {f.hunks ? (
+                    <pre style={{ margin: 0, padding: '6px 8px', fontFamily: MONO, fontSize: 11, maxHeight: 220, overflow: 'auto', background: 'var(--c-void)' }}>
+                      {splitUnifiedDiffLines(f.hunks).map((ln, idx) => (
+                        <div key={idx} style={diffLineStyle(ln.kind)}>
+                          {ln.text || ' '}
+                        </div>
+                      ))}
+                    </pre>
+                  ) : null}
+                </div>
+              ))}
+              {unifiedDiff.git_diff ? (
+                <pre style={{ margin: 0, padding: '6px 8px', fontFamily: MONO, fontSize: 11, maxHeight: 220, overflow: 'auto', background: 'var(--c-void)', border: '1px solid var(--c-line)', borderRadius: 4 }}>
+                  {splitUnifiedDiffLines(unifiedDiff.git_diff).map((ln, idx) => (
+                    <div key={idx} style={diffLineStyle(ln.kind)}>
+                      {ln.text || ' '}
+                    </div>
+                  ))}
+                </pre>
+              ) : null}
+            </div>
+          ) : null}
           {planErr ? <div style={{ ...err, padding: 0 }}>{planErr}</div> : null}
           {dryPlan ? <div style={{ fontSize: 13, color: 'var(--c-text)' }}>{restorePlanSentence(dryPlan, true)}</div> : null}
           {plan && !dryPlan?.noop ? (

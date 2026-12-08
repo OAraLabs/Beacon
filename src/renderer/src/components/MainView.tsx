@@ -79,6 +79,8 @@ import { CheckpointsPanel } from './CheckpointsPanel'
 import { DocumentsPanel } from './DocumentsPanel'
 import { CodingPanel } from './CodingPanel'
 import { LoopManagerPanel } from './LoopManagerPanel'
+import { HandoffsPanel } from './HandoffsPanel'
+import { BlackboardPanel } from './BlackboardPanel'
 import { IntegrationsPanel } from './IntegrationsPanel'
 import { BoardPanel } from './BoardPanel'
 import { SkillsPanel } from './SkillsPanel'
@@ -2358,7 +2360,7 @@ export function MainView() {
               {/* An approved device (not the owner): a view that reads only the owner's routes is the note instead, and never mounts,
                   so nothing is asked that Prometheus would refuse (the 0.4.5 sweep, S1–S9). Coding keeps its own surface. Until main has
                   said which (the page's first moments), such a view waits rather than asks. */}
-              {ownerGate && view !== 'coding' && view !== 'loop-manager' ? (
+              {ownerGate && view !== 'coding' && view !== 'loop-manager' && view !== 'handoffs' && view !== 'blackboard' ? (
             ownerGate === 'note' ? <OwnerOnlyNote area={view} /> : null
           ) : view === 'mission' && uiMode === 'everyday' ? (
             <TodayHome
@@ -2423,12 +2425,22 @@ export function MainView() {
             <CheckpointsPanel sessions={sessions} active={active ?? ''} />
           ) : view === 'documents' ? (
             <DocumentsPanel />
-          ) : view === 'coding' || view === 'loop-manager' ? (
+          ) : view === 'coding' || view === 'loop-manager' || view === 'handoffs' || view === 'blackboard' ? (
             // The Coding surface draws its own second level as a left column and carries the
             // dock's Terminal/Browser beside the run (see CodingSurface).
             <div className="coding-with-dock">
               <CodingSurface view={view} onSelect={setView} dockPane={panelShowing ? panel.pane : null} onToggleDock={togglePane}>
-                {ownerGate === 'note' ? <OwnerOnlyNote area={view} /> : ownerGate === 'wait' ? null : view === 'coding' ? <CodingPanel /> : <LoopManagerPanel />}
+                {ownerGate === 'note' ? (
+                  <OwnerOnlyNote area={view} />
+                ) : ownerGate === 'wait' ? null : view === 'coding' ? (
+                  <CodingPanel />
+                ) : view === 'loop-manager' ? (
+                  <LoopManagerPanel />
+                ) : view === 'handoffs' ? (
+                  <HandoffsPanel />
+                ) : (
+                  <BlackboardPanel />
+                )}
               </CodingSurface>
               {panelShowing ? (
                 <SidePanel

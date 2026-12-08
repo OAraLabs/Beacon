@@ -24,6 +24,8 @@ export type ViewId =
   | 'documents'
   | 'coding'
   | 'loop-manager'
+  | 'handoffs'
+  | 'blackboard'
   | 'integrations'
   | 'skills'
   | 'config'
@@ -49,6 +51,8 @@ export const NAV_VIEWS: NavView[] = [
   { id: 'documents', label: 'Documents' }, // Documents Editor — confined disk-backed read/save/edit (/api/documents)
   { id: 'coding', label: 'Run' }, // IA: relabeled from "Coding" so the leaf ≠ its parent group "Coding"
   { id: 'loop-manager', label: 'Loop Manager' }, // PM cockpit OVER coding mode — multi-project board
+  { id: 'handoffs', label: 'Handoffs' }, // Phase 1 outside-agent handoffs + per-project egress + brief preview (#1015)
+  { id: 'blackboard', label: 'Blackboard' }, // Phase 2 B3 mission board overlay + owner actions (#1023/#1024)
   { id: 'integrations', label: 'Integrations' }, // generic control-surface contract v1 (Sprint 3)
   { id: 'skills', label: 'Skills' }, // GEPA skill-draft review (Gap 4) — accept/reject the agent's proposed skills
   { id: 'config', label: 'Config' }
@@ -126,7 +130,7 @@ export const NAV_TREE: NavEntry[] = [
   { kind: 'group', group: { id: 'grp:conversations', label: 'Chats', children: ['chat', 'sessions'] } },
   // "Run" (single-run) and Loop Manager are the same /api/code engine at two altitudes, so they
   // read as a drill-down rather than two tabs — hence layout 'column' (2026-09-03).
-  { kind: 'group', group: { id: 'grp:coding', label: 'Coding', children: ['coding', 'loop-manager'], layout: 'column' } },
+  { kind: 'group', group: { id: 'grp:coding', label: 'Coding', children: ['coding', 'loop-manager', 'handoffs', 'blackboard'], layout: 'column' } },
   // Things you manage. Board lives here (NOT under Coding): it dispatches stories to chat sessions.
   // Artifacts and Board moved up behind Files (2026-09-03): they are what the agent produced and
   // what you have queued, and at the tail of a nine-pill row they were the two nobody found.
