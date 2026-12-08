@@ -72,6 +72,7 @@ import { ToolCallFeed } from './ToolCallFeed'
 import { ActivityFeed } from './ActivityFeed'
 import { StatusPanel } from './StatusPanel'
 import { GymPanel } from './GymPanel'
+import { BotsPanel } from './BotsPanel'
 import { SessionsPanel } from './SessionsPanel'
 import { ConfigPanel } from './ConfigPanel'
 import { FilesPanel } from './FilesPanel'
@@ -2393,6 +2394,8 @@ export function MainView() {
             <StatusPanel sessionId={active ?? ''} />
           ) : view === 'gym' ? (
             <GymPanel />
+          ) : view === 'bots' ? (
+            <BotsPanel />
           ) : view === 'sessions' ? (
             <SessionsPanel
               sessions={sessions}

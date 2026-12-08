@@ -57,7 +57,7 @@ assert(
 // (/api/sessions/{id}/checkpoints), Workspace › Skills (/api/learning/skill-drafts), Coding and Loop Manager (/api/code), Grants
 // (/api/approvals/grants) and Config › Config are the owner's too: on an approved device they showed "No artifacts yet", "No pending
 // skill drafts", "No remembered grants" and "{}", empty readings that are really refusals.
-const VIEWS = ['artifacts', 'blackboard', 'board', 'checkpoints', 'coding', 'documents', 'files', 'handoffs', 'loop-manager', 'skills', 'status', 'wiki']
+const VIEWS = ['artifacts', 'blackboard', 'board', 'bots', 'checkpoints', 'coding', 'documents', 'files', 'handoffs', 'loop-manager', 'skills', 'status', 'wiki']
 const TABS = ['config', 'connectors', 'cron', 'grants', 'memory', 'models', 'profiles', 'sentinel', 'skills', 'soul', 'telemetry', 'usage', 'wiki']
 assert(
   JSON.stringify([...OWNER_ONLY_VIEWS].sort()) === JSON.stringify(VIEWS) && JSON.stringify([...OWNER_ONLY_CONFIG_TABS].sort()) === JSON.stringify(TABS),

@@ -26,7 +26,7 @@ export function roleFromDevices(status: number, body: unknown): DeviceRole | nul
 /** The views (MainView) and Config tabs that read only owner routes: everything outside Prometheus's SCOPED_ALLOWED (its device, chat,
  *  its own sessions and their fork, events and activity, search, its own approvals). On an approved device each is the note instead,
  *  and never mounts, so nothing is asked that would be refused. */
-export const OWNER_ONLY_VIEWS: readonly string[] = ['artifacts', 'blackboard', 'board', 'checkpoints', 'coding', 'documents', 'files', 'handoffs', 'loop-manager', 'skills', 'status', 'wiki']
+export const OWNER_ONLY_VIEWS: readonly string[] = ['artifacts', 'blackboard', 'board', 'bots', 'checkpoints', 'coding', 'documents', 'files', 'handoffs', 'loop-manager', 'skills', 'status', 'wiki']
 export const OWNER_ONLY_CONFIG_TABS: readonly string[] = [
   'config',
   'connectors',
@@ -61,6 +61,7 @@ const AREAS: Record<string, { name: string; what: string }> = {
   files: { name: 'Files', what: 'the files on that computer' },
   artifacts: { name: 'Artifacts', what: 'the files your assistant has made' },
   board: { name: 'The board', what: 'its projects and plans' },
+  bots: { name: 'Bots', what: 'your configured bots, their spend limits and permissions' },
   documents: { name: 'Documents', what: "your assistant's documents" },
   wiki: { name: 'The wiki', what: 'what your assistant has written down' },
   checkpoints: { name: 'Checkpoints', what: 'saved points in a conversation' },
