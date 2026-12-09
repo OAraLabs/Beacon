@@ -321,7 +321,7 @@ export function ExecApprovalCard({
           <path d="M12 17h.01" />
         </svg>
         <span style={{ fontSize: 11.5, color: 'var(--lapis-text)' }}>
-          {worker ? worker.title : 'Permission needed'}
+          {worker ? worker.title : approval.botId ? `Bot ${approval.botId} needs permission` : 'Permission needed'}
           {worker?.where ? <span style={{ color: 'var(--ink3)' }}> · {worker.where}</span> : null}
         </span>
         {/* The TOOL, not a re-worded "scope". `extents` describes what each verb WOULD grant if

@@ -75,6 +75,8 @@ export interface RawApprovalPush {
   card?: unknown
   /** A worker's request (Prometheus #720): the worker's task id, its conversation, once-only. */
   worker_task_id?: unknown
+  /** A Bot run's request (WP-X.48): which bot asked, so NEEDS YOU labels it clearly. */
+  bot_id?: unknown
   session_id?: unknown
   once_only?: unknown
 }
@@ -124,6 +126,7 @@ export function rawToApproval(raw: RawApprovalPush): ApprovalRequest | null {
     // not say (and for a value that is neither). What that means is `answeredInApp`'s to decide.
     critical: raw.critical === true ? true : raw.critical === false ? false : undefined,
     // Present only when usable, so every other request stays byte-identical.
+    ...(typeof raw.bot_id === 'string' && raw.bot_id.trim() ? { botId: raw.bot_id.trim() } : {}),
     ...(home ? { home } : {}),
     ...(card ? { extensionClaim: card.claim } : {})
   }

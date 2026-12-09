@@ -1,4 +1,5 @@
 import { NOT_RESOLVED_CODE, NO_LONGER_ACTIVE, endingOf, readNotResolved } from '@shared/approval-refusal'
+import { isBotRunPath, isBotsApiPath, isBotsConfirmablePath } from '@shared/bots'
 import { MCP_SERVERS_PATH } from '@shared/connectors'
 import { isSlowSpeechPath } from '@shared/speech-route'
 import { originOf, sameOrigin } from '@shared/key-origin'
@@ -496,9 +497,20 @@ export class RestClient {
       // Defining a tool server makes Prometheus CONNECT to it before it answers, and it gives that
       // up to 30 seconds. Giving up at 8 would report a failure for a server that was then added.
       // A voice settings or engine change asks the voice box what it offers and pushes the change to it (an engine test too).
-      signal: AbortSignal.timeout(path.startsWith(MCP_SERVERS_PATH) ? 40_000 : isSlowSpeechPath(path) ? 30_000 : 8_000)
+      // Running a bot executes a full guarded agent turn (attended cap defaults to 600s).
+      signal: AbortSignal.timeout(path.startsWith(MCP_SERVERS_PATH) ? 40_000 : isSlowSpeechPath(path) ? 30_000 : isBotRunPath(path) ? 630_000 : 8_000)
     })
-    if (!res.ok) throw new Error(`HTTP ${res.status}: ${method} ${path} — ${await safeText(res)}`)
+    if (!res.ok) {
+      // Preserve full JSON bodies on /api/bots 409 confirm challenges (confirm_token + reasons)
+      // and validation refusals rather than slicing at safeText's 200-char limit.
+      const errBody =
+        res.status === 409 && isBotsConfirmablePath(path)
+          ? (await fullText(res)).slice(0, 8192)
+          : isBotsApiPath(path)
+            ? (await fullText(res)).slice(0, 1024)
+            : await safeText(res)
+      throw new Error(`HTTP ${res.status}: ${method} ${path} — ${errBody}`)
+    }
     if (res.status === 204) return null
     return res.json().catch(() => null)
   }

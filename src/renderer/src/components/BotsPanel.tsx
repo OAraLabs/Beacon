@@ -3,29 +3,51 @@ import { httpStatusFromError, isAuthError } from '@shared/daemon-api'
 import {
   BOTS_LIST_PATH,
   BOTS_RELOAD_PATH,
+  UNGROUPED_FILTER,
   botBudgetTone,
   botDetailPath,
+  botDisablePath,
+  botEnablePath,
+  botFormDraftFromSummary,
+  botGrantRunModePath,
   botGrantsPath,
+  botGroupsList,
+  botRunPath,
+  botSessionId,
   botSpendPct,
+  botTagsList,
+  emptyBotFormDraft,
   extraCriticalCount,
+  filterBots,
   fmtDeploymentBadge,
   fmtExposureBadge,
+  fmtGrantRunModeBadge,
   fmtMemoryBadge,
   fmtUsd,
+  fmtUsdPrecise,
+  groupBotsByGroup,
   isBotsRouteMissing,
+  parseBotConfirmChallenge,
   parseBotDetail,
+  parseBotErrorMessage,
+  parseBotGrantRunModeResult,
+  parseBotRunResult,
   parseBotsRoster,
+  type BotConfirmChallengeDTO,
+  type BotDeleteResultDTO,
   type BotDetailDTO,
+  type BotGrantDTO,
   type BotRevokeGrantsResultDTO,
+  type BotRunResultDTO,
   type BotSummaryDTO,
   type BotTone,
   type BotsRosterDTO
 } from '@shared/bots'
+import { BotEditorForm } from './BotEditorForm'
 import { NotAuthorized } from './NotAuthorized'
 
-// Activity › Bots: owner-only declarative Bots roster (WP-X.48 Phase 3).
-// Reads GET /api/bots, POST /api/bots/reload, GET /api/bots/{id}, DELETE /api/bots/{id}/grants.
-// Never mounts for scoped devices (gated by OWNER_ONLY_VIEWS in MainView).
+// Activity › Bots: owner-only declarative Bots management, organization, runner & grants UI (WP-X.48 Phase 3).
+// Calls strictly owner-only /api/bots* routes. Never mounts for scoped devices (gated by OWNER_ONLY_VIEWS in MainView).
 
 const pageStyle: CSSProperties = {
   flex: 1,
@@ -100,17 +122,99 @@ const monoStyle: CSSProperties = {
   fontSize: 12
 }
 
-function btnStyle(disabled: boolean, danger = false): CSSProperties {
+function btnStyle(disabled: boolean, variant: 'default' | 'primary' | 'danger' | 'warn' = 'default'): CSSProperties {
+  if (disabled) {
+    return {
+      fontSize: 12,
+      fontWeight: 500,
+      padding: '6px 12px',
+      borderRadius: 6,
+      border: '1px solid var(--c-border)',
+      background: 'var(--c-surface)',
+      color: 'var(--c-text-faint)',
+      cursor: 'not-allowed',
+      font: 'inherit'
+    }
+  }
+  if (variant === 'danger') {
+    return {
+      fontSize: 12,
+      fontWeight: 500,
+      padding: '6px 12px',
+      borderRadius: 6,
+      border: '1px solid var(--c-err)',
+      background: 'var(--c-err-soft)',
+      color: 'var(--c-err)',
+      cursor: 'pointer',
+      font: 'inherit'
+    }
+  }
+  if (variant === 'warn') {
+    return {
+      fontSize: 12,
+      fontWeight: 500,
+      padding: '6px 12px',
+      borderRadius: 6,
+      border: '1px solid var(--c-amber)',
+      background: 'var(--c-amber-soft)',
+      color: 'var(--c-amber)',
+      cursor: 'pointer',
+      font: 'inherit'
+    }
+  }
+  if (variant === 'primary') {
+    return {
+      fontSize: 12,
+      fontWeight: 600,
+      padding: '6px 12px',
+      borderRadius: 6,
+      border: '1px solid var(--c-accent)',
+      background: 'var(--c-accent-soft)',
+      color: 'var(--c-accent)',
+      cursor: 'pointer',
+      font: 'inherit'
+    }
+  }
   return {
     fontSize: 12,
     fontWeight: 500,
     padding: '6px 12px',
     borderRadius: 6,
-    border: `1px solid ${disabled ? 'var(--c-border)' : danger ? 'var(--c-err)' : 'var(--c-border-strong)'}`,
-    background: disabled ? 'var(--c-surface)' : danger ? 'var(--c-err-soft)' : 'var(--c-raise)',
-    color: disabled ? 'var(--c-text-faint)' : danger ? 'var(--c-err)' : 'var(--c-text)',
-    cursor: disabled ? 'not-allowed' : 'pointer',
+    border: '1px solid var(--c-border-strong)',
+    background: 'var(--c-raise)',
+    color: 'var(--c-text)',
+    cursor: 'pointer',
     font: 'inherit'
+  }
+}
+
+function chipBtnStyle(active: boolean): CSSProperties {
+  return {
+    fontSize: 11,
+    fontWeight: active ? 600 : 500,
+    padding: '3px 8px',
+    borderRadius: 999,
+    border: `1px solid ${active ? 'var(--c-accent)' : 'var(--c-border)'}`,
+    background: active ? 'var(--c-accent-soft)' : 'var(--c-surface)',
+    color: active ? 'var(--c-accent)' : 'var(--c-text-dim)',
+    cursor: 'pointer',
+    font: 'inherit',
+    whiteSpace: 'nowrap'
+  }
+}
+
+function inputStyle(disabled: boolean, mono = false): CSSProperties {
+  return {
+    padding: '6px 9px',
+    borderRadius: 6,
+    border: '1px solid var(--c-border)',
+    background: disabled ? 'var(--c-bg)' : 'var(--c-raise)',
+    color: disabled ? 'var(--c-text-faint)' : 'var(--c-text)',
+    fontFamily: mono ? 'var(--font-mono)' : 'inherit',
+    fontSize: 12,
+    width: '100%',
+    boxSizing: 'border-box',
+    cursor: disabled ? 'not-allowed' : 'text'
   }
 }
 
@@ -215,6 +319,14 @@ function BotRowCard({
         <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-text)' }}>{bot.name}</span>
         <span style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)' }}>{bot.id}</span>
       </div>
+      {(bot.group || bot.tags.length > 0) && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+          {bot.group && <Badge label={bot.group} tone="muted" />}
+          {bot.tags.map((t) => (
+            <Badge key={t} label={`#${t}`} tone="muted" />
+          ))}
+        </div>
+      )}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
         <Badge label={dep.label} tone={dep.tone} />
         <Badge label={exp.label} tone={exp.tone} />
@@ -231,7 +343,27 @@ function BotRowCard({
   )
 }
 
-export function BotsPanel() {
+interface PendingEnableConfirm {
+  botId: string
+  challenge: BotConfirmChallengeDTO
+}
+
+interface PendingPurgeConfirm {
+  botId: string
+  challenge: BotConfirmChallengeDTO
+}
+
+interface PendingGrantPromoteConfirm {
+  botId: string
+  grant: BotGrantDTO
+  challenge: BotConfirmChallengeDTO
+}
+
+export function BotsPanel({
+  onOpenSession
+}: {
+  onOpenSession?: (sessionId: string) => void
+} = {}) {
   const [roster, setRoster] = useState<BotsRosterDTO | null>(null)
   const [loading, setLoading] = useState(true)
   const [reloading, setReloading] = useState(false)
@@ -239,20 +371,64 @@ export function BotsPanel() {
   const [authError, setAuthError] = useState(false)
   const [unsupported, setUnsupported] = useState(false)
 
+  // Roster organization filters (display-only)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [groupFilter, setGroupFilter] = useState<string | null>(null)
+  const [tagFilter, setTagFilter] = useState<string | null>(null)
+  const [groupByGroup, setGroupByGroup] = useState(true)
+
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const selectedIdRef = useRef<string | null>(null)
+  const rosterReqRef = useRef(0)
   const detailReqRef = useRef(0)
   const [detail, setDetail] = useState<BotDetailDTO | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState<string | null>(null)
 
-  const [confirmRevokeBotId, setConfirmRevokeBotId] = useState<string | null>(null)
-  const [revoking, setRevoking] = useState(false)
+  // Editor state ('create' | 'edit' | null)
+  const [editorMode, setEditorMode] = useState<'create' | 'edit' | null>(null)
+
+  // Action feedback & confirmation gates (all strictly bound to targetBotId)
   const [notice, setNotice] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+
+  const [togglingBotId, setTogglingBotId] = useState<string | null>(null)
+  const [pendingEnable, setPendingEnable] = useState<PendingEnableConfirm | null>(null)
+
+  const [deleteOpenBotId, setDeleteOpenBotId] = useState<string | null>(null)
+  const [deletingBotId, setDeletingBotId] = useState<string | null>(null)
+  const [pendingPurge, setPendingPurge] = useState<PendingPurgeConfirm | null>(null)
+
+  const [confirmRevokeBotId, setConfirmRevokeBotId] = useState<string | null>(null)
+  const [revokingBotId, setRevokingBotId] = useState<string | null>(null)
+
+  const [grantBusyKey, setGrantBusyKey] = useState<string | null>(null)
+  const [pendingGrantPromote, setPendingGrantPromote] = useState<PendingGrantPromoteConfirm | null>(null)
+
+  // Run now state (active runs tracked per botId so switching bots never cross-locks or bleeds inputs)
+  const [runPrompt, setRunPrompt] = useState('')
+  const [runAttended, setRunAttended] = useState(false)
+  const [runMaxTurns, setRunMaxTurns] = useState('')
+  const [runningByBot, setRunningByBot] = useState<Record<string, string>>({})
+  const [runResult, setRunResult] = useState<BotRunResultDTO | null>(null)
 
   selectedIdRef.current = selectedId
 
-  const loadRoster = useCallback(async (mode: 'get' | 'reload' = 'get') => {
+  const clearBotTransientState = useCallback(() => {
+    setConfirmRevokeBotId(null)
+    setPendingEnable(null)
+    setDeleteOpenBotId(null)
+    setPendingPurge(null)
+    setPendingGrantPromote(null)
+    setActionError(null)
+    setRunPrompt('')
+    setRunAttended(false)
+    setRunMaxTurns('')
+    setRunResult(null)
+  }, [])
+
+  const loadRoster = useCallback(async (mode: 'get' | 'reload' = 'get', selectBotId?: string) => {
+    const reqId = ++rosterReqRef.current
     if (mode === 'reload') setReloading(true)
     else setLoading(true)
     setError(null)
@@ -263,29 +439,32 @@ export function BotsPanel() {
         mode === 'reload'
           ? await window.beacon.daemon.write(BOTS_RELOAD_PATH, undefined, 'POST')
           : await window.beacon.daemon.get(BOTS_LIST_PATH)
+      if (reqId !== rosterReqRef.current) return
       const parsed = parseBotsRoster(raw)
       setRoster(parsed)
       setSelectedId((prev) => {
-        const next = prev && parsed.bots.some((b) => b.id === prev) ? prev : (parsed.bots[0]?.id ?? null)
-        if (next !== prev) {
-          selectedIdRef.current = next
-          setDetail(null)
-          setDetailError(null)
-          setConfirmRevokeBotId(null)
-        }
+        const preferred = selectBotId !== undefined ? selectBotId : prev
+        const next =
+          preferred && parsed.bots.some((b) => b.id === preferred)
+            ? preferred
+            : (parsed.bots[0]?.id ?? null)
+        selectedIdRef.current = next
         return next
       })
     } catch (err) {
+      if (reqId !== rosterReqRef.current) return
       if (isAuthError(err)) {
         setAuthError(true)
       } else if (isBotsRouteMissing(httpStatusFromError(err))) {
         setUnsupported(true)
       } else {
-        setError(err instanceof Error ? err.message : String(err))
+        setError(parseBotErrorMessage(err))
       }
     } finally {
-      setLoading(false)
-      setReloading(false)
+      if (reqId === rosterReqRef.current) {
+        setLoading(false)
+        setReloading(false)
+      }
     }
   }, [])
 
@@ -306,7 +485,7 @@ export function BotsPanel() {
         setAuthError(true)
         return
       }
-      setDetailError(err instanceof Error ? err.message : String(err))
+      setDetailError(parseBotErrorMessage(err))
       setDetail(null)
     } finally {
       if (reqId === detailReqRef.current) setDetailLoading(false)
@@ -318,7 +497,7 @@ export function BotsPanel() {
   }, [loadRoster])
 
   useEffect(() => {
-    setConfirmRevokeBotId(null)
+    clearBotTransientState()
     if (!selectedId) {
       detailReqRef.current++
       setDetail(null)
@@ -327,13 +506,209 @@ export function BotsPanel() {
       return
     }
     void loadDetail(selectedId)
-  }, [selectedId, loadDetail])
+  }, [selectedId, loadDetail, clearBotTransientState])
+
+  const disableBot = useCallback(
+    async (targetBotId: string) => {
+      if (!targetBotId || targetBotId !== selectedIdRef.current) return
+      setTogglingBotId(targetBotId)
+      setActionError(null)
+      setNotice(null)
+      setPendingEnable((cur) => (cur?.botId === targetBotId ? null : cur))
+      try {
+        const res = (await window.beacon.daemon.write(
+          botDisablePath(targetBotId),
+          undefined,
+          'POST'
+        )) as { cancelled_runs?: number } | null
+        const cancelled = typeof res?.cancelled_runs === 'number' ? res.cancelled_runs : 0
+        if (selectedIdRef.current === targetBotId) {
+          setNotice(
+            cancelled > 0
+              ? `Disabled ${targetBotId} and cancelled ${cancelled} active run${cancelled === 1 ? '' : 's'}.`
+              : `Disabled ${targetBotId}.`
+          )
+          await Promise.all([loadDetail(targetBotId), loadRoster('get')])
+        } else {
+          await loadRoster('get')
+        }
+      } catch (err) {
+        if (selectedIdRef.current !== targetBotId) return
+        if (isAuthError(err)) {
+          setAuthError(true)
+          return
+        }
+        setActionError(parseBotErrorMessage(err))
+      } finally {
+        setTogglingBotId((cur) => (cur === targetBotId ? null : cur))
+      }
+    },
+    [loadDetail, loadRoster]
+  )
+
+  const enableBot = useCallback(
+    async (targetBotId: string, confirmed?: PendingEnableConfirm) => {
+      if (!targetBotId || targetBotId !== selectedIdRef.current) return
+      if (confirmed && confirmed.botId !== targetBotId) return
+      setTogglingBotId(targetBotId)
+      setActionError(null)
+      setNotice(null)
+      const body = confirmed
+        ? {
+            confirm: true,
+            ...(confirmed.challenge.confirm_token ? { confirm_token: confirmed.challenge.confirm_token } : {})
+          }
+        : undefined
+      try {
+        await window.beacon.daemon.write(botEnablePath(targetBotId), body, 'POST')
+        setPendingEnable((cur) => (cur?.botId === targetBotId ? null : cur))
+        if (selectedIdRef.current === targetBotId) {
+          setNotice(`Enabled ${targetBotId}.`)
+          await Promise.all([loadDetail(targetBotId), loadRoster('get')])
+        } else {
+          await loadRoster('get')
+        }
+      } catch (err) {
+        if (selectedIdRef.current !== targetBotId) return
+        if (isAuthError(err)) {
+          setAuthError(true)
+          return
+        }
+        const challenge = parseBotConfirmChallenge(err)
+        if (challenge) {
+          setPendingEnable({ botId: targetBotId, challenge })
+          return
+        }
+        setPendingEnable((cur) => (cur?.botId === targetBotId ? null : cur))
+        setActionError(parseBotErrorMessage(err))
+      } finally {
+        setTogglingBotId((cur) => (cur === targetBotId ? null : cur))
+      }
+    },
+    [loadDetail, loadRoster]
+  )
+
+  const deleteBot = useCallback(
+    async (targetBotId: string, opts: { purge: boolean; confirmed?: PendingPurgeConfirm }) => {
+      if (!targetBotId || targetBotId !== selectedIdRef.current) return
+      if (opts.confirmed && opts.confirmed.botId !== targetBotId) return
+      setDeletingBotId(targetBotId)
+      setActionError(null)
+      setNotice(null)
+      const body = opts.confirmed
+        ? {
+            purge: true,
+            confirm: true,
+            ...(opts.confirmed.challenge.confirm_token
+              ? { confirm_token: opts.confirmed.challenge.confirm_token }
+              : {})
+          }
+        : { purge: opts.purge }
+      try {
+        const res = (await window.beacon.daemon.write(
+          botDetailPath(targetBotId),
+          body,
+          'DELETE'
+        )) as BotDeleteResultDTO | null
+        setDeleteOpenBotId((cur) => (cur === targetBotId ? null : cur))
+        setPendingPurge((cur) => (cur?.botId === targetBotId ? null : cur))
+        if (selectedIdRef.current === targetBotId) {
+          setEditorMode(null)
+          const revoked = typeof res?.revoked_count === 'number' ? res.revoked_count : 0
+          const purged = res?.purged === true
+          setNotice(
+            purged
+              ? `Deleted ${targetBotId}, purged workspace/memory folder, and revoked ${revoked} grant${revoked === 1 ? '' : 's'}.`
+              : `Deleted ${targetBotId} manifest (data folder preserved) and revoked ${revoked} grant${revoked === 1 ? '' : 's'}.`
+          )
+        }
+        await loadRoster('get')
+      } catch (err) {
+        if (selectedIdRef.current !== targetBotId) return
+        if (isAuthError(err)) {
+          setAuthError(true)
+          return
+        }
+        const challenge = opts.purge ? parseBotConfirmChallenge(err) : null
+        if (challenge) {
+          setPendingPurge({ botId: targetBotId, challenge })
+          return
+        }
+        setPendingPurge((cur) => (cur?.botId === targetBotId ? null : cur))
+        setActionError(parseBotErrorMessage(err))
+      } finally {
+        setDeletingBotId((cur) => (cur === targetBotId ? null : cur))
+      }
+    },
+    [loadRoster]
+  )
+
+  const runBotNow = useCallback(
+    async (targetBotId: string, opts: { routineId?: string }) => {
+      if (!targetBotId || targetBotId !== selectedIdRef.current) return
+      const key = opts.routineId ? `routine:${opts.routineId}` : 'prompt'
+      let body: Record<string, unknown>
+      if (opts.routineId) {
+        body = { routine_id: opts.routineId }
+      } else {
+        const promptClean = runPrompt.trim()
+        if (!promptClean) {
+          setActionError('Enter a prompt to run.')
+          return
+        }
+        body = { prompt: promptClean, attended: runAttended }
+        if (runMaxTurns.trim()) {
+          const parsedTurns = Number(runMaxTurns.trim())
+          if (!Number.isInteger(parsedTurns) || parsedTurns < 1) {
+            setActionError('Max turns override must be a positive integer.')
+            return
+          }
+          body.max_turns = parsedTurns
+        }
+      }
+      setRunningByBot((prev) => ({ ...prev, [targetBotId]: key }))
+      setActionError(null)
+      setNotice(null)
+      try {
+        const raw = await window.beacon.daemon.write(botRunPath(targetBotId), body, 'POST')
+        if (selectedIdRef.current === targetBotId) {
+          const parsed = parseBotRunResult(raw)
+          if (!parsed) throw new Error('Unexpected bot run response')
+          setRunResult(parsed)
+          setNotice(
+            opts.routineId
+              ? `Routine ${opts.routineId} finished (${parsed.status}).`
+              : `Run finished (${parsed.status}) · ${fmtUsdPrecise(parsed.cost_usd)}.`
+          )
+          await Promise.all([loadDetail(targetBotId), loadRoster('get')])
+        } else {
+          await loadRoster('get')
+        }
+      } catch (err) {
+        if (selectedIdRef.current !== targetBotId) return
+        if (isAuthError(err)) {
+          setAuthError(true)
+          return
+        }
+        setActionError(parseBotErrorMessage(err))
+      } finally {
+        setRunningByBot((prev) => {
+          if (prev[targetBotId] !== key) return prev
+          const next = { ...prev }
+          delete next[targetBotId]
+          return next
+        })
+      }
+    },
+    [loadDetail, loadRoster, runAttended, runMaxTurns, runPrompt]
+  )
 
   const revokeBotGrants = useCallback(
     async (targetBotId: string) => {
       if (!targetBotId || targetBotId !== selectedIdRef.current || confirmRevokeBotId !== targetBotId) return
-      setRevoking(true)
+      setRevokingBotId(targetBotId)
       setNotice(null)
+      setActionError(null)
       try {
         const res = (await window.beacon.daemon.write(
           botGrantsPath(targetBotId),
@@ -342,6 +717,7 @@ export function BotsPanel() {
         )) as BotRevokeGrantsResultDTO
         const count = typeof res?.revoked_count === 'number' ? res.revoked_count : 0
         setConfirmRevokeBotId((cur) => (cur === targetBotId ? null : cur))
+        setPendingGrantPromote((cur) => (cur?.botId === targetBotId ? null : cur))
         if (selectedIdRef.current === targetBotId) {
           setNotice(
             count === 0
@@ -358,12 +734,72 @@ export function BotsPanel() {
           setAuthError(true)
           return
         }
-        setDetailError(err instanceof Error ? err.message : String(err))
+        setActionError(parseBotErrorMessage(err))
       } finally {
-        setRevoking(false)
+        setRevokingBotId((cur) => (cur === targetBotId ? null : cur))
       }
     },
     [confirmRevokeBotId, loadDetail, loadRoster]
+  )
+
+  const setGrantRunMode = useCallback(
+    async (
+      targetBotId: string,
+      grant: BotGrantDTO,
+      runMode: 'attended' | 'unattended',
+      confirmed?: PendingGrantPromoteConfirm
+    ) => {
+      if (!targetBotId || targetBotId !== selectedIdRef.current) return
+      if (confirmed && (confirmed.botId !== targetBotId || confirmed.grant.id !== grant.id)) return
+      const busyKey = `${targetBotId}:${grant.id}`
+      setGrantBusyKey(busyKey)
+      setActionError(null)
+      setNotice(null)
+      const body =
+        runMode === 'unattended' && confirmed
+          ? {
+              run_mode: 'unattended',
+              confirm: true,
+              ...(confirmed.challenge.confirm_token
+                ? { confirm_token: confirmed.challenge.confirm_token }
+                : {})
+            }
+          : { run_mode: runMode }
+      try {
+        const raw = await window.beacon.daemon.write(
+          botGrantRunModePath(targetBotId, grant.id),
+          body,
+          'PUT'
+        )
+        const parsed = parseBotGrantRunModeResult(raw)
+        setPendingGrantPromote((cur) => (cur?.botId === targetBotId ? null : cur))
+        if (selectedIdRef.current === targetBotId) {
+          const updatedMode = parsed?.grant?.run_mode ?? runMode
+          setNotice(
+            updatedMode === 'unattended'
+              ? `Grant ${grant.id} now applies to scheduled & unattended runs for ${targetBotId}.`
+              : `Grant ${grant.id} restricted to attended chat only for ${targetBotId}.`
+          )
+          await loadDetail(targetBotId)
+        }
+      } catch (err) {
+        if (selectedIdRef.current !== targetBotId) return
+        if (isAuthError(err)) {
+          setAuthError(true)
+          return
+        }
+        const challenge = runMode === 'unattended' ? parseBotConfirmChallenge(err) : null
+        if (challenge) {
+          setPendingGrantPromote({ botId: targetBotId, grant, challenge })
+          return
+        }
+        setPendingGrantPromote((cur) => (cur?.botId === targetBotId ? null : cur))
+        setActionError(parseBotErrorMessage(err))
+      } finally {
+        setGrantBusyKey((cur) => (cur === busyKey ? null : cur))
+      }
+    },
+    [loadDetail]
   )
 
   const counts = useMemo(() => {
@@ -373,9 +809,40 @@ export function BotsPanel() {
     return { total: bots.length, light, heavy }
   }, [roster])
 
+  const allGroups = useMemo(() => botGroupsList(roster?.bots ?? []), [roster])
+  const allTags = useMemo(() => botTagsList(roster?.bots ?? []), [roster])
+  const hasUngrouped = useMemo(() => (roster?.bots ?? []).some((b) => !b.group), [roster])
+
+  const filteredBots = useMemo(
+    () => filterBots(roster?.bots ?? [], { query: searchQuery, group: groupFilter, tag: tagFilter }),
+    [roster, searchQuery, groupFilter, tagFilter]
+  )
+
+  const groupedBots = useMemo(() => groupBotsByGroup(filteredBots), [filteredBots])
+
+  const selectBot = useCallback(
+    (botId: string) => {
+      setEditorMode(null)
+      if (botId === selectedId) return
+      selectedIdRef.current = botId
+      setNotice(null)
+      setDetail(null)
+      setDetailError(null)
+      clearBotTransientState()
+      setSelectedId(botId)
+    },
+    [clearBotTransientState, selectedId]
+  )
+
   if (authError) return <NotAuthorized what="bots" />
 
   const errorEntries = Object.entries(roster?.errors ?? {})
+  const showEmptyNoBots = roster && roster.bots.length === 0 && editorMode !== 'create'
+  const detailBotId = detail && detail.bot.id === selectedId ? detail.bot.id : null
+  const isPaused = Boolean(detail?.paused || detail?.bot.paused || roster?.paused)
+  const isDeletingSelected = detailBotId !== null && deletingBotId === detailBotId
+  const isRevokingSelected = detailBotId !== null && revokingBotId === detailBotId
+  const activeRunKey = detailBotId !== null ? (runningByBot[detailBotId] ?? null) : null
 
   return (
     <div style={pageStyle}>
@@ -396,6 +863,20 @@ export function BotsPanel() {
           )}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {!unsupported && (
+            <button
+              type="button"
+              disabled={loading || reloading || Boolean(error)}
+              style={btnStyle(loading || reloading || Boolean(error), 'primary')}
+              onClick={() => {
+                setNotice(null)
+                clearBotTransientState()
+                setEditorMode('create')
+              }}
+            >
+              + New bot
+            </button>
+          )}
           <button
             type="button"
             disabled={loading || reloading}
@@ -451,8 +932,8 @@ export function BotsPanel() {
           <div style={{ fontWeight: 600, color: 'var(--c-text)', marginBottom: 6 }}>
             Bots roster is not available on this Prometheus yet
           </div>
-          This Prometheus does not expose the <code style={monoStyle}>/api/bots</code> roster routes yet. Update
-          Prometheus to inspect declarative bot packages, daily spend caps, and per-bot scoped grants here.
+          This Prometheus does not expose the <code style={monoStyle}>/api/bots</code> routes yet. Update
+          Prometheus to create, organize, run, and inspect declarative bot packages and scoped grants here.
         </div>
       ) : error ? (
         <div style={{ padding: 24, color: 'var(--c-err)', fontSize: 13 }}>
@@ -460,46 +941,178 @@ export function BotsPanel() {
         </div>
       ) : loading && !roster ? (
         <div style={{ padding: 24, color: 'var(--c-text-dim)', fontSize: 13 }}>Loading bots roster…</div>
-      ) : roster && roster.bots.length === 0 ? (
-        <div style={{ padding: 28, maxWidth: 560, color: 'var(--c-text-dim)', fontSize: 13, lineHeight: 1.6 }}>
-          <div style={{ fontWeight: 600, color: 'var(--c-text)', marginBottom: 6 }}>No bots configured</div>
-          Bots are declarative YAML packages over Prometheus&apos;s single runtime and security gate (off by default).
-          Add a bot manifest under <code style={monoStyle}>{roster.bots_dir || '~/.prometheus/bots'}</code> and click{' '}
-          <strong>Reload manifests</strong> to inspect its isolation posture, daily spend cap, routines, and scoped
-          grants here.
+      ) : showEmptyNoBots ? (
+        <div style={{ padding: 28, maxWidth: 560, color: 'var(--c-text-dim)', fontSize: 13, lineHeight: 1.6, display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'flex-start' }}>
+          <div>
+            <div style={{ fontWeight: 600, color: 'var(--c-text)', marginBottom: 6 }}>No bots configured</div>
+            Bots are declarative YAML packages over Prometheus&apos;s single runtime and security gate (off by default).
+            Create one here or add a manifest under{' '}
+            <code style={monoStyle}>{roster.bots_dir || '~/.prometheus/bots'}</code> and click{' '}
+            <strong>Reload manifests</strong>.
+          </div>
+          <button
+            type="button"
+            style={btnStyle(false, 'primary')}
+            onClick={() => setEditorMode('create')}
+          >
+            + Create your first bot
+          </button>
         </div>
       ) : (
         <div style={bodyStyle}>
           <aside style={listColStyle} aria-label="Bots roster">
-            {(roster?.bots ?? []).map((bot) => (
-              <BotRowCard
-                key={bot.id}
-                bot={bot}
-                selected={bot.id === selectedId}
-                onSelect={() => {
-                  if (bot.id === selectedId) return
-                  selectedIdRef.current = bot.id
-                  setNotice(null)
-                  setDetail(null)
-                  setDetailError(null)
-                  setConfirmRevokeBotId(null)
-                  setSelectedId(bot.id)
-                }}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <input
+                type="search"
+                value={searchQuery}
+                placeholder="Filter bots by name, id, group, tag…"
+                aria-label="Filter bots"
+                style={inputStyle(false)}
+                onChange={(e) => setSearchQuery(e.target.value)}
               />
-            ))}
+
+              {allGroups.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    style={chipBtnStyle(groupFilter === null)}
+                    onClick={() => setGroupFilter(null)}
+                  >
+                    All groups
+                  </button>
+                  {allGroups.map((g) => (
+                    <button
+                      key={g}
+                      type="button"
+                      style={chipBtnStyle(groupFilter === g)}
+                      onClick={() => setGroupFilter(groupFilter === g ? null : g)}
+                    >
+                      {g}
+                    </button>
+                  ))}
+                  {hasUngrouped && (
+                    <button
+                      type="button"
+                      style={chipBtnStyle(groupFilter === UNGROUPED_FILTER)}
+                      onClick={() =>
+                        setGroupFilter(groupFilter === UNGROUPED_FILTER ? null : UNGROUPED_FILTER)
+                      }
+                    >
+                      Ungrouped
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {allTags.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
+                  {allTags.map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      style={chipBtnStyle(tagFilter === t)}
+                      onClick={() => setTagFilter(tagFilter === t ? null : t)}
+                    >
+                      #{t}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {allGroups.length > 0 && (
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--c-text-faint)' }}>
+                  <input
+                    type="checkbox"
+                    checked={groupByGroup}
+                    onChange={(e) => setGroupByGroup(e.target.checked)}
+                  />
+                  <span>Group list by group name</span>
+                </label>
+              )}
+            </div>
+
+            {filteredBots.length === 0 ? (
+              <div style={{ fontSize: 12, color: 'var(--c-text-dim)', padding: '8px 2px' }}>
+                {(roster?.bots.length ?? 0) === 0
+                  ? 'No bots configured yet.'
+                  : 'No bots match the current filter.'}
+              </div>
+            ) : groupByGroup && allGroups.length > 0 ? (
+              groupedBots.map((section) => (
+                <div key={section.group ?? UNGROUPED_FILTER} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ ...sectionTitleStyle, paddingTop: 4 }}>
+                    {section.label} ({section.bots.length})
+                  </div>
+                  {section.bots.map((bot) => (
+                    <BotRowCard
+                      key={bot.id}
+                      bot={bot}
+                      selected={editorMode !== 'create' && bot.id === selectedId}
+                      onSelect={() => selectBot(bot.id)}
+                    />
+                  ))}
+                </div>
+              ))
+            ) : (
+              filteredBots.map((bot) => (
+                <BotRowCard
+                  key={bot.id}
+                  bot={bot}
+                  selected={editorMode !== 'create' && bot.id === selectedId}
+                  onSelect={() => selectBot(bot.id)}
+                />
+              ))
+            )}
           </aside>
 
           <main style={detailColStyle}>
-            {detailLoading && (!detail || detail.bot.id !== selectedId) ? (
+            {editorMode === 'create' ? (
+              <BotEditorForm
+                key="create"
+                mode="create"
+                initialDraft={emptyBotFormDraft()}
+                onAuthError={() => setAuthError(true)}
+                onCancel={() => setEditorMode(null)}
+                onSaved={(saved, msg) => {
+                  setEditorMode(null)
+                  clearBotTransientState()
+                  setNotice(msg)
+                  selectedIdRef.current = saved.id
+                  setSelectedId(saved.id)
+                  void loadRoster('get', saved.id)
+                }}
+              />
+            ) : editorMode === 'edit' && detail && detail.bot.id === selectedId ? (
+              <BotEditorForm
+                key={`edit:${detail.bot.id}`}
+                mode="edit"
+                initialDraft={botFormDraftFromSummary(detail.bot)}
+                onAuthError={() => setAuthError(true)}
+                onCancel={() => setEditorMode(null)}
+                onSaved={(saved, msg) => {
+                  setEditorMode(null)
+                  clearBotTransientState()
+                  setNotice(msg)
+                  if (selectedIdRef.current === saved.id) {
+                    void Promise.all([loadRoster('get'), loadDetail(saved.id)])
+                  } else {
+                    void loadRoster('get')
+                  }
+                }}
+              />
+            ) : detailLoading && (!detail || detail.bot.id !== selectedId) ? (
               <div style={{ color: 'var(--c-text-dim)', fontSize: 13 }}>Loading bot details…</div>
             ) : detailError ? (
               <div style={{ color: 'var(--c-err)', fontSize: 13 }}>{detailError}</div>
             ) : !detail || detail.bot.id !== selectedId ? (
-              <div style={{ color: 'var(--c-text-dim)', fontSize: 13 }}>Select a bot to inspect its configuration and grants.</div>
+              <div style={{ color: 'var(--c-text-dim)', fontSize: 13 }}>
+                Select a bot to inspect, run, or configure it.
+              </div>
             ) : (
               <>
                 {notice && (
                   <div
+                    role="status"
                     style={{
                       padding: '8px 12px',
                       borderRadius: 8,
@@ -513,29 +1126,244 @@ export function BotsPanel() {
                   </div>
                 )}
 
+                {actionError && (
+                  <div
+                    role="alert"
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: 8,
+                      border: '1px solid var(--c-err)',
+                      background: 'var(--c-err-soft)',
+                      color: 'var(--c-err)',
+                      fontSize: 12
+                    }}
+                  >
+                    {actionError}
+                  </div>
+                )}
+
+                {pendingEnable && pendingEnable.botId === detail.bot.id && (
+                  <div
+                    role="alert"
+                    data-testid="bot-enable-confirm"
+                    style={{
+                      padding: 12,
+                      borderRadius: 8,
+                      border: '1px solid var(--c-amber)',
+                      background: 'var(--c-amber-soft)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                      fontSize: 12
+                    }}
+                  >
+                    <div style={{ fontWeight: 600, color: 'var(--c-amber)' }}>
+                      Confirm enabling {detail.bot.id}
+                    </div>
+                    <ul style={{ margin: 0, paddingLeft: 18 }}>
+                      {pendingEnable.challenge.reasons.map((r, idx) => (
+                        <li key={`${idx}-${r}`}>{r}</li>
+                      ))}
+                    </ul>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <button
+                        type="button"
+                        disabled={togglingBotId === detail.bot.id}
+                        style={btnStyle(togglingBotId === detail.bot.id, 'warn')}
+                        onClick={() => void enableBot(detail.bot.id, pendingEnable)}
+                      >
+                        {togglingBotId === detail.bot.id ? 'Enabling…' : 'Confirm enable'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={togglingBotId === detail.bot.id}
+                        style={btnStyle(togglingBotId === detail.bot.id)}
+                        onClick={() => setPendingEnable(null)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {deleteOpenBotId === detail.bot.id && (
+                  <div
+                    role="alert"
+                    data-testid="bot-delete-confirm"
+                    style={{
+                      padding: 12,
+                      borderRadius: 8,
+                      border: '1px solid var(--c-err)',
+                      background: 'var(--c-err-soft)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                      fontSize: 12
+                    }}
+                  >
+                    <div style={{ fontWeight: 600, color: 'var(--c-err)' }}>
+                      Delete bot {detail.bot.id}
+                    </div>
+                    <div style={{ color: 'var(--c-text)' }}>
+                      Deleting revokes strictly this bot&apos;s grants and cancels any active runs. Your
+                      bot&apos;s data folder is preserved unless you choose permanent purge.
+                    </div>
+                    {pendingPurge && pendingPurge.botId === detail.bot.id ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <ul style={{ margin: 0, paddingLeft: 18, color: 'var(--c-err)' }}>
+                          {pendingPurge.challenge.reasons.map((r, idx) => (
+                            <li key={`${idx}-${r}`}>{r}</li>
+                          ))}
+                        </ul>
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            disabled={isDeletingSelected}
+                            style={btnStyle(isDeletingSelected, 'danger')}
+                            onClick={() =>
+                              void deleteBot(detail.bot.id, { purge: true, confirmed: pendingPurge })
+                            }
+                          >
+                            {isDeletingSelected ? 'Purging…' : 'Confirm permanent purge'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isDeletingSelected}
+                            style={btnStyle(isDeletingSelected)}
+                            onClick={() => setPendingPurge(null)}
+                          >
+                            Back
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          disabled={isDeletingSelected}
+                          style={btnStyle(isDeletingSelected, 'danger')}
+                          onClick={() => void deleteBot(detail.bot.id, { purge: false })}
+                        >
+                          {isDeletingSelected ? 'Deleting…' : 'Delete manifest (keep data)'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isDeletingSelected}
+                          style={btnStyle(isDeletingSelected, 'danger')}
+                          onClick={() => void deleteBot(detail.bot.id, { purge: true })}
+                        >
+                          Delete &amp; purge data…
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isDeletingSelected}
+                          style={btnStyle(isDeletingSelected)}
+                          onClick={() => {
+                            setDeleteOpenBotId(null)
+                            setPendingPurge(null)
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <section style={cardStyle}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-                    <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                       <h3 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>{detail.bot.name}</h3>
                       <div style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)' }}>
                         id: {detail.bot.id} · profile: {detail.bot.profile}
                       </div>
+                      {(detail.bot.group || detail.bot.tags.length > 0) && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 2 }}>
+                          {detail.bot.group && <Badge label={`Group: ${detail.bot.group}`} tone="muted" />}
+                          {detail.bot.tags.map((t) => (
+                            <Badge key={t} label={`#${t}`} tone="muted" />
+                          ))}
+                        </div>
+                      )}
                     </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                      <Badge {...fmtDeploymentBadge(detail.bot.deployment)} />
-                      <Badge {...fmtExposureBadge(detail.bot.exposure)} />
-                      <Badge
-                        {...fmtMemoryBadge(
-                          detail.bot.memory,
-                          detail.bot.can_read_main_memory,
-                          detail.bot.can_write_main_memory
-                        )}
-                      />
-                      {!detail.bot.enabled && <Badge label="Disabled" tone="muted" />}
-                      {detail.bot.paused && <Badge label="Paused" tone="warn" />}
+                      {onOpenSession && (
+                        <button
+                          type="button"
+                          disabled={isPaused || !detail.bot.enabled}
+                          style={btnStyle(isPaused || !detail.bot.enabled, 'primary')}
+                          title={
+                            isPaused
+                              ? 'Resume Prometheus before chatting with this bot'
+                              : !detail.bot.enabled
+                                ? 'Enable this bot to open its chat'
+                                : `Open ${botSessionId(detail.bot.id)} in Chat`
+                          }
+                          onClick={() => onOpenSession(botSessionId(detail.bot.id))}
+                        >
+                          Open bot chat
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        style={btnStyle(false)}
+                        onClick={() => {
+                          clearBotTransientState()
+                          setNotice(null)
+                          setEditorMode('edit')
+                        }}
+                      >
+                        Edit
+                      </button>
+                      {detail.bot.enabled ? (
+                        <button
+                          type="button"
+                          disabled={togglingBotId === detail.bot.id}
+                          style={btnStyle(togglingBotId === detail.bot.id)}
+                          onClick={() => void disableBot(detail.bot.id)}
+                        >
+                          {togglingBotId === detail.bot.id ? 'Disabling…' : 'Disable'}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={togglingBotId === detail.bot.id}
+                          style={btnStyle(togglingBotId === detail.bot.id, 'warn')}
+                          onClick={() => void enableBot(detail.bot.id)}
+                        >
+                          {togglingBotId === detail.bot.id ? 'Checking…' : 'Enable'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={isDeletingSelected}
+                        style={btnStyle(isDeletingSelected, 'danger')}
+                        onClick={() => {
+                          setPendingPurge(null)
+                          setDeleteOpenBotId(detail.bot.id)
+                        }}
+                      >
+                        Delete
+                      </button>
                     </div>
                   </div>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    <Badge {...fmtDeploymentBadge(detail.bot.deployment)} />
+                    <Badge {...fmtExposureBadge(detail.bot.exposure)} />
+                    <Badge
+                      {...fmtMemoryBadge(
+                        detail.bot.memory,
+                        detail.bot.can_read_main_memory,
+                        detail.bot.can_write_main_memory
+                      )}
+                    />
+                    {!detail.bot.enabled && <Badge label="Disabled" tone="muted" />}
+                    {detail.bot.paused && <Badge label="Paused" tone="warn" />}
+                  </div>
+
                   <SpendBar spent={detail.bot.spent_today_usd} cap={detail.bot.limits.spend_daily_usd} />
+
                   <div
                     style={{
                       display: 'grid',
@@ -574,6 +1402,351 @@ export function BotsPanel() {
                       Workspace: <span style={monoStyle}>{detail.bot.workspace}</span>
                     </div>
                   )}
+                  {detail.bot.soul_text && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <div style={{ fontSize: 11, color: 'var(--c-text-faint)' }}>
+                        Soul ({detail.bot.soul || 'SOUL.md'})
+                      </div>
+                      <pre
+                        style={{
+                          margin: 0,
+                          padding: '8px 10px',
+                          borderRadius: 6,
+                          background: 'var(--c-raise)',
+                          border: '1px solid var(--c-border)',
+                          fontFamily: 'var(--font-mono)',
+                          fontSize: 11,
+                          lineHeight: 1.5,
+                          whiteSpace: 'pre-wrap',
+                          maxHeight: 120,
+                          overflowY: 'auto'
+                        }}
+                      >
+                        {detail.bot.soul_text}
+                      </pre>
+                    </div>
+                  )}
+                </section>
+
+                <section style={cardStyle}>
+                  <h4 style={sectionTitleStyle}>Run now</h4>
+                  <textarea
+                    rows={2}
+                    value={runPrompt}
+                    disabled={activeRunKey !== null || isPaused || !detail.bot.enabled}
+                    placeholder={
+                      isPaused
+                        ? 'Prometheus is paused — resume to run bots.'
+                        : !detail.bot.enabled
+                          ? 'Enable this bot to run a turn.'
+                          : `Send a one-off prompt to ${detail.bot.name}…`
+                    }
+                    style={{
+                      ...inputStyle(activeRunKey !== null || isPaused || !detail.bot.enabled),
+                      resize: 'vertical'
+                    }}
+                    onChange={(e) => setRunPrompt(e.target.value)}
+                  />
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--c-text-dim)' }}>
+                        <input
+                          type="checkbox"
+                          checked={runAttended}
+                          disabled={activeRunKey !== null || isPaused || !detail.bot.enabled}
+                          onChange={(e) => setRunAttended(e.target.checked)}
+                        />
+                        <span>Attended (route approvals to NEEDS YOU)</span>
+                      </label>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--c-text-dim)' }}>
+                        <span>Max turns</span>
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          value={runMaxTurns}
+                          placeholder={String(detail.bot.limits.max_turns_per_run)}
+                          disabled={activeRunKey !== null || isPaused || !detail.bot.enabled}
+                          style={{ ...inputStyle(activeRunKey !== null || isPaused || !detail.bot.enabled, true), width: 72 }}
+                          onChange={(e) => setRunMaxTurns(e.target.value)}
+                        />
+                      </label>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={activeRunKey !== null || isPaused || !detail.bot.enabled || !runPrompt.trim()}
+                      style={btnStyle(
+                        activeRunKey !== null || isPaused || !detail.bot.enabled || !runPrompt.trim(),
+                        'primary'
+                      )}
+                      onClick={() => void runBotNow(detail.bot.id, {})}
+                    >
+                      {activeRunKey === 'prompt' ? 'Running…' : 'Run prompt'}
+                    </button>
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--c-text-faint)' }}>
+                    {runAttended
+                      ? 'Attended mode waits for your approval in NEEDS YOU if a gated tool runs.'
+                      : 'Unattended mode fails closed on unapproved tools and honors only grants explicitly promoted to scheduled & unattended.'}
+                  </div>
+                  {runResult && runResult.bot_id === detail.bot.id && (
+                    <div
+                      style={{
+                        padding: 10,
+                        borderRadius: 8,
+                        background: 'var(--c-raise)',
+                        border: '1px solid var(--c-border)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                        fontSize: 12
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)' }}>
+                          {runResult.routine_id ? `routine ${runResult.routine_id} · ` : ''}
+                          status: {runResult.status} · {fmtUsdPrecise(runResult.cost_usd)} ·{' '}
+                          {runResult.input_tokens} in / {runResult.output_tokens} out
+                        </span>
+                        {onOpenSession && runResult.session_id && (
+                          <button
+                            type="button"
+                            style={btnStyle(false)}
+                            onClick={() => onOpenSession(runResult.session_id)}
+                          >
+                            Open session in Chat
+                          </button>
+                        )}
+                      </div>
+                      <pre
+                        style={{
+                          margin: 0,
+                          whiteSpace: 'pre-wrap',
+                          wordBreak: 'break-word',
+                          fontFamily: 'inherit',
+                          fontSize: 12,
+                          lineHeight: 1.5,
+                          maxHeight: 200,
+                          overflowY: 'auto'
+                        }}
+                      >
+                        {runResult.reply || '(empty reply)'}
+                      </pre>
+                    </div>
+                  )}
+                </section>
+
+                <section style={cardStyle}>
+                  <h4 style={sectionTitleStyle}>Routines ({detail.bot.routines.length})</h4>
+                  {detail.bot.routines.length === 0 ? (
+                    <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>No scheduled routines declared.</div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {detail.bot.routines.map((r) => {
+                        const busy = activeRunKey !== null
+                        const canRun = !busy && !isPaused && detail.bot.enabled
+                        return (
+                          <div
+                            key={r.id}
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: 10,
+                              padding: '8px 10px',
+                              borderRadius: 6,
+                              background: 'var(--c-raise)',
+                              border: '1px solid var(--c-border)',
+                              fontSize: 12
+                            }}
+                          >
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                              <div>
+                                <span style={{ fontWeight: 500 }}>{r.id}</span>{' '}
+                                <span style={{ ...monoStyle, color: 'var(--c-text-faint)' }}>{r.schedule}</span>
+                              </div>
+                              {r.prompt && (
+                                <span style={{ fontSize: 11, color: 'var(--c-text-dim)' }}>{r.prompt}</span>
+                              )}
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                              <Badge
+                                label={isPaused ? 'Paused' : r.enabled ? 'Enabled' : 'Disabled'}
+                                tone={isPaused ? 'warn' : r.enabled ? 'ok' : 'muted'}
+                              />
+                              <button
+                                type="button"
+                                disabled={!canRun}
+                                style={btnStyle(!canRun)}
+                                onClick={() => void runBotNow(detail.bot.id, { routineId: r.id })}
+                              >
+                                {activeRunKey === `routine:${r.id}` ? 'Running…' : 'Run now'}
+                              </button>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </section>
+
+                <section style={cardStyle}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                    <h4 style={sectionTitleStyle}>Scoped grants ({detail.grants.length})</h4>
+                    {confirmRevokeBotId !== detail.bot.id ? (
+                      <button
+                        type="button"
+                        disabled={isRevokingSelected || detail.grants.length === 0 || detail.bot.id !== selectedId}
+                        style={btnStyle(isRevokingSelected || detail.grants.length === 0 || detail.bot.id !== selectedId, 'danger')}
+                        onClick={() => setConfirmRevokeBotId(detail.bot.id)}
+                      >
+                        Revoke bot grants
+                      </button>
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span style={{ fontSize: 12, color: 'var(--c-err)' }}>
+                          Revoke all {detail.grants.length} grant{detail.grants.length === 1 ? '' : 's'} for{' '}
+                          <strong>{detail.bot.id}</strong>?
+                        </span>
+                        <button
+                          type="button"
+                          disabled={isRevokingSelected || detail.bot.id !== selectedId}
+                          style={btnStyle(isRevokingSelected || detail.bot.id !== selectedId, 'danger')}
+                          onClick={() => void revokeBotGrants(detail.bot.id)}
+                        >
+                          {isRevokingSelected ? 'Revoking…' : 'Confirm revoke'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isRevokingSelected}
+                          style={btnStyle(isRevokingSelected)}
+                          onClick={() => setConfirmRevokeBotId(null)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--c-text-faint)' }}>
+                    Grants shown here are scoped strictly to this bot (owner grants and other bots&apos; grants are
+                    never shared or affected). Grants approved during attended chat apply to attended chat only;
+                    scheduled and unattended runs honor only grants explicitly promoted below.
+                  </div>
+                  {pendingGrantPromote && pendingGrantPromote.botId === detail.bot.id && (
+                    <div
+                      role="alert"
+                      data-testid="bot-grant-unattended-confirm"
+                      style={{
+                        padding: 12,
+                        borderRadius: 8,
+                        border: '1px solid var(--c-amber)',
+                        background: 'var(--c-amber-soft)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                        fontSize: 12
+                      }}
+                    >
+                      <div style={{ fontWeight: 600, color: 'var(--c-amber)' }}>
+                        Confirm allowing grant {pendingGrantPromote.grant.id} in scheduled &amp; unattended runs
+                      </div>
+                      <ul style={{ margin: 0, paddingLeft: 18 }}>
+                        {pendingGrantPromote.challenge.reasons.map((r, idx) => (
+                          <li key={`${idx}-${r}`}>{r}</li>
+                        ))}
+                      </ul>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                          type="button"
+                          disabled={grantBusyKey === `${detail.bot.id}:${pendingGrantPromote.grant.id}`}
+                          style={btnStyle(grantBusyKey === `${detail.bot.id}:${pendingGrantPromote.grant.id}`, 'warn')}
+                          onClick={() =>
+                            void setGrantRunMode(
+                              detail.bot.id,
+                              pendingGrantPromote.grant,
+                              'unattended',
+                              pendingGrantPromote
+                            )
+                          }
+                        >
+                          {grantBusyKey === `${detail.bot.id}:${pendingGrantPromote.grant.id}`
+                            ? 'Confirming…'
+                            : 'Confirm unattended grant'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={grantBusyKey === `${detail.bot.id}:${pendingGrantPromote.grant.id}`}
+                          style={btnStyle(grantBusyKey === `${detail.bot.id}:${pendingGrantPromote.grant.id}`)}
+                          onClick={() => setPendingGrantPromote(null)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {detail.grants.length === 0 ? (
+                    <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
+                      No remembered grants scoped to this bot.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {detail.grants.map((g) => {
+                        const rowGrantKey = `${detail.bot.id}:${g.id}`
+                        const modeBadge = fmtGrantRunModeBadge(
+                          g.applies_to_unattended ? 'unattended' : 'attended'
+                        )
+                        const isThisGrantBusy = grantBusyKey === rowGrantKey
+                        const busy = isThisGrantBusy || isRevokingSelected
+                        return (
+                          <div
+                            key={g.id}
+                            style={{
+                              padding: '8px 10px',
+                              borderRadius: 6,
+                              background: 'var(--c-raise)',
+                              border: '1px solid var(--c-border)',
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: 10,
+                              flexWrap: 'wrap',
+                              fontSize: 12
+                            }}
+                          >
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                              <span>{g.describes}</span>
+                              <span style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)' }}>
+                                {g.kind} · {g.scope} · id {g.id}
+                              </span>
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <Badge label={g.tool ?? g.kind} tone="muted" />
+                              <Badge label={modeBadge.label} tone={modeBadge.tone} />
+                              {g.applies_to_unattended ? (
+                                <button
+                                  type="button"
+                                  disabled={busy || detail.bot.id !== selectedId}
+                                  style={btnStyle(busy || detail.bot.id !== selectedId)}
+                                  onClick={() => void setGrantRunMode(detail.bot.id, g, 'attended')}
+                                >
+                                  {isThisGrantBusy ? 'Updating…' : 'Restrict to attended'}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={busy || detail.bot.id !== selectedId}
+                                  style={btnStyle(busy || detail.bot.id !== selectedId, 'warn')}
+                                  onClick={() => void setGrantRunMode(detail.bot.id, g, 'unattended')}
+                                >
+                                  {isThisGrantBusy ? 'Checking…' : 'Allow in scheduled runs'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
                 </section>
 
                 <section style={cardStyle}>
@@ -608,114 +1781,36 @@ export function BotsPanel() {
                   )}
                 </section>
 
-                <section style={cardStyle}>
-                  <h4 style={sectionTitleStyle}>Routines ({detail.bot.routines.length})</h4>
-                  {detail.bot.routines.length === 0 ? (
-                    <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>No scheduled routines declared.</div>
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      {detail.bot.routines.map((r) => (
+                {detail.recent_spend.length > 0 && (
+                  <section style={cardStyle}>
+                    <h4 style={sectionTitleStyle}>Recent spend ({detail.recent_spend.length})</h4>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      {detail.recent_spend.slice(0, 10).map((entry, idx) => (
                         <div
-                          key={r.id}
+                          key={`${entry.run_id || idx}-${entry.ts}`}
                           style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            padding: '6px 10px',
-                            borderRadius: 6,
-                            background: 'var(--c-raise)',
-                            border: '1px solid var(--c-border)',
-                            fontSize: 12
-                          }}
-                        >
-                          <div>
-                            <span style={{ fontWeight: 500 }}>{r.id}</span>{' '}
-                            <span style={{ ...monoStyle, color: 'var(--c-text-faint)' }}>{r.schedule}</span>
-                          </div>
-                          <Badge
-                            label={detail.paused ? 'Paused' : r.enabled ? 'Enabled' : 'Disabled'}
-                            tone={detail.paused ? 'warn' : r.enabled ? 'ok' : 'muted'}
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </section>
-
-                <section style={cardStyle}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-                    <h4 style={sectionTitleStyle}>Scoped grants ({detail.grants.length})</h4>
-                    {confirmRevokeBotId !== detail.bot.id ? (
-                      <button
-                        type="button"
-                        disabled={revoking || detail.grants.length === 0 || detail.bot.id !== selectedId}
-                        style={btnStyle(revoking || detail.grants.length === 0 || detail.bot.id !== selectedId, true)}
-                        onClick={() => setConfirmRevokeBotId(detail.bot.id)}
-                      >
-                        Revoke bot grants
-                      </button>
-                    ) : (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span style={{ fontSize: 12, color: 'var(--c-err)' }}>
-                          Revoke all {detail.grants.length} grant{detail.grants.length === 1 ? '' : 's'} for{' '}
-                          <strong>{detail.bot.id}</strong>?
-                        </span>
-                        <button
-                          type="button"
-                          disabled={revoking || detail.bot.id !== selectedId}
-                          style={btnStyle(revoking || detail.bot.id !== selectedId, true)}
-                          onClick={() => void revokeBotGrants(detail.bot.id)}
-                        >
-                          {revoking ? 'Revoking…' : 'Confirm revoke'}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={revoking}
-                          style={btnStyle(revoking)}
-                          onClick={() => setConfirmRevokeBotId(null)}
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                  <div style={{ fontSize: 11, color: 'var(--c-text-faint)' }}>
-                    Grants shown here are scoped strictly to this bot. Owner grants and other bots&apos; grants are never
-                    shared or affected.
-                  </div>
-                  {detail.grants.length === 0 ? (
-                    <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
-                      No remembered grants scoped to this bot.
-                    </div>
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      {detail.grants.map((g) => (
-                        <div
-                          key={g.id}
-                          style={{
-                            padding: '8px 10px',
-                            borderRadius: 6,
-                            background: 'var(--c-raise)',
-                            border: '1px solid var(--c-border)',
                             display: 'flex',
                             justifyContent: 'space-between',
                             alignItems: 'center',
                             gap: 10,
-                            fontSize: 12
+                            padding: '5px 8px',
+                            borderRadius: 6,
+                            background: 'var(--c-raise)',
+                            fontSize: 11
                           }}
                         >
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                            <span>{g.describes}</span>
-                            <span style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)' }}>
-                              {g.kind} · {g.scope} · id {g.id}
-                            </span>
-                          </div>
-                          <Badge label={g.tool ?? g.kind} tone="muted" />
+                          <span style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-dim)' }}>
+                            {entry.utc_day} · {entry.provider || '—'}/{entry.plan || '—'}
+                            {entry.model ? ` · ${entry.model}` : ''}
+                          </span>
+                          <span style={{ ...monoStyle, fontSize: 11 }}>
+                            {fmtUsdPrecise(entry.usd)} ({entry.input_tokens} in / {entry.output_tokens} out)
+                          </span>
                         </div>
                       ))}
                     </div>
-                  )}
-                </section>
+                  </section>
+                )}
               </>
             )}
           </main>

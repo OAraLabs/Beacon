@@ -180,7 +180,11 @@ export function TodayHome({
                 item.kind === 'approval' ? (
                   <li key={item.key} className="today-row">
                     <div className="today-row-text">
-                      <span className="today-row-main">Your assistant is waiting for your OK: {item.approval.toolName}</span>
+                      <span className="today-row-main">
+                        {item.approval.botId
+                          ? `Bot ${item.approval.botId} is waiting for your OK: ${item.approval.toolName}`
+                          : `Your assistant is waiting for your OK: ${item.approval.toolName}`}
+                      </span>
                       {item.approval.description ? <span className="today-row-detail">{item.approval.description}</span> : null}
                     </div>
                     {/* Only the action that grants nothing lasting, named as such. Anything that

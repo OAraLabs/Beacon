@@ -29,6 +29,7 @@ const SOURCE_LABELS: Record<string, string> = {
   voice: 'Voice',
   web: 'Web',
   paperclip: 'Paperclip',
+  bot: 'Bot',
   coding: 'Coding',
   bakeoff: 'Bakeoff',
   unknown: 'Unlabelled'
