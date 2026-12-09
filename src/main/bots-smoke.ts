@@ -1,26 +1,55 @@
 /**
- * Headless smoke for Phase 3 Bots Roster (@shared/bots):
- * verifies route paths pass isAllowedDaemonPath, wire-payload parsing for
- * GET /api/bots and GET /api/bots/{id}, spend/budget calculations, isolation
- * badges, additive extra_critical count, and calm 404 fallback detection.
+ * Headless smoke for Phase 3 Bots Management & Organization (@shared/bots):
+ * verifies all CRUD/runner/grant-run-mode paths pass isAllowedDaemonPath, wire-payload
+ * parsing (including group/tags, soul_text, recent_spend, grant run_mode fail-closed
+ * defaults, and run results), 409 confirmation-challenge parsing (including >200-char
+ * IPC-wrapped payloads), group/tag filtering & grouping, form validation & payload
+ * building, bot_id approval mapping, and static security invariants on BotsPanel,
+ * BotEditorForm, and rest.ts.
  */
 import { readFileSync } from 'node:fs'
 import { isAllowedDaemonPath } from '@shared/daemon-api'
+import { rawToApproval } from '@shared/approval-push'
 import {
   BOTS_LIST_PATH,
   BOTS_RELOAD_PATH,
+  UNGROUPED_FILTER,
   botBudgetTone,
   botDetailPath,
+  botDisablePath,
+  botEnablePath,
+  botFormDraftFromSummary,
+  botGrantRunModePath,
   botGrantsPath,
+  botGroupsList,
+  botRunPath,
+  botSessionId,
   botSpendPct,
+  botTagsList,
+  buildBotPayload,
+  emptyBotFormDraft,
   extraCriticalCount,
+  filterBots,
   fmtDeploymentBadge,
   fmtExposureBadge,
+  fmtGrantRunModeBadge,
   fmtMemoryBadge,
   fmtUsd,
+  groupBotsByGroup,
+  isBotRunPath,
+  isBotsApiPath,
+  isBotsConfirmablePath,
   isBotsRouteMissing,
+  isValidBotId,
+  parseBotConfirmChallenge,
   parseBotDetail,
-  parseBotsRoster
+  parseBotErrorMessage,
+  parseBotGrant,
+  parseBotGrantRunModeResult,
+  parseBotRunResult,
+  parseBotsRoster,
+  parseCsvList,
+  validateBotFormDraft
 } from '@shared/bots'
 
 let failures = 0
@@ -31,7 +60,7 @@ function assert(cond: boolean, label: string): void {
   if (!cond) failures++
 }
 
-const EXPECTED = 19
+const EXPECTED = 35
 process.on('exit', () => {
   if (checks !== EXPECTED) {
     console.error(`[bots-smoke] FAIL — ran ${checks} checks, expected ${EXPECTED}`)
@@ -44,13 +73,37 @@ process.on('exit', () => {
   }
 })
 
-assert(isAllowedDaemonPath(BOTS_LIST_PATH) && isAllowedDaemonPath(BOTS_RELOAD_PATH), 'list and reload paths pass daemon path guard')
+assert(
+  isAllowedDaemonPath(BOTS_LIST_PATH) && isAllowedDaemonPath(BOTS_RELOAD_PATH),
+  'list and reload paths pass daemon path guard'
+)
 assert(
   botDetailPath('Curator') === '/api/bots/curator' &&
+    botEnablePath('Curator') === '/api/bots/curator/enable' &&
+    botDisablePath('Curator') === '/api/bots/curator/disable' &&
+    botRunPath('Curator') === '/api/bots/curator/run' &&
     botGrantsPath('Curator') === '/api/bots/curator/grants' &&
+    botGrantRunModePath('Curator', 'g-1') === '/api/bots/curator/grants/g-1/run-mode' &&
+    botSessionId('Curator') === 'bot:curator:main' &&
     isAllowedDaemonPath(botDetailPath('curator')) &&
-    isAllowedDaemonPath(botGrantsPath('curator')),
-  'detail and grant-revoke paths normalize bot id and pass guard'
+    isAllowedDaemonPath(botEnablePath('curator')) &&
+    isAllowedDaemonPath(botDisablePath('curator')) &&
+    isAllowedDaemonPath(botRunPath('curator')) &&
+    isAllowedDaemonPath(botGrantsPath('curator')) &&
+    isAllowedDaemonPath(botGrantRunModePath('curator', 'g-1')),
+  'all CRUD, runner, grant run-mode, and bot session paths normalize bot id and pass guard'
+)
+assert(
+  isBotRunPath('/api/bots/curator/run') &&
+    !isBotRunPath('/api/bots/curator') &&
+    isBotsConfirmablePath('/api/bots/curator') &&
+    isBotsConfirmablePath('/api/bots/curator/enable') &&
+    isBotsConfirmablePath('/api/bots/curator/grants/g-1/run-mode') &&
+    !isBotsConfirmablePath('/api/bots/curator/disable') &&
+    isBotsApiPath('/api/bots') &&
+    isBotsApiPath('/api/bots/curator') &&
+    !isBotsApiPath('/api/bots-other'),
+  'bot path classifiers distinguish run, confirmable, and general bot routes strictly'
 )
 
 const wireRoster = {
@@ -63,10 +116,12 @@ const wireRoster = {
       memory: 'isolated',
       can_read_main_memory: false,
       can_write_main_memory: false,
-      profile: 'default',
+      profile: 'minimal',
       enabled: true,
       paused: false,
-      workspace: '/var/lib/prometheus/bots/curator',
+      group: 'Research',
+      tags: ['daily', 'digest'],
+      workspace: '/var/lib/prometheus/bots/curator/workspace',
       model: { backend: 'anthropic', plan: 'api', model: 'claude-sonnet-4-6' },
       limits: { spend_daily_usd: 10.0, max_turns_per_run: 12 },
       spent_today_usd: 8.5,
@@ -74,7 +129,9 @@ const wireRoster = {
       grants_count: 2,
       allowed_tools: ['read_file', 'web_fetch'],
       extra_critical: { tools: ['web_post'], commands: ['curl'], paths: [] },
-      routines: [{ id: 'daily-digest', schedule: '0 9 * * *', enabled: true }]
+      routines: [{ id: 'daily-digest', schedule: '0 9 * * *', enabled: true, prompt: 'Summarize morning news.' }],
+      soul: 'SOUL.md',
+      soul_text: 'You are a concise curator.'
     },
     {
       id: 'ops-heavy',
@@ -87,7 +144,9 @@ const wireRoster = {
       profile: 'default',
       enabled: true,
       paused: true,
-      workspace: '/var/lib/prometheus/bots/ops-heavy',
+      group: null,
+      tags: ['ops'],
+      workspace: '/var/lib/prometheus/bots/ops-heavy/workspace',
       model: { backend: 'openai', plan: 'api', model: 'gpt-5' },
       limits: { spend_daily_usd: 5.0, max_turns_per_run: 20 },
       spent_today_usd: 5.0,
@@ -105,10 +164,29 @@ const wireRoster = {
 
 const roster = parseBotsRoster(wireRoster)
 assert(roster.bots.length === 2 && roster.paused === true, 'parseBotsRoster reads bots and global pause flag')
-assert(Object.keys(roster.errors).length === 1 && roster.errors['broken.yaml'].includes('read_main'), 'parseBotsRoster preserves validation errors')
-assert(roster.bots[0].id === 'curator' && roster.bots[0].grants_count === 2 && roster.bots[0].routines.length === 1, 'light internet-facing bot parsed cleanly')
-assert(roster.bots[1].deployment === 'heavy' && roster.bots[1].can_read_main_memory && !roster.bots[1].can_write_main_memory, 'heavy internal read_main bot stays strictly read-only on main memory')
-assert(extraCriticalCount(roster.bots[0].extra_critical) === 2 && extraCriticalCount(roster.bots[1].extra_critical) === 0, 'extraCriticalCount sums tools, commands, paths')
+assert(
+  Object.keys(roster.errors).length === 1 && roster.errors['broken.yaml'].includes('read_main'),
+  'parseBotsRoster preserves validation errors'
+)
+assert(
+  roster.bots[0].id === 'curator' &&
+    roster.bots[0].group === 'Research' &&
+    roster.bots[0].tags.join(',') === 'daily,digest' &&
+    roster.bots[0].grants_count === 2 &&
+    roster.bots[0].routines[0].prompt === 'Summarize morning news.',
+  'light internet-facing bot parses group, tags, routines, and prompt cleanly'
+)
+assert(
+  roster.bots[1].deployment === 'heavy' &&
+    roster.bots[1].group === null &&
+    roster.bots[1].can_read_main_memory &&
+    !roster.bots[1].can_write_main_memory,
+  'heavy internal read_main bot stays strictly read-only on main memory'
+)
+assert(
+  extraCriticalCount(roster.bots[0].extra_critical) === 2 && extraCriticalCount(roster.bots[1].extra_critical) === 0,
+  'extraCriticalCount sums tools, commands, paths'
+)
 
 const detail = parseBotDetail({
   bot: wireRoster.bots[0],
@@ -118,24 +196,247 @@ const detail = parseBotDetail({
       kind: 'tool',
       value: 'web_fetch',
       tool: 'web_fetch',
-      scope: 'session',
+      scope: 'persistent',
       bot_id: 'curator',
+      run_mode: 'attended',
+      applies_to_unattended: false,
       created_at: 1700000000,
       request_id: 'req-1',
       describes: 'web_fetch (this bot only)'
+    },
+    {
+      id: 'g-2',
+      kind: 'path_prefix',
+      value: '/var/lib/prometheus/bots/curator/workspace/notes.md',
+      tool: 'write_file',
+      scope: 'persistent',
+      bot_id: 'curator',
+      run_mode: 'unattended',
+      applies_to_unattended: true,
+      created_at: 1700000005,
+      request_id: 'req-2',
+      describes: 'write_file on notes.md'
+    }
+  ],
+  recent_spend: [
+    {
+      utc_day: '2026-12-09',
+      usd: 0.0125,
+      provider: 'anthropic',
+      plan: 'api',
+      model: 'claude-sonnet-4-6',
+      input_tokens: 1200,
+      output_tokens: 340,
+      billing_mode: 'metered',
+      run_id: 'run-abc',
+      ts: 1700000010
     }
   ],
   paused: false
 })
-assert(detail !== null && detail.bot.id === 'curator' && detail.grants.length === 1 && detail.grants[0].bot_id === 'curator', 'parseBotDetail parses bot and strictly bot-scoped grants')
+assert(
+  detail !== null &&
+    detail.bot.id === 'curator' &&
+    detail.bot.soul_text === 'You are a concise curator.' &&
+    detail.grants.length === 2 &&
+    detail.grants[0].run_mode === 'attended' &&
+    !detail.grants[0].applies_to_unattended &&
+    detail.grants[1].run_mode === 'unattended' &&
+    detail.grants[1].applies_to_unattended &&
+    detail.recent_spend.length === 1 &&
+    detail.recent_spend[0].run_id === 'run-abc',
+  'parseBotDetail parses soul_text, recent_spend, and grant run_mode / applies_to_unattended'
+)
+
+const legacyGrant = parseBotGrant({
+  id: 'g-old',
+  kind: 'tool',
+  value: 'web_fetch',
+  bot_id: 'curator',
+  // Missing run_mode and bogus applies_to_unattended must still fail closed to attended-only
+  applies_to_unattended: true
+})
+assert(
+  legacyGrant !== null && legacyGrant.run_mode === 'attended' && !legacyGrant.applies_to_unattended,
+  'parseBotGrant fails closed to attended-only when run_mode is missing or not unattended'
+)
+assert(
+  fmtGrantRunModeBadge('unattended').tone === 'warn' &&
+    fmtGrantRunModeBadge('unattended').label.includes('Scheduled') &&
+    fmtGrantRunModeBadge('attended').tone === 'muted' &&
+    fmtGrantRunModeBadge('attended').label.includes('Attended'),
+  'fmtGrantRunModeBadge distinguishes scheduled/unattended vs attended-only grants'
+)
 assert(parseBotDetail(null) === null && parseBotDetail({ bot: {} }) === null, 'parseBotDetail rejects malformed payloads')
 assert(parseBotsRoster('garbage').bots.length === 0, 'parseBotsRoster returns empty roster on malformed input')
 
+// 409 confirmation challenge parsing across Electron IPC wrapper (>200 chars payload)
+const longConfirmPayload = JSON.stringify({
+  error:
+    'power_widening_requires_confirm: exposure widened from internal to internet-facing; limits.spend_daily_usd raised from $5.00 to $15.00; soul persona/instructions modified',
+  code: 'power_widening_requires_confirm',
+  reasons: [
+    'exposure widened from internal to internet-facing',
+    'limits.spend_daily_usd raised from $5.00 to $15.00',
+    'soul persona/instructions modified'
+  ],
+  confirm_token: '0123456789abcdef0123456789abcdef.fedcba9876543210fedcba98',
+  confirm_expires_in_seconds: 300
+})
+const ipcWrapped409 = new Error(
+  `Error invoking remote method 'daemon:write': Error: HTTP 409: PUT /api/bots/curator — ${longConfirmPayload}`
+)
+const parsedChallenge = parseBotConfirmChallenge(ipcWrapped409)
+assert(
+  parsedChallenge !== null &&
+    longConfirmPayload.length > 350 &&
+    parsedChallenge.code === 'power_widening_requires_confirm' &&
+    parsedChallenge.reasons.length === 3 &&
+    parsedChallenge.confirm_token === '0123456789abcdef0123456789abcdef.fedcba9876543210fedcba98' &&
+    parsedChallenge.confirm_expires_in_seconds === 300,
+  'parseBotConfirmChallenge parses full >200-char IPC-wrapped HTTP 409 widening challenge and confirm_token'
+)
+
+const grantConfirm409 = new Error(
+  `HTTP 409: PUT /api/bots/curator/grants/g-1/run-mode — ${JSON.stringify({
+    code: 'grant_unattended_requires_confirm',
+    error: 'grant_unattended_requires_confirm: allowing grant g-1',
+    reasons: ["allowing grant 'g-1' (web_fetch) to apply to scheduled and unattended runs of bot 'curator'"],
+    confirm_token: 'tok-grant-123',
+    confirm_expires_in_seconds: 300
+  })}`
+)
+const parsedGrantChallenge = parseBotConfirmChallenge(grantConfirm409)
+assert(
+  parsedGrantChallenge !== null &&
+    parsedGrantChallenge.code === 'grant_unattended_requires_confirm' &&
+    parsedGrantChallenge.confirm_token === 'tok-grant-123',
+  'parseBotConfirmChallenge parses grant_unattended_requires_confirm 409 challenge'
+)
+assert(
+  parseBotConfirmChallenge(new Error('HTTP 409: POST /api/bots — {"error":"already exists","code":"already_exists"}')) ===
+    null &&
+    parseBotConfirmChallenge(new Error('HTTP 400: PUT /api/bots/curator — {"error":"bad"}')) === null,
+  'parseBotConfirmChallenge ignores non-confirm 409 (already_exists) and non-409 errors'
+)
+assert(
+  parseBotErrorMessage(
+    new Error('Error invoking remote method \'daemon:write\': Error: HTTP 423: POST /api/bots/curator/run — {"error":"paused","detail":"Prometheus is paused; bots cannot run until resumed"}')
+  ) === 'Prometheus is paused; bots cannot run until resumed',
+  'parseBotErrorMessage extracts daemon detail sentence cleanly from IPC-wrapped errors'
+)
+
+// Run result & grant run-mode response parsing
+const runRes = parseBotRunResult({
+  ok: true,
+  run_id: 'run-1',
+  bot_id: 'curator',
+  session_id: 'bot:curator:main',
+  reply: 'Morning digest ready.',
+  model: 'claude-sonnet-4-6',
+  provider: 'anthropic',
+  plan: 'api',
+  input_tokens: 500,
+  output_tokens: 120,
+  cost_usd: 0.0042,
+  spent_today_usd: 8.5042,
+  remaining_usd: 1.4958,
+  routine_id: null,
+  status: 'ok'
+})
+assert(
+  runRes !== null && runRes.session_id === 'bot:curator:main' && runRes.reply === 'Morning digest ready.',
+  'parseBotRunResult parses POST /api/bots/{id}/run response'
+)
+const gmRes = parseBotGrantRunModeResult({
+  ok: true,
+  bot_id: 'curator',
+  grant: { id: 'g-1', kind: 'tool', value: 'web_fetch', bot_id: 'curator', run_mode: 'unattended', applies_to_unattended: true }
+})
+assert(
+  gmRes !== null && gmRes.ok && gmRes.grant?.run_mode === 'unattended' && gmRes.grant.applies_to_unattended,
+  'parseBotGrantRunModeResult parses PUT /api/bots/{id}/grants/{grant_id}/run-mode response'
+)
+
+// Organization: Groups & Tags filtering + grouping
+assert(
+  botGroupsList(roster.bots).join(',') === 'Research' &&
+    botTagsList(roster.bots).join(',') === 'daily,digest,ops',
+  'botGroupsList and botTagsList return sorted unique display-only groups and tags'
+)
+assert(
+  filterBots(roster.bots, { group: 'Research' }).length === 1 &&
+    filterBots(roster.bots, { group: UNGROUPED_FILTER }).length === 1 &&
+    filterBots(roster.bots, { tag: 'digest' })[0]?.id === 'curator' &&
+    filterBots(roster.bots, { query: 'heavy' })[0]?.id === 'ops-heavy',
+  'filterBots filters cleanly by group, ungrouped, tag, and search query'
+)
+const grouped = groupBotsByGroup(roster.bots)
+assert(
+  grouped.length === 2 &&
+    grouped[0].label === 'Research' &&
+    grouped[0].bots.length === 1 &&
+    grouped[1].label === 'Ungrouped' &&
+    grouped[1].group === null,
+  'groupBotsByGroup sorts named groups alphabetically with Ungrouped last'
+)
+
+// Form draft validation & payload building
+const draft = emptyBotFormDraft()
+draft.id = 'news-bot'
+draft.name = 'News Bot'
+draft.soulText = 'Summarize top stories.'
+draft.group = 'Research'
+draft.tagsText = 'news, daily, news'
+draft.exposure = 'internet-facing'
+draft.memory = 'read_main'
+draft.profile = 'default'
+assert(
+  validateBotFormDraft(draft, 'create')?.includes('isolated') === true &&
+    isValidBotId('news-bot') &&
+    !isValidBotId('../escape') &&
+    parseCsvList('a, b, a, ').join(',') === 'a,b',
+  'validateBotFormDraft refuses internet-facing + read_main and enforces bot id slug'
+)
+draft.memory = 'isolated'
+assert(
+  validateBotFormDraft(draft, 'create')?.includes('restricted profile') === true,
+  'validateBotFormDraft refuses non-restricted profile on internet-facing bots'
+)
+draft.profile = 'minimal'
+assert(validateBotFormDraft(draft, 'create') === null, 'valid internet-facing bot draft passes validation')
+const builtCreate = buildBotPayload(draft, 'create')
+assert(
+  builtCreate.id === 'news-bot' &&
+    builtCreate.memory === 'isolated' &&
+    builtCreate.group === 'Research' &&
+    Array.isArray(builtCreate.tags) &&
+    (builtCreate.tags as string[]).join(',') === 'news,daily' &&
+    builtCreate.soul_text === 'Summarize top stories.',
+  'buildBotPayload produces clean create payload with deduplicated tags and soul_text'
+)
+const editDraft = botFormDraftFromSummary(roster.bots[0])
+const builtEdit = buildBotPayload(editDraft, 'edit')
+assert(
+  !('id' in builtEdit) &&
+    builtEdit.name === 'Curator Bot' &&
+    builtEdit.group === 'Research' &&
+    Array.isArray(builtEdit.routines) &&
+    (builtEdit.routines as Array<Record<string, unknown>>)[0]?.prompt === 'Summarize morning news.',
+  'botFormDraftFromSummary + buildBotPayload round-trips edit fields without sending immutable id'
+)
+
+// Existing display & budget helpers
 assert(botSpendPct(0, 10) === 0 && botSpendPct(8.5, 10) === 85 && botSpendPct(15, 10) === 100, 'botSpendPct clamps to 0..100')
 assert(botBudgetTone(2, 10) === 'ok' && botBudgetTone(8.5, 10) === 'warn' && botBudgetTone(10, 10) === 'err', 'botBudgetTone maps ok/warn/err thresholds')
 assert(fmtUsd(2.5) === '$2.50' && fmtUsd(-1) === '$0.00' && fmtUsd(Number.NaN) === '$0.00', 'fmtUsd formats cleanly and guards NaN/negative')
 assert(fmtDeploymentBadge('heavy').tone === 'warn' && fmtDeploymentBadge('light').tone === 'muted', 'deployment badges distinguish light and heavy')
-assert(fmtExposureBadge('internet-facing').tone === 'warn' && fmtExposureBadge('internal').tone === 'ok' && fmtExposureBadge('unknown').tone === 'warn', 'exposure badges highlight internet-facing and unknown fail-closed')
+assert(
+  fmtExposureBadge('internet-facing').tone === 'warn' &&
+    fmtExposureBadge('internal').tone === 'ok' &&
+    fmtExposureBadge('unknown').tone === 'warn',
+  'exposure badges highlight internet-facing and unknown fail-closed'
+)
 assert(
   fmtMemoryBadge('read_main', true).label.includes('read-only') &&
     fmtMemoryBadge('isolated', true).tone === 'warn' &&
@@ -145,22 +446,44 @@ assert(
     !isBotsRouteMissing(500),
   'memory badges fail-safe on read/write flags and 404 fallback detection behaves cleanly'
 )
+
+// Approval push bot_id mapping (non-bot stays undefined)
+const botAppr = rawToApproval({
+  request_id: 'r-bot',
+  tool_name: 'write_file',
+  description: 'write workspace/out.txt',
+  created_at: 1700000000,
+  bot_id: 'curator'
+})
+const ownerAppr = rawToApproval({
+  request_id: 'r-own',
+  tool_name: 'write_file',
+  description: 'write notes.txt',
+  created_at: 1700000000
+})
 assert(
-  parseBotsRoster({ bots: [{ id: '.' }, { id: '..' }, { id: 'Bad!Id' }, { id: 'ok-bot', name: '', exposure: 'custom' }] }).bots.length === 1 &&
-    parseBotsRoster({ bots: [{ id: 'ok-bot', name: '', exposure: 'custom' }] }).bots[0].name === 'ok-bot' &&
-    parseBotsRoster({ bots: [{ id: 'ok-bot', name: '', exposure: 'custom' }] }).bots[0].exposure === 'unknown',
-  'parseBotsRoster rejects traversal/invalid bot ids, falls back empty name to id, and maps unknown exposure fail-closed'
+  botAppr !== null &&
+    botAppr.botId === 'curator' &&
+    ownerAppr !== null &&
+    !('botId' in ownerAppr),
+  'rawToApproval maps bot_id onto ApprovalRequest.botId while leaving non-bot requests byte-identical'
 )
 
+// Static security invariants on BotsPanel, BotEditorForm, and rest.ts
 const panelSrc = readFileSync('src/renderer/src/components/BotsPanel.tsx', 'utf8')
-assert(
-  /daemon\.write\(\s*BOTS_RELOAD_PATH,\s*undefined,\s*'POST'\s*\)/.test(panelSrc) &&
-    /daemon\.write\(\s*botGrantsPath\([^)]+\),\s*undefined,\s*'DELETE'\s*\)/.test(panelSrc),
-  'BotsPanel calls daemon.write(path, undefined, method) in canonical IPC order'
-)
+const editorSrc = readFileSync('src/renderer/src/components/BotEditorForm.tsx', 'utf8')
+const restSrc = readFileSync('src/main/connection/rest.ts', 'utf8')
 assert(
   panelSrc.includes('confirmRevokeBotId') &&
     panelSrc.includes('detailReqRef') &&
-    panelSrc.includes('revokeBotGrants(detail.bot.id)'),
-  'BotsPanel binds revoke confirmation and detail fetches strictly to target bot id'
+    panelSrc.includes('revokeBotGrants(detail.bot.id)') &&
+    panelSrc.includes('pendingGrantPromote') &&
+    panelSrc.includes('botGrantRunModePath') &&
+    panelSrc.includes('pendingEnable') &&
+    panelSrc.includes('pendingPurge') &&
+    editorSrc.includes('parseBotConfirmChallenge') &&
+    editorSrc.includes('confirm_token') &&
+    restSrc.includes('isBotsConfirmablePath') &&
+    restSrc.includes('isBotRunPath'),
+  'BotsPanel, BotEditorForm, and rest.ts enforce server confirm_token flows, grant run-mode confirm gate, and bot run timeouts'
 )

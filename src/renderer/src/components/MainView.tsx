@@ -2395,7 +2395,12 @@ export function MainView() {
           ) : view === 'gym' ? (
             <GymPanel />
           ) : view === 'bots' ? (
-            <BotsPanel />
+            <BotsPanel
+              onOpenSession={(id) => {
+                void select(id)
+                setView('chat')
+              }}
+            />
           ) : view === 'sessions' ? (
             <SessionsPanel
               sessions={sessions}

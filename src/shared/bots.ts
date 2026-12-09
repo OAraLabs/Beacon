@@ -1,23 +1,77 @@
-// Declarative Bots roster DTOs and pure helpers (WP-X.48 Phase 3).
-// Pure TypeScript — no React, no Node/Electron imports — shared by BotsPanel and bots-smoke.
+// Declarative Bots roster, CRUD, runner, and grant run-mode DTOs + pure helpers (WP-X.48 Phase 3).
+// Pure TypeScript — no React, no Node/Electron imports — shared by BotsPanel, BotEditorForm, rest.ts, and bots-smoke.
 
 export const BOTS_LIST_PATH = '/api/bots'
 export const BOTS_RELOAD_PATH = '/api/bots/reload'
 
+const BOT_ID_RE = /^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$/
+
+export const INTERNET_FACING_ALLOWED_PROFILES = ['minimal', 'research', 'coder'] as const
+export const BOT_PROFILE_SUGGESTIONS = ['minimal', 'research', 'coder', 'default'] as const
+export const UNGROUPED_FILTER = '__ungrouped__'
+
+function normBotId(botId: string): string {
+  return encodeURIComponent(botId.trim().toLowerCase())
+}
+
+export function isValidBotId(botId: string): boolean {
+  return BOT_ID_RE.test(botId.trim())
+}
+
 export function botDetailPath(botId: string): string {
-  return `/api/bots/${encodeURIComponent(botId.trim().toLowerCase())}`
+  return `/api/bots/${normBotId(botId)}`
+}
+
+export function botEnablePath(botId: string): string {
+  return `/api/bots/${normBotId(botId)}/enable`
+}
+
+export function botDisablePath(botId: string): string {
+  return `/api/bots/${normBotId(botId)}/disable`
+}
+
+export function botRunPath(botId: string): string {
+  return `/api/bots/${normBotId(botId)}/run`
 }
 
 export function botGrantsPath(botId: string): string {
-  return `/api/bots/${encodeURIComponent(botId.trim().toLowerCase())}/grants`
+  return `/api/bots/${normBotId(botId)}/grants`
+}
+
+export function botGrantRunModePath(botId: string, grantId: string): string {
+  return `/api/bots/${normBotId(botId)}/grants/${encodeURIComponent(grantId.trim())}/run-mode`
+}
+
+export function botSessionId(botId: string, suffix = 'main'): string {
+  const cleanId = botId.trim().toLowerCase()
+  const cleanSuffix = suffix.trim() || 'main'
+  return `bot:${cleanId}:${cleanSuffix}`
+}
+
+/** True for POST /api/bots/{id}/run (which executes a live bot turn and may take minutes). */
+export function isBotRunPath(path: string): boolean {
+  return /^\/api\/bots\/[^/?#]+\/run$/.test(path)
+}
+
+/** True for /api/bots routes that can return a 409 confirmation challenge with confirm_token + reasons. */
+export function isBotsConfirmablePath(path: string): boolean {
+  return (
+    /^\/api\/bots\/[^/?#]+$/.test(path) ||
+    /^\/api\/bots\/[^/?#]+\/enable$/.test(path) ||
+    /^\/api\/bots\/[^/?#]+\/grants\/[^/?#]+\/run-mode$/.test(path)
+  )
+}
+
+/** True for any /api/bots* route. */
+export function isBotsApiPath(path: string): boolean {
+  return path === BOTS_LIST_PATH || path.startsWith(`${BOTS_LIST_PATH}/`)
 }
 
 export type BotDeployment = 'light' | 'heavy'
 export type BotExposure = 'internal' | 'internet-facing' | 'unknown'
 export type BotMemoryMode = 'isolated' | 'read_main'
+export type BotGrantRunMode = 'attended' | 'unattended'
 export type BotTone = 'ok' | 'warn' | 'err' | 'muted'
-
-const BOT_ID_RE = /^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$/
 
 export interface BotModelDTO {
   backend: string
@@ -40,6 +94,7 @@ export interface BotRoutineDTO {
   id: string
   schedule: string
   enabled: boolean
+  prompt?: string
 }
 
 export interface BotSummaryDTO {
@@ -53,6 +108,8 @@ export interface BotSummaryDTO {
   profile: string
   enabled: boolean
   paused: boolean
+  group: string | null
+  tags: string[]
   workspace: string
   model: BotModelDTO
   limits: BotLimitsDTO
@@ -62,6 +119,8 @@ export interface BotSummaryDTO {
   allowed_tools: string[]
   extra_critical: BotExtraCriticalDTO
   routines: BotRoutineDTO[]
+  soul?: string
+  soul_text?: string
 }
 
 export interface BotGrantDTO {
@@ -71,9 +130,24 @@ export interface BotGrantDTO {
   tool: string | null
   scope: string
   bot_id: string
+  run_mode: BotGrantRunMode
+  applies_to_unattended: boolean
   created_at: number | string | null
   request_id: string | null
   describes: string
+}
+
+export interface BotSpendEntryDTO {
+  utc_day: string
+  usd: number
+  provider: string
+  plan: string
+  model: string
+  input_tokens: number
+  output_tokens: number
+  billing_mode: string
+  run_id: string
+  ts: number
 }
 
 export interface BotsRosterDTO {
@@ -86,6 +160,7 @@ export interface BotsRosterDTO {
 export interface BotDetailDTO {
   bot: BotSummaryDTO
   grants: BotGrantDTO[]
+  recent_spend: BotSpendEntryDTO[]
   paused: boolean
 }
 
@@ -95,6 +170,49 @@ export interface BotRevokeGrantsResultDTO {
   revoked_count: number
   revoked_ids: string[]
 }
+
+export interface BotRunResultDTO {
+  ok: boolean
+  run_id: string
+  bot_id: string
+  session_id: string
+  reply: string
+  model: string
+  provider: string
+  plan: string
+  input_tokens: number
+  output_tokens: number
+  cost_usd: number
+  spent_today_usd: number
+  remaining_usd: number
+  routine_id: string | null
+  status: string
+}
+
+export interface BotDeleteResultDTO {
+  ok: boolean
+  bot_id: string
+  revoked_count: number
+  revoked_ids: string[]
+  purged: boolean
+  data_preserved: boolean
+  cancelled_runs: number
+}
+
+export interface BotConfirmChallengeDTO {
+  code: string
+  error: string
+  reasons: string[]
+  confirm_token: string | null
+  confirm_expires_in_seconds: number | null
+}
+
+const CONFIRM_CODES = new Set([
+  'power_widening_requires_confirm',
+  'enable_requires_confirm',
+  'purge_requires_confirm',
+  'grant_unattended_requires_confirm'
+])
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -129,7 +247,8 @@ export function parseBotSummary(raw: unknown): BotSummaryDTO | null {
     .map((r) => ({
       id: str(r.id),
       schedule: str(r.schedule),
-      enabled: bool(r.enabled, true)
+      enabled: bool(r.enabled, true),
+      ...(typeof r.prompt === 'string' ? { prompt: r.prompt } : {})
     }))
     .filter((r) => r.id.length > 0)
 
@@ -139,6 +258,11 @@ export function parseBotSummary(raw: unknown): BotSummaryDTO | null {
     typeof raw.remaining_usd === 'number' && Number.isFinite(raw.remaining_usd)
       ? Math.max(0, raw.remaining_usd)
       : Math.max(0, cap - spent)
+
+  const groupRaw = typeof raw.group === 'string' ? raw.group.trim() : ''
+  const tags = strList(raw.tags)
+    .map((t) => t.trim())
+    .filter((t) => t.length > 0)
 
   return {
     id,
@@ -152,6 +276,8 @@ export function parseBotSummary(raw: unknown): BotSummaryDTO | null {
     profile: str(raw.profile, 'default'),
     enabled: bool(raw.enabled, true),
     paused: bool(raw.paused, false),
+    group: groupRaw || null,
+    tags,
     workspace: str(raw.workspace),
     model: {
       backend: str(rawModel.backend),
@@ -171,7 +297,9 @@ export function parseBotSummary(raw: unknown): BotSummaryDTO | null {
       commands: strList(rawExtra.commands),
       paths: strList(rawExtra.paths)
     },
-    routines
+    routines,
+    ...(typeof raw.soul === 'string' ? { soul: raw.soul } : {}),
+    ...(typeof raw.soul_text === 'string' ? { soul_text: raw.soul_text } : {})
   }
 }
 
@@ -179,6 +307,12 @@ export function parseBotGrant(raw: unknown): BotGrantDTO | null {
   if (!isRecord(raw)) return null
   const id = str(raw.id).trim()
   if (!id) return null
+  // Fail closed: any missing or unexpected run_mode counts as attended-only.
+  const runMode: BotGrantRunMode = raw.run_mode === 'unattended' ? 'unattended' : 'attended'
+  const appliesToUnattended =
+    typeof raw.applies_to_unattended === 'boolean'
+      ? raw.applies_to_unattended && runMode === 'unattended'
+      : runMode === 'unattended'
   return {
     id,
     kind: str(raw.kind, 'tool'),
@@ -186,10 +320,30 @@ export function parseBotGrant(raw: unknown): BotGrantDTO | null {
     tool: typeof raw.tool === 'string' ? raw.tool : null,
     scope: str(raw.scope, 'session'),
     bot_id: str(raw.bot_id),
+    run_mode: runMode,
+    applies_to_unattended: appliesToUnattended,
     created_at:
       typeof raw.created_at === 'number' || typeof raw.created_at === 'string' ? raw.created_at : null,
     request_id: typeof raw.request_id === 'string' ? raw.request_id : null,
     describes: strNonEmpty(raw.describes, strNonEmpty(raw.value, id))
+  }
+}
+
+export function parseBotSpendEntry(raw: unknown): BotSpendEntryDTO | null {
+  if (!isRecord(raw)) return null
+  const utcDay = str(raw.utc_day).trim()
+  if (!utcDay) return null
+  return {
+    utc_day: utcDay,
+    usd: Math.max(0, num(raw.usd, 0)),
+    provider: str(raw.provider),
+    plan: str(raw.plan),
+    model: str(raw.model),
+    input_tokens: Math.max(0, Math.round(num(raw.input_tokens, 0))),
+    output_tokens: Math.max(0, Math.round(num(raw.output_tokens, 0))),
+    billing_mode: str(raw.billing_mode),
+    run_id: str(raw.run_id),
+    ts: num(raw.ts, 0)
   }
 }
 
@@ -221,11 +375,106 @@ export function parseBotDetail(raw: unknown): BotDetailDTO | null {
   const grants = Array.isArray(raw.grants)
     ? raw.grants.map(parseBotGrant).filter((g): g is BotGrantDTO => g !== null)
     : []
+  const recentSpend = Array.isArray(raw.recent_spend)
+    ? raw.recent_spend.map(parseBotSpendEntry).filter((e): e is BotSpendEntryDTO => e !== null)
+    : []
   return {
     bot,
     grants,
+    recent_spend: recentSpend,
     paused: bool(raw.paused, bot.paused)
   }
+}
+
+export function parseBotRunResult(raw: unknown): BotRunResultDTO | null {
+  if (!isRecord(raw)) return null
+  const botId = str(raw.bot_id).trim()
+  if (!botId) return null
+  return {
+    ok: bool(raw.ok, true),
+    run_id: str(raw.run_id),
+    bot_id: botId,
+    session_id: str(raw.session_id),
+    reply: str(raw.reply),
+    model: str(raw.model),
+    provider: str(raw.provider),
+    plan: str(raw.plan),
+    input_tokens: Math.max(0, Math.round(num(raw.input_tokens, 0))),
+    output_tokens: Math.max(0, Math.round(num(raw.output_tokens, 0))),
+    cost_usd: Math.max(0, num(raw.cost_usd, 0)),
+    spent_today_usd: Math.max(0, num(raw.spent_today_usd, 0)),
+    remaining_usd: Math.max(0, num(raw.remaining_usd, 0)),
+    routine_id: typeof raw.routine_id === 'string' && raw.routine_id.trim() ? raw.routine_id.trim() : null,
+    status: str(raw.status, 'ok')
+  }
+}
+
+export function parseBotGrantRunModeResult(
+  raw: unknown
+): { ok: boolean; bot_id: string; grant: BotGrantDTO | null } | null {
+  if (!isRecord(raw)) return null
+  const botId = str(raw.bot_id).trim()
+  if (!botId) return null
+  return {
+    ok: bool(raw.ok, false),
+    bot_id: botId,
+    grant: parseBotGrant(raw.grant)
+  }
+}
+
+/** Extract the JSON body following ` — ` from an IPC-wrapped or raw daemon HTTP error. */
+function parseErrorJsonBody(err: unknown): { status: number | null; body: Record<string, unknown> | null } {
+  const msg = err instanceof Error ? err.message : String(err)
+  const statusMatch = msg.match(/HTTP (\d{3})/)
+  const status = statusMatch ? Number(statusMatch[1]) : null
+  const cut = msg.indexOf(' — ')
+  if (cut < 0) return { status, body: null }
+  const rawBody = msg.slice(cut + 3).trim()
+  if (!rawBody.startsWith('{')) return { status, body: null }
+  try {
+    const parsed: unknown = JSON.parse(rawBody)
+    return { status, body: isRecord(parsed) ? parsed : null }
+  } catch {
+    return { status, body: null }
+  }
+}
+
+/**
+ * Parse a Prometheus HTTP 409 confirmation challenge (power widening, enable, purge, or
+ * unattended grant promotion). Returns null for non-409 errors or other 409s (e.g. already_exists).
+ */
+export function parseBotConfirmChallenge(err: unknown): BotConfirmChallengeDTO | null {
+  const { status, body } = parseErrorJsonBody(err)
+  if (status !== 409 || !body) return null
+  const code = str(body.code).trim()
+  if (!CONFIRM_CODES.has(code) && !code.endsWith('_requires_confirm')) return null
+  const reasons = strList(body.reasons).map((r) => r.trim()).filter((r) => r.length > 0)
+  if (reasons.length === 0) return null
+  const tok = typeof body.confirm_token === 'string' && body.confirm_token.trim() ? body.confirm_token.trim() : null
+  const ttl =
+    typeof body.confirm_expires_in_seconds === 'number' && Number.isFinite(body.confirm_expires_in_seconds)
+      ? Math.max(1, Math.round(body.confirm_expires_in_seconds))
+      : null
+  return {
+    code,
+    error: strNonEmpty(body.error, reasons.join('; ')),
+    reasons,
+    confirm_token: tok,
+    confirm_expires_in_seconds: ttl
+  }
+}
+
+/** Human-readable error message from a daemon /api/bots call (prefers daemon's detail/error prose). */
+export function parseBotErrorMessage(err: unknown): string {
+  const { body } = parseErrorJsonBody(err)
+  if (body) {
+    const detail = typeof body.detail === 'string' && body.detail.trim() ? body.detail.trim() : ''
+    const error = typeof body.error === 'string' && body.error.trim() ? body.error.trim() : ''
+    if (detail) return detail
+    if (error) return error
+  }
+  const msg = err instanceof Error ? err.message : String(err)
+  return msg.replace(/^Error invoking remote method '[^']+':\s*Error:\s*/i, '').trim() || 'Request failed'
 }
 
 /** Daily spend percentage (0..100). Returns 100 when cap <= 0 and spend > 0, else 0 when cap <= 0. */
@@ -245,6 +494,12 @@ export function botBudgetTone(spent: number, cap: number): BotTone {
 export function fmtUsd(amount: number): string {
   if (!Number.isFinite(amount)) return '$0.00'
   return `$${Math.max(0, amount).toFixed(2)}`
+}
+
+export function fmtUsdPrecise(amount: number): string {
+  if (!Number.isFinite(amount)) return '$0.0000'
+  const v = Math.max(0, amount)
+  return v > 0 && v < 0.01 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`
 }
 
 export function fmtDeploymentBadge(deployment: BotDeployment): { label: string; tone: BotTone } {
@@ -273,10 +528,270 @@ export function fmtMemoryBadge(
   return { label: 'Isolated memory', tone: 'ok' }
 }
 
+export function fmtGrantRunModeBadge(runMode: BotGrantRunMode): { label: string; tone: BotTone } {
+  return runMode === 'unattended'
+    ? { label: 'Scheduled & unattended', tone: 'warn' }
+    : { label: 'Attended chat only', tone: 'muted' }
+}
+
 export function extraCriticalCount(extra: BotExtraCriticalDTO): number {
   return extra.tools.length + extra.commands.length + extra.paths.length
 }
 
 export function isBotsRouteMissing(status: number | null): boolean {
   return status === 404
+}
+
+// ── Organization: Groups & Tags (display-only, no security meaning) ───────────
+
+export function botGroupsList(bots: readonly BotSummaryDTO[]): string[] {
+  const seen = new Set<string>()
+  for (const b of bots) {
+    if (b.group && b.group.trim()) seen.add(b.group.trim())
+  }
+  return [...seen].sort((a, z) => a.localeCompare(z))
+}
+
+export function botTagsList(bots: readonly BotSummaryDTO[]): string[] {
+  const seen = new Set<string>()
+  for (const b of bots) {
+    for (const t of b.tags) {
+      if (t.trim()) seen.add(t.trim())
+    }
+  }
+  return [...seen].sort((a, z) => a.localeCompare(z))
+}
+
+export function filterBots(
+  bots: readonly BotSummaryDTO[],
+  opts: { query?: string; group?: string | null; tag?: string | null }
+): BotSummaryDTO[] {
+  const q = (opts.query ?? '').trim().toLowerCase()
+  const group = opts.group ?? null
+  const tag = opts.tag ?? null
+  return bots.filter((b) => {
+    if (group === UNGROUPED_FILTER) {
+      if (b.group) return false
+    } else if (group) {
+      if (b.group !== group) return false
+    }
+    if (tag && !b.tags.includes(tag)) return false
+    if (!q) return true
+    const hay = [b.id, b.name, b.group ?? '', ...b.tags].join(' ').toLowerCase()
+    return hay.includes(q)
+  })
+}
+
+export interface BotRosterGroup {
+  group: string | null
+  label: string
+  bots: BotSummaryDTO[]
+}
+
+export function groupBotsByGroup(bots: readonly BotSummaryDTO[]): BotRosterGroup[] {
+  const buckets = new Map<string, BotSummaryDTO[]>()
+  const ungrouped: BotSummaryDTO[] = []
+  for (const b of bots) {
+    if (b.group && b.group.trim()) {
+      const key = b.group.trim()
+      const list = buckets.get(key)
+      if (list) list.push(b)
+      else buckets.set(key, [b])
+    } else {
+      ungrouped.push(b)
+    }
+  }
+  const out: BotRosterGroup[] = [...buckets.entries()]
+    .sort(([a], [z]) => a.localeCompare(z))
+    .map(([group, items]) => ({ group, label: group, bots: items }))
+  if (ungrouped.length > 0) {
+    out.push({ group: null, label: 'Ungrouped', bots: ungrouped })
+  }
+  return out
+}
+
+// ── Create / Edit Form Draft & Payload Helpers ────────────────────────────────
+
+export interface BotFormRoutine {
+  id: string
+  schedule: string
+  prompt: string
+  enabled: boolean
+}
+
+export interface BotFormDraft {
+  id: string
+  name: string
+  group: string
+  tagsText: string
+  soulText: string
+  deployment: BotDeployment
+  exposure: 'internal' | 'internet-facing'
+  memory: BotMemoryMode
+  profile: string
+  enabled: boolean
+  modelBackend: string
+  modelPlan: string
+  modelName: string
+  spendDailyUsd: string
+  maxTurnsPerRun: string
+  allowedToolsText: string
+  extraCriticalToolsText: string
+  extraCriticalCommandsText: string
+  extraCriticalPathsText: string
+  routines: BotFormRoutine[]
+}
+
+export function emptyBotFormDraft(): BotFormDraft {
+  return {
+    id: '',
+    name: '',
+    group: '',
+    tagsText: '',
+    soulText: '',
+    deployment: 'light',
+    exposure: 'internal',
+    memory: 'isolated',
+    profile: 'minimal',
+    enabled: true,
+    modelBackend: 'local',
+    modelPlan: 'local',
+    modelName: '',
+    spendDailyUsd: '5.00',
+    maxTurnsPerRun: '12',
+    allowedToolsText: '',
+    extraCriticalToolsText: '',
+    extraCriticalCommandsText: '',
+    extraCriticalPathsText: '',
+    routines: []
+  }
+}
+
+export function botFormDraftFromSummary(bot: BotSummaryDTO): BotFormDraft {
+  const exposure: 'internal' | 'internet-facing' =
+    bot.exposure === 'internet-facing' ? 'internet-facing' : 'internal'
+  return {
+    id: bot.id,
+    name: bot.name,
+    group: bot.group ?? '',
+    tagsText: bot.tags.join(', '),
+    soulText: bot.soul_text ?? '',
+    deployment: bot.deployment,
+    exposure,
+    memory: exposure === 'internet-facing' ? 'isolated' : bot.memory,
+    profile: bot.profile || 'minimal',
+    enabled: bot.enabled,
+    modelBackend: bot.model.backend || 'local',
+    modelPlan: bot.model.plan || '',
+    modelName: bot.model.model ?? '',
+    spendDailyUsd: String(bot.limits.spend_daily_usd),
+    maxTurnsPerRun: String(bot.limits.max_turns_per_run || 12),
+    allowedToolsText: bot.allowed_tools.join(', '),
+    extraCriticalToolsText: bot.extra_critical.tools.join(', '),
+    extraCriticalCommandsText: bot.extra_critical.commands.join(', '),
+    extraCriticalPathsText: bot.extra_critical.paths.join(', '),
+    routines: bot.routines.map((r) => ({
+      id: r.id,
+      schedule: r.schedule,
+      prompt: r.prompt ?? '',
+      enabled: r.enabled
+    }))
+  }
+}
+
+export function parseCsvList(raw: string): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const part of raw.split(',')) {
+    const clean = part.trim()
+    if (clean && !seen.has(clean)) {
+      seen.add(clean)
+      out.push(clean)
+    }
+  }
+  return out
+}
+
+export function validateBotFormDraft(draft: BotFormDraft, mode: 'create' | 'edit'): string | null {
+  if (mode === 'create' && !isValidBotId(draft.id)) {
+    return 'Bot ID must be a lowercase slug (letters, digits, hyphens, or underscores; 1–64 chars).'
+  }
+  if (!draft.name.trim()) {
+    return 'Bot name is required.'
+  }
+  if (mode === 'create' && !draft.soulText.trim()) {
+    return 'Soul / persona instructions are required.'
+  }
+  if (draft.exposure === 'internet-facing' && draft.memory === 'read_main') {
+    return 'Internet-facing bots must use isolated memory.'
+  }
+  if (
+    draft.exposure === 'internet-facing' &&
+    !(INTERNET_FACING_ALLOWED_PROFILES as readonly string[]).includes(draft.profile.trim())
+  ) {
+    return `Internet-facing bots require a restricted profile (${INTERNET_FACING_ALLOWED_PROFILES.join(', ')}).`
+  }
+  if (!draft.modelBackend.trim()) {
+    return 'Model backend is required (e.g. local, anthropic, openai).'
+  }
+  const spend = Number(draft.spendDailyUsd)
+  if (!Number.isFinite(spend) || spend < 0) {
+    return 'Daily spend cap must be a non-negative number.'
+  }
+  const turns = Number(draft.maxTurnsPerRun)
+  if (!Number.isInteger(turns) || turns < 1) {
+    return 'Max turns per run must be a positive integer.'
+  }
+  const routineIds = new Set<string>()
+  for (const r of draft.routines) {
+    const rid = r.id.trim()
+    if (!rid) return 'Every routine requires an ID.'
+    if (routineIds.has(rid)) return `Duplicate routine ID: ${rid}`
+    routineIds.add(rid)
+    if (!r.schedule.trim()) return `Routine "${rid}" requires a cron schedule.`
+    if (!r.prompt.trim()) return `Routine "${rid}" requires a prompt.`
+  }
+  return null
+}
+
+export function buildBotPayload(draft: BotFormDraft, mode: 'create' | 'edit'): Record<string, unknown> {
+  const memory: BotMemoryMode = draft.exposure === 'internet-facing' ? 'isolated' : draft.memory
+  const groupClean = draft.group.trim()
+  const modelObj: Record<string, unknown> = {
+    backend: draft.modelBackend.trim(),
+    plan: draft.modelPlan.trim(),
+    ...(draft.modelName.trim() ? { model: draft.modelName.trim() } : { model: null })
+  }
+  const payload: Record<string, unknown> = {
+    ...(mode === 'create' ? { id: draft.id.trim().toLowerCase() } : {}),
+    name: draft.name.trim(),
+    group: groupClean || null,
+    tags: parseCsvList(draft.tagsText),
+    deployment: draft.deployment,
+    exposure: draft.exposure,
+    memory,
+    profile: draft.profile.trim() || 'minimal',
+    enabled: draft.enabled,
+    model: modelObj,
+    limits: {
+      spend_daily_usd: Number(draft.spendDailyUsd),
+      max_turns_per_run: Number(draft.maxTurnsPerRun)
+    },
+    allowed_tools: parseCsvList(draft.allowedToolsText),
+    extra_critical: {
+      tools: parseCsvList(draft.extraCriticalToolsText),
+      commands: parseCsvList(draft.extraCriticalCommandsText),
+      paths: parseCsvList(draft.extraCriticalPathsText)
+    },
+    routines: draft.routines.map((r) => ({
+      id: r.id.trim(),
+      schedule: r.schedule.trim(),
+      prompt: r.prompt.trim(),
+      enabled: r.enabled
+    }))
+  }
+  if (draft.soulText.trim()) {
+    payload.soul_text = draft.soulText.trim()
+  }
+  return payload
 }

@@ -431,7 +431,7 @@ export function MissionControl({
               return (
                 <div key={item.key} style={row}>
                   <span style={{ ...ellipsis, fontFamily: MONO, fontSize: 12, color: 'var(--lapis-text)' }} title={a.description}>
-                    {a.toolName}
+                    {a.botId ? `[Bot: ${a.botId}] ` : ''}{a.toolName}
                   </span>
                   {/* SPRINT-CONSENT: this triage row offers ONLY the grant-free action, and says
                       so on the button. Anything that outlives the call has an extent that must be

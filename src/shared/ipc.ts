@@ -770,6 +770,8 @@ export interface ApprovalRequest {
    * ordinary request. @shared/workers names it on the card.
    */
   workerTaskId?: string
+  /** A Bot run's request (WP-X.48): the bot id that asked, so NEEDS YOU labels it clearly. */
+  botId?: string
   /** The conversation the request belongs to — sent on a worker's and a desktop task's request. */
   sessionId?: string
   /**
