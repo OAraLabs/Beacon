@@ -60,7 +60,7 @@ function assert(cond: boolean, label: string): void {
   if (!cond) failures++
 }
 
-const EXPECTED = 35
+const EXPECTED = 38
 process.on('exit', () => {
   if (checks !== EXPECTED) {
     console.error(`[bots-smoke] FAIL — ran ${checks} checks, expected ${EXPECTED}`)
@@ -416,14 +416,37 @@ assert(
   'buildBotPayload produces clean create payload with deduplicated tags and soul_text'
 )
 const editDraft = botFormDraftFromSummary(roster.bots[0])
-const builtEdit = buildBotPayload(editDraft, 'edit')
+const builtEditUnchangedSoul = buildBotPayload(editDraft, 'edit', { initialSoulText: editDraft.soulText })
 assert(
-  !('id' in builtEdit) &&
-    builtEdit.name === 'Curator Bot' &&
-    builtEdit.group === 'Research' &&
-    Array.isArray(builtEdit.routines) &&
-    (builtEdit.routines as Array<Record<string, unknown>>)[0]?.prompt === 'Summarize morning news.',
-  'botFormDraftFromSummary + buildBotPayload round-trips edit fields without sending immutable id'
+  !('id' in builtEditUnchangedSoul) &&
+    !('soul_text' in builtEditUnchangedSoul) &&
+    builtEditUnchangedSoul.name === 'Curator Bot' &&
+    builtEditUnchangedSoul.group === 'Research' &&
+    Array.isArray(builtEditUnchangedSoul.routines) &&
+    (builtEditUnchangedSoul.routines as Array<Record<string, unknown>>)[0]?.prompt === 'Summarize morning news.',
+  'botFormDraftFromSummary + buildBotPayload omits unchanged soul_text on edit and omits immutable id'
+)
+const builtEditChangedSoul = buildBotPayload(
+  { ...editDraft, soulText: 'Updated persona instructions.' },
+  'edit',
+  { initialSoulText: editDraft.soulText }
+)
+assert(
+  builtEditChangedSoul.soul_text === 'Updated persona instructions.',
+  'buildBotPayload includes soul_text when persona was edited'
+)
+assert(
+  validateBotFormDraft({ ...draft, spendDailyUsd: '' }, 'create')?.includes('Daily spend cap') === true &&
+    validateBotFormDraft({ ...draft, spendDailyUsd: '   ' }, 'create')?.includes('Daily spend cap') === true &&
+    validateBotFormDraft({ ...draft, maxTurnsPerRun: '' }, 'create')?.includes('Max turns') === true,
+  'validateBotFormDraft rejects blank spendDailyUsd and maxTurnsPerRun instead of coercing to 0'
+)
+assert(
+  validateBotFormDraft({ ...editDraft, soulText: '   ' }, 'edit', { initialSoulText: editDraft.soulText })?.includes(
+    'cannot be blank'
+  ) === true &&
+    validateBotFormDraft({ ...editDraft, soulText: '' }, 'edit', { initialSoulText: '' }) === null,
+  'validateBotFormDraft rejects blanking an existing soul_text on edit while permitting untouched empty initial soul'
 )
 
 // Existing display & budget helpers
@@ -475,7 +498,12 @@ const editorSrc = readFileSync('src/renderer/src/components/BotEditorForm.tsx', 
 const restSrc = readFileSync('src/main/connection/rest.ts', 'utf8')
 assert(
   panelSrc.includes('confirmRevokeBotId') &&
+    panelSrc.includes('rosterReqRef') &&
     panelSrc.includes('detailReqRef') &&
+    panelSrc.includes('runningByBot') &&
+    panelSrc.includes('deletingBotId') &&
+    panelSrc.includes('revokingBotId') &&
+    panelSrc.includes('grantBusyKey') &&
     panelSrc.includes('revokeBotGrants(detail.bot.id)') &&
     panelSrc.includes('pendingGrantPromote') &&
     panelSrc.includes('botGrantRunModePath') &&
@@ -485,5 +513,5 @@ assert(
     editorSrc.includes('confirm_token') &&
     restSrc.includes('isBotsConfirmablePath') &&
     restSrc.includes('isBotRunPath'),
-  'BotsPanel, BotEditorForm, and rest.ts enforce server confirm_token flows, grant run-mode confirm gate, and bot run timeouts'
+  'BotsPanel, BotEditorForm, and rest.ts enforce server confirm_token flows, per-bot async scoping, grant run-mode confirm gate, and bot run timeouts'
 )

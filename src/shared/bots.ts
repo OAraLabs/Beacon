@@ -712,7 +712,11 @@ export function parseCsvList(raw: string): string[] {
   return out
 }
 
-export function validateBotFormDraft(draft: BotFormDraft, mode: 'create' | 'edit'): string | null {
+export function validateBotFormDraft(
+  draft: BotFormDraft,
+  mode: 'create' | 'edit',
+  opts?: { initialSoulText?: string }
+): string | null {
   if (mode === 'create' && !isValidBotId(draft.id)) {
     return 'Bot ID must be a lowercase slug (letters, digits, hyphens, or underscores; 1–64 chars).'
   }
@@ -721,6 +725,9 @@ export function validateBotFormDraft(draft: BotFormDraft, mode: 'create' | 'edit
   }
   if (mode === 'create' && !draft.soulText.trim()) {
     return 'Soul / persona instructions are required.'
+  }
+  if (mode === 'edit' && (opts?.initialSoulText ?? '').trim().length > 0 && !draft.soulText.trim()) {
+    return 'Soul / persona instructions cannot be blank.'
   }
   if (draft.exposure === 'internet-facing' && draft.memory === 'read_main') {
     return 'Internet-facing bots must use isolated memory.'
@@ -734,9 +741,15 @@ export function validateBotFormDraft(draft: BotFormDraft, mode: 'create' | 'edit
   if (!draft.modelBackend.trim()) {
     return 'Model backend is required (e.g. local, anthropic, openai).'
   }
+  if (!draft.spendDailyUsd.trim()) {
+    return 'Daily spend cap is required.'
+  }
   const spend = Number(draft.spendDailyUsd)
   if (!Number.isFinite(spend) || spend < 0) {
     return 'Daily spend cap must be a non-negative number.'
+  }
+  if (!draft.maxTurnsPerRun.trim()) {
+    return 'Max turns per run is required.'
   }
   const turns = Number(draft.maxTurnsPerRun)
   if (!Number.isInteger(turns) || turns < 1) {
@@ -754,7 +767,11 @@ export function validateBotFormDraft(draft: BotFormDraft, mode: 'create' | 'edit
   return null
 }
 
-export function buildBotPayload(draft: BotFormDraft, mode: 'create' | 'edit'): Record<string, unknown> {
+export function buildBotPayload(
+  draft: BotFormDraft,
+  mode: 'create' | 'edit',
+  opts?: { initialSoulText?: string }
+): Record<string, unknown> {
   const memory: BotMemoryMode = draft.exposure === 'internet-facing' ? 'isolated' : draft.memory
   const groupClean = draft.group.trim()
   const modelObj: Record<string, unknown> = {
@@ -790,8 +807,13 @@ export function buildBotPayload(draft: BotFormDraft, mode: 'create' | 'edit'): R
       enabled: r.enabled
     }))
   }
-  if (draft.soulText.trim()) {
-    payload.soul_text = draft.soulText.trim()
+  const trimmedSoul = draft.soulText.trim()
+  const soulUnchanged =
+    mode === 'edit' &&
+    opts?.initialSoulText !== undefined &&
+    trimmedSoul === opts.initialSoulText.trim()
+  if (trimmedSoul && !soulUnchanged) {
+    payload.soul_text = trimmedSoul
   }
   return payload
 }

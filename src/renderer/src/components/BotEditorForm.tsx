@@ -1,4 +1,4 @@
-import { useCallback, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { isAuthError } from '@shared/daemon-api'
 import {
   BOTS_LIST_PATH,
@@ -161,6 +161,14 @@ export function BotEditorForm({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pendingConfirm, setPendingConfirm] = useState<PendingWideningConfirm | null>(null)
+  const aliveRef = useRef(true)
+
+  useEffect(() => {
+    aliveRef.current = true
+    return () => {
+      aliveRef.current = false
+    }
+  }, [])
 
   const patch = useCallback((next: Partial<BotFormDraft>) => {
     setDraft((prev) => ({ ...prev, ...next }))
@@ -184,13 +192,15 @@ export function BotEditorForm({
   }, [])
 
   const addRoutine = useCallback(() => {
-    setDraft((prev) => ({
-      ...prev,
-      routines: [
-        ...prev.routines,
-        { id: `routine-${prev.routines.length + 1}`, schedule: '0 9 * * *', prompt: '', enabled: true }
-      ]
-    }))
+    setDraft((prev) => {
+      const used = new Set(prev.routines.map((r) => r.id.trim()))
+      let idx = prev.routines.length + 1
+      while (used.has(`routine-${idx}`)) idx++
+      return {
+        ...prev,
+        routines: [...prev.routines, { id: `routine-${idx}`, schedule: '0 9 * * *', prompt: '', enabled: true }]
+      }
+    })
     setPendingConfirm(null)
     setError(null)
   }, [])
@@ -215,8 +225,9 @@ export function BotEditorForm({
 
   const submit = useCallback(
     async (confirmed?: PendingWideningConfirm) => {
+      const soulOpts = { initialSoulText: initialDraft.soulText }
       if (!confirmed) {
-        const validationErr = validateBotFormDraft(draft, mode)
+        const validationErr = validateBotFormDraft(draft, mode, soulOpts)
         if (validationErr) {
           setError(validationErr)
           return
@@ -225,7 +236,7 @@ export function BotEditorForm({
       setSaving(true)
       setError(null)
       const targetId = confirmed ? confirmed.botId : draft.id.trim().toLowerCase()
-      const basePayload = confirmed ? confirmed.payload : buildBotPayload(draft, mode)
+      const basePayload = confirmed ? confirmed.payload : buildBotPayload(draft, mode, soulOpts)
       const body = confirmed
         ? {
             ...basePayload,
@@ -240,6 +251,7 @@ export function BotEditorForm({
           body,
           mode === 'create' ? 'POST' : 'PUT'
         )) as { bot?: unknown; widening_confirmed?: string[] } | null
+        if (!aliveRef.current) return
         const saved = parseBotSummary(raw?.bot)
         if (!saved) throw new Error('Unexpected response while saving bot manifest')
         setPendingConfirm(null)
@@ -251,6 +263,7 @@ export function BotEditorForm({
               : `Updated bot ${saved.id}.`
         onSaved(saved, msg)
       } catch (err) {
+        if (!aliveRef.current) return
         if (isAuthError(err)) {
           onAuthError()
           return
@@ -263,10 +276,10 @@ export function BotEditorForm({
         setPendingConfirm(null)
         setError(parseBotErrorMessage(err))
       } finally {
-        setSaving(false)
+        if (aliveRef.current) setSaving(false)
       }
     },
-    [draft, mode, onAuthError, onSaved]
+    [draft, initialDraft.soulText, mode, onAuthError, onSaved]
   )
 
   const internetFacing = draft.exposure === 'internet-facing'
@@ -326,8 +339,8 @@ export function BotEditorForm({
             limits, or instructions:
           </div>
           <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {pendingConfirm.challenge.reasons.map((reason) => (
-              <li key={reason}>{reason}</li>
+            {pendingConfirm.challenge.reasons.map((reason, idx) => (
+              <li key={`${idx}-${reason}`}>{reason}</li>
             ))}
           </ul>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -412,7 +425,11 @@ export function BotEditorForm({
             rows={4}
             value={draft.soulText}
             disabled={saving}
-            placeholder="Describe this bot's role, tone, and boundaries…"
+            placeholder={
+              mode === 'edit' && !initialDraft.soulText.trim()
+                ? 'Leave blank to keep the existing SOUL.md file unchanged, or enter new persona instructions…'
+                : "Describe this bot's role, tone, and boundaries…"
+            }
             style={{ ...fieldStyle(saving), resize: 'vertical', lineHeight: 1.5 }}
             onChange={(e) => patch({ soulText: e.target.value })}
           />
