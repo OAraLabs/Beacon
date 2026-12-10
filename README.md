@@ -60,7 +60,7 @@ Built for Prometheus `0.10.0+` (each daemon subsystem is experimental and off by
 
 - **Per-turn unified diffs** — inspect unified diffs on file checkpoints before deciding whether to restore a turn.
 - **Outside-agent handoffs (owner-only)** — under **Coding → Handoffs**, toggle per-project egress (default off, folder-bound), preview the server-compiled brief and confirm by hash before launching a confined outside ACP agent, watch live status, and cancel in flight.
-- **OAra Blackboard mission overlay (owner-only)** — under **Coding → Blackboard**, inspect git-verified mission progress, the pinned `mission.md` constitution, roadmap items, the append-only interpretations log, active worker worktrees, and Pillar status + **Revoke** (the daemon mints a pillar-only credential with a limited scope and never displays tokens in the UI). The coordinator is the separate **OAra Blackboard** pillar (not yet available); Prometheus `0.10.0` ships the open core it plugs into.
+- **OAra Blackboard mission overlay (owner-only)** — under **Coding → Blackboard**, inspect git-verified mission progress, the pinned `mission.md` constitution, roadmap items, the append-only interpretations log, active worker worktrees, and Pillar status + **Revoke** (the daemon mints a pillar-only credential with a limited scope and never displays tokens in the UI). The coordinator lives in the OAra Blackboard pillar, which is separate and not yet available; this release ships the open core in Prometheus that the pillar plugs into.
 
 ### Bots roster & manager (owner-only)
 
