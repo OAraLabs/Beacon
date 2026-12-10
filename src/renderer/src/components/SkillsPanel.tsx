@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { asList, isAuthError, mergeSkillPins, type SkillDTO, type SkillDraftDTO, type SkillListDTO } from '@shared/daemon-api'
 import { usePreview } from '../preview-store'
 import { NotAuthorized } from './NotAuthorized'
@@ -38,7 +38,7 @@ function age(iso?: string): string {
   return `${Math.floor(s / 86400)}d ago`
 }
 
-function DraftCard({ draft }: { draft: SkillDraftDTO }) {
+function DraftCard({ draft, onResolved }: { draft: SkillDraftDTO; onResolved?: (action: 'accept' | 'reject') => void }) {
   const [content, setContent] = useState<string | null>(null)
   const [edited, setEdited] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
@@ -70,7 +70,8 @@ function DraftCard({ draft }: { draft: SkillDraftDTO }) {
       // Beacon redline: an edited draft is accepted as-edited (the daemon persists the edit).
       const body = action === 'accept' && edited !== null && edited !== content ? { content: edited } : undefined
       await b.daemon.write(`/api/learning/skill-drafts/${encodeURIComponent(draft.draft_id)}/${action}`, body, 'POST')
-      // The 5s poll removes the card; an accept that the daemon's persistence rejected (422) throws,
+      onResolved?.(action)
+      // Refresh immediately (and the 5s poll reconciles); an accept rejected (422) throws,
       // leaving the draft in place with the reason surfaced inline.
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
@@ -161,6 +162,13 @@ export function SkillsPanel() {
   const [authErr, setAuthErr] = useState(false)
   const [seen, setSeen] = useState(false)
   const { open: openPreview } = usePreview()
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const loadInstalled = useCallback((): void => {
     const b = window.beacon
@@ -169,6 +177,7 @@ export function SkillsPanel() {
       b.daemon.get('/api/skills').catch(() => []),
       b.daemon.get('/api/skills/list').catch(() => null)
     ]).then(([rawSkills, rawList]) => {
+      if (!mountedRef.current) return
       setInstalled(asList<SkillDTO>(rawSkills))
       const map: Record<string, { pinned: boolean; state?: string }> = {}
       for (const s of asList<SkillListDTO>(rawList)) {
@@ -184,12 +193,14 @@ export function SkillsPanel() {
     void b.daemon
       .get('/api/learning/skill-drafts')
       .then((d) => {
+        if (!mountedRef.current) return
         const list = (d as { drafts?: SkillDraftDTO[] })?.drafts
         setDrafts(Array.isArray(list) ? list : [])
         setAuthErr(false)
         setSeen(true)
       })
       .catch((e) => {
+        if (!mountedRef.current) return
         if (isAuthError(e)) setAuthErr(true)
         setSeen(true)
       })
@@ -258,7 +269,7 @@ export function SkillsPanel() {
             : 'Proposed drafts awaiting review — accept to install under skills/auto/'}
         </span>
       </div>
-      <div style={body}>
+      <div style={body} role="tabpanel" aria-label={section === 'installed' ? 'Installed and pinned skills' : 'Proposed skill drafts'}>
         {section === 'installed' ? (
           mergedSkills.length === 0 ? (
             <div style={empty}>
@@ -306,7 +317,16 @@ export function SkillsPanel() {
             Drafts appear when GEPA or video ingestion proposes a new skill.
           </div>
         ) : (
-          drafts.map((d) => <DraftCard key={d.draft_id} draft={d} />)
+          drafts.map((d) => (
+            <DraftCard
+              key={d.draft_id}
+              draft={d}
+              onResolved={(action) => {
+                poll()
+                if (action === 'accept') loadInstalled()
+              }}
+            />
+          ))
         )}
       </div>
     </div>

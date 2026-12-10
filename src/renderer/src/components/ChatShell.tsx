@@ -2440,7 +2440,8 @@ export function ChatShell({
                                 aria-label="Retry with model"
                                 style={{
                                   position: 'absolute',
-                                  top: '100%',
+                                  bottom: '100%',
+                                  marginBottom: 4,
                                   right: 0,
                                   zIndex: 30,
                                   minWidth: 190,

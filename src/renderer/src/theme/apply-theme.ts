@@ -57,11 +57,21 @@ export async function loadAndApplyTheme(): Promise<Theme> {
 }
 
 let activeFont: FontPreset = DEFAULT_FONT_PRESET
+const fontListeners = new Set<(preset: FontPreset) => void>()
+
+/** Subscribe to typography preset changes (e.g., triggered via Cmd+K while Appearance is open). */
+export function onFontPresetChange(cb: (preset: FontPreset) => void): () => void {
+  fontListeners.add(cb)
+  return () => {
+    fontListeners.delete(cb)
+  }
+}
 
 /** Apply a typography preset to the document root immediately (no reload). */
 export function applyFontPreset(preset: FontPreset): void {
   activeFont = preset
   document.documentElement.setAttribute('data-font', preset)
+  for (const cb of fontListeners) cb(preset)
 }
 
 /** The typography preset currently applied in this window. */

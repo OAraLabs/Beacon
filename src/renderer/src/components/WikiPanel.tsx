@@ -277,7 +277,7 @@ export function WikiPanel() {
           </div>
           <span className="wiki-mode-meta">Durable agent memory (editable in Config → Memory)</span>
         </div>
-        <div className="wiki-memory-scroll">
+        <div className="wiki-memory-scroll" role="tabpanel" aria-label="Memory">
           {memLoading ? (
             <div style={{ color: 'var(--c-text-dim)', fontSize: 13 }}>Reading memory…</div>
           ) : (
@@ -312,7 +312,7 @@ export function WikiPanel() {
           <span className="wiki-mode-meta">compiled {fmtWikiTime(wikiStats.last_compiled)}</span>
         ) : null}
       </div>
-      <div style={panel}>
+      <div style={panel} role="tabpanel" aria-label="Wiki">
         <div style={rail}>
         <div style={railHead}>
           <input

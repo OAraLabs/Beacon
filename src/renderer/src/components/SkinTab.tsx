@@ -10,7 +10,7 @@ import {
 } from '@shared/theme'
 import { FONT_PRESET_META, type FontPreset } from '@shared/typography'
 import { useEffect, useState } from 'react'
-import { currentFontPreset, currentThemeChoice, setFontPreset, setThemeChoice } from '../theme/apply-theme'
+import { currentFontPreset, currentThemeChoice, onFontPresetChange, setFontPreset, setThemeChoice } from '../theme/apply-theme'
 
 // Config → Skin. The handoff is explicit: "the skin label belongs in Config, not the header of
 // every session", so the plate moved off the thread header and this is where it landed. Screen 4
@@ -34,6 +34,7 @@ export function SkinTab() {
     setLocal(currentThemeChoice() ?? THEMES[0])
     setWorn((document.documentElement.getAttribute('data-theme') as Theme) ?? THEMES[0])
     setFontLocal(currentFontPreset())
+    return onFontPresetChange(setFontLocal)
   }, [])
 
   // While SYSTEMA is worn, an OS flip changes the resolved plate — apply-theme re-skins the document,

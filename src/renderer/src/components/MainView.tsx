@@ -975,10 +975,15 @@ export function MainView() {
     panelRef.current = recalled
     setPanel(recalled)
   }, [active])
-  /** The dock is SHOWING only on a surface it can sit beside (the thread, or a coding run):
-   *  `open` persists across views and launch lands on Mission, so the dock group's pressed state
-   *  and the palette's verbs derive from this, not from `open` alone. */
-  const panelShowing = canDock(view) && panel.open
+  const [focusMode, setFocusMode] = useState(false)
+  const focusModeRef = useRef(false)
+  focusModeRef.current = focusMode
+  const viewHistoryRef = useRef<ViewHistory>(initialViewHistory(keptView ?? DEFAULT_VIEW))
+  const steppingHistoryRef = useRef(false)
+  /** The dock is SHOWING only on a surface it can sit beside (the thread, or a coding run) and
+   *  not suppressed by Focus mode: `open` persists across views and launch lands on Mission, so
+   *  the dock group's pressed state and the palette's verbs derive from this, not from `open` alone. */
+  const panelShowing = !focusMode && canDock(view) && panel.open
   // The session list's width is the user's (a divider on its right edge). DESIRED width persists;
   // what renders is that width fitted to the window and to the dock when one is showing, so the
   // conversation never drops under its minimum because the list was dragged wide.
@@ -1005,12 +1010,6 @@ export function MainView() {
   // all of them, not around one.
   const conversationMin = panesMinWidth(layout.panes.length)
   const listShown = fitSessionListWidth(listWidth, viewportWidth, dockFootprint, conversationMin)
-  const [focusMode, setFocusMode] = useState(false)
-  const focusModeRef = useRef(false)
-  focusModeRef.current = focusMode
-  const focusSavedPanelRef = useRef<PanelState | null>(null)
-  const viewHistoryRef = useRef<ViewHistory>(initialViewHistory(keptView ?? DEFAULT_VIEW))
-  const steppingHistoryRef = useRef(false)
 
   /** R3, derived not stored: the session list yields to the wide panes (browser, terminal) — but
    *  only when keeping it would actually squeeze the conversation. See showSessions. */
@@ -1029,38 +1028,32 @@ export function MainView() {
   maxPanesRef.current = maxPanes
   const canOpenBeside = layout.panes.length < maxPanes && active !== null
   /** The dock group / composer / palette / ⌘1 ⌘2 ⌘3. On the chat view: the showing pane closes
-   *  the dock, anything else opens on it. From ANY OTHER view the toggle only ever opens — it
-   *  brings the chat view up with that pane; a persisted-open dock the user cannot see must never
-   *  "close" on the press that was meant to reveal it. */
+   *  the dock, anything else opens on it. From ANY OTHER view (or Focus mode) the toggle only ever
+   *  opens — a hidden dock must never "close" on the press that was meant to reveal it. */
   const togglePane = useCallback(
     (pane: PanelPane) => {
-      if (focusModeRef.current) setFocusMode(false)
+      if (focusModeRef.current) {
+        setFocusMode(false)
+        applyPanel({ open: true, pane })
+        return
+      }
       applyPanel(canDock(viewRef.current) ? togglePaneState(panelRef.current, pane) : { open: true, pane })
     },
     [applyPanel]
   )
   const toggleFocusMode = useCallback(() => {
-    if (!focusModeRef.current) {
-      focusSavedPanelRef.current = panelRef.current.open ? { ...panelRef.current } : null
-      setFocusMode(true)
-      if (panelRef.current.open) applyPanel({ ...panelRef.current, open: false })
-    } else {
-      setFocusMode(false)
-      const saved = focusSavedPanelRef.current
-      focusSavedPanelRef.current = null
-      if (saved?.open) applyPanel(saved)
-    }
-  }, [applyPanel])
+    setFocusMode((f) => !f)
+  }, [])
   const goViewBack = useCallback(() => {
-    const res = stepViewBack(viewHistoryRef.current, (v) => viewVisible(v, uiMode))
-    if (!res) return
+    const res = stepViewBack(viewHistoryRef.current, (v) => viewVisible(v, uiMode) && v !== viewRef.current)
+    if (!res || res.view === viewRef.current) return
     viewHistoryRef.current = res.history
     steppingHistoryRef.current = true
     setView(res.view)
   }, [uiMode])
   const goViewForward = useCallback(() => {
-    const res = stepViewForward(viewHistoryRef.current, (v) => viewVisible(v, uiMode))
-    if (!res) return
+    const res = stepViewForward(viewHistoryRef.current, (v) => viewVisible(v, uiMode) && v !== viewRef.current)
+    if (!res || res.view === viewRef.current) return
     viewHistoryRef.current = res.history
     steppingHistoryRef.current = true
     setView(res.view)
@@ -1073,7 +1066,13 @@ export function MainView() {
     viewHistoryRef.current = pushViewHistory(viewHistoryRef.current, view)
   }, [view])
   /** Show a pane (pop-in, reattach): never closes. */
-  const showPane = useCallback((pane: PanelPane) => applyPanel({ open: true, pane }), [applyPanel])
+  const showPane = useCallback(
+    (pane: PanelPane) => {
+      if (focusModeRef.current) setFocusMode(false)
+      applyPanel({ open: true, pane })
+    },
+    [applyPanel]
+  )
   const closePanel = useCallback(() => applyPanel({ ...panelRef.current, open: false }), [applyPanel])
   const onPanelWidth = useCallback((w: number) => {
     const pane = panelRef.current.pane
@@ -2057,13 +2056,13 @@ export function MainView() {
         e.preventDefault()
         setSheetOpen(false)
         setPaletteOpen((o) => !o)
-      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === '\\') {
+      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === '\\' && !inEditable(e)) {
         e.preventDefault()
         toggleFocusMode()
-      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === '[') {
+      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === '[' && !inEditable(e)) {
         e.preventDefault()
         goViewBack()
-      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === ']') {
+      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === ']' && !inEditable(e)) {
         e.preventDefault()
         goViewForward()
       } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && paneForChord(e.key)) {
@@ -2436,7 +2435,7 @@ export function MainView() {
                   Progress pane). Keyed by pane so switching panes clears a fallback; pinned to the
                   pane's width so a broken pane does not squeeze the conversation. The dock buttons
                   in the thread header, outside this boundary, still close it. */}
-              {panel.open ? (
+              {panelShowing ? (
                 <ErrorBoundary
                   key={panel.pane}
                   label={`the ${paneInfo(panel.pane).label} pane`}

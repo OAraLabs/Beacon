@@ -11,8 +11,12 @@ import { Icon } from './Icon'
 
 export function InstanceList() {
   const rows = instanceRows(useInstances())
-  const { status, latencyMs } = useGatewayLatency()
   if (!rows) return null
+  return <InstanceListSection rows={rows} />
+}
+
+function InstanceListSection({ rows }: { rows: InstanceRowView[] }) {
+  const { status, latencyMs } = useGatewayLatency()
   const activePing = status.state === 'connected' ? latencyMs : null
   return (
     <section className="instance-list" aria-label="Your Prometheus" data-testid="instance-list">

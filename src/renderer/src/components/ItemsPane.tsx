@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ArtifactEntry } from '@shared/ipc'
 import type { ViewId } from '@shared/views'
+import { viewVisible } from '@shared/ui-mode'
 import { asList } from '@shared/daemon-api'
 import { fmtArtifactTime, fmtSize, previewNotice, renderKindFor, renderTargetFor, sortArtifacts } from '@shared/artifacts'
 import {
@@ -14,6 +15,7 @@ import {
   type SessionWorkspaceDTO
 } from '@shared/checkpoints'
 import { usePreview } from '../preview-store'
+import { useUiMode } from '../ui-mode-store'
 import { useDeviceRole } from './OwnerOnlyNote'
 import { Icon } from './Icon'
 
@@ -32,9 +34,18 @@ export function ItemsPane({
   onOpenView?: (view: ViewId) => void
 }) {
   const role = useDeviceRole()
+  const uiMode = useUiMode()
   const limited = role === 'limited'
   const roleHeard = role !== undefined
   const preview = usePreview()
+  const reqSeqRef = useRef(0)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const [workspace, setWorkspace] = useState<SessionWorkspaceDTO | null | 'loading' | 'unavailable'>('loading')
   const [checkpoints, setCheckpoints] = useState<CheckpointRow[] | 'loading' | 'unavailable'>('loading')
@@ -45,6 +56,8 @@ export function ItemsPane({
   const refresh = useCallback(() => {
     const b = window.beacon
     if (!b) return
+    const seq = ++reqSeqRef.current
+    const isCurrent = (): boolean => mountedRef.current && reqSeqRef.current === seq
     setNote(null)
 
     if (!roleHeard || limited) {
@@ -53,13 +66,22 @@ export function ItemsPane({
       setArtifacts('loading')
       void b.artifacts
         .list()
-        .then((rows) => setArtifacts(sortArtifacts(Array.isArray(rows) ? rows : [])))
-        .catch(() => setArtifacts([]))
+        .then((rows) => {
+          if (isCurrent()) setArtifacts(sortArtifacts(Array.isArray(rows) ? rows : []))
+        })
+        .catch(() => {
+          if (isCurrent()) setArtifacts([])
+        })
     }
 
-    if (!sessionId || !roleHeard || limited) {
-      setWorkspace(limited ? 'unavailable' : null)
-      setCheckpoints(limited ? 'unavailable' : [])
+    if (!sessionId) {
+      setWorkspace(null)
+      setCheckpoints([])
+      return
+    }
+    if (!roleHeard || limited) {
+      setWorkspace(limited ? 'unavailable' : 'loading')
+      setCheckpoints(limited ? 'unavailable' : 'loading')
       return
     }
 
@@ -68,13 +90,21 @@ export function ItemsPane({
 
     void b.daemon
       .get(`/api/sessions/${encodeURIComponent(sessionId)}/workspace`)
-      .then((d) => setWorkspace((d as SessionWorkspaceDTO) ?? null))
-      .catch(() => setWorkspace('unavailable'))
+      .then((d) => {
+        if (isCurrent()) setWorkspace((d as SessionWorkspaceDTO) ?? null)
+      })
+      .catch(() => {
+        if (isCurrent()) setWorkspace('unavailable')
+      })
 
     void b.daemon
       .get(`/api/sessions/${encodeURIComponent(sessionId)}/checkpoints`)
-      .then((d) => setCheckpoints(sortCheckpoints(asList<CheckpointRow>((d as CheckpointListDTO)?.checkpoints))))
-      .catch(() => setCheckpoints('unavailable'))
+      .then((d) => {
+        if (isCurrent()) setCheckpoints(sortCheckpoints(asList<CheckpointRow>((d as CheckpointListDTO)?.checkpoints)))
+      })
+      .catch(() => {
+        if (isCurrent()) setCheckpoints('unavailable')
+      })
   }, [sessionId, roleHeard, limited])
 
   useEffect(() => {
@@ -128,7 +158,7 @@ export function ItemsPane({
           <section className="items-section" aria-label="Work folder">
             <div className="items-section-head">
               <span className="items-section-title">Work folder</span>
-              {onOpenView && !limited ? (
+              {onOpenView && !limited && viewVisible('files', uiMode) ? (
                 <button className="items-section-link" onClick={() => onOpenView('files')}>
                   Files
                 </button>
@@ -155,7 +185,7 @@ export function ItemsPane({
                 Checkpoints
                 {Array.isArray(checkpoints) && checkpoints.length > 0 ? <span className="items-count">{checkpoints.length}</span> : null}
               </span>
-              {onOpenView && !limited ? (
+              {onOpenView && !limited && viewVisible('checkpoints', uiMode) ? (
                 <button className="items-section-link" onClick={() => onOpenView('checkpoints')}>
                   Manage
                 </button>
@@ -178,7 +208,7 @@ export function ItemsPane({
                         {fmtCheckpointStats(cp) ? ` · ${fmtCheckpointStats(cp)}` : ''}
                       </span>
                     </div>
-                    {onOpenView ? (
+                    {onOpenView && !limited && viewVisible('checkpoints', uiMode) ? (
                       <button className="items-row-btn" onClick={() => onOpenView('checkpoints')}>
                         Inspect
                       </button>
@@ -196,7 +226,7 @@ export function ItemsPane({
                 Artifacts
                 {Array.isArray(artifacts) && artifacts.length > 0 ? <span className="items-count">{artifacts.length}</span> : null}
               </span>
-              {onOpenView && !limited ? (
+              {onOpenView && !limited && viewVisible('artifacts', uiMode) ? (
                 <button className="items-section-link" onClick={() => onOpenView('artifacts')}>
                   All
                 </button>

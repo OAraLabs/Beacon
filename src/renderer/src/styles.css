@@ -2156,7 +2156,7 @@ button {
 }
 .msg-copy:hover {
   color: var(--c-text);
-  background: var(--c-hover);
+  background: var(--hover);
   border-color: var(--c-line);
 }
 .msg-copy.is-copied {
