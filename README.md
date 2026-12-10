@@ -1,6 +1,6 @@
 # OAra Beacon
 
-The native desktop cockpit for **[Prometheus](https://github.com/OAraLabs/Prometheus)** — a local-first AI agent daemon. Beacon is a pure client (Electron + React): no bundled backend, no model keys on disk; the daemon stays the single source of truth. It joins a Prometheus by approval or a one-time code, talks REST (`:8005`) + an authenticated WebSocket (`:8010`), and works the same whether the daemon is on `localhost` or across your tailnet.
+The MIT-licensed native desktop cockpit for **[Prometheus](https://github.com/OAraLabs/Prometheus)** — a local-first AI agent daemon. Beacon is a pure client (Electron + React): no bundled backend, no model keys on disk; the daemon stays the single source of truth. It joins a Prometheus by approval or a one-time code, talks REST (`:8005`) + an authenticated WebSocket (`:8010`), and works the same whether the daemon is on `localhost` or across your tailnet.
 
 ![Beacon's Mission home — Armilla telemetry, first-flight checklist, agent HUD, and the chat composer](docs/shots/install-9-mission-home.png)
 
@@ -30,7 +30,7 @@ On first launch Beacon asks one question: set Prometheus up on this Mac, or join
 
 ## What's in the window
 
-A six-entry nav rail that never expands — **Mission** · **Chats** · **Coding** · **Workspace** · **Activity** · **Config**. A surface's second level is a pill row at the top of the surface, not a tree in the rail: Chats (Chat, Sessions) · Coding (Run, Loop Manager) · Workspace (Files, Documents, Wiki, Artifacts, Checkpoints, Board, Skills, Integrations, Devices) · Activity (Live, Tool Feed, Status).
+A six-entry nav rail that never expands — **Mission** · **Chats** · **Coding** · **Workspace** · **Activity** · **Config**. A surface's second level is a pill row at the top of the surface, not a tree in the rail: Chats (Chat, Sessions) · Coding (Run, Loop Manager, Handoffs, Blackboard) · Workspace (Files, Documents, Wiki, Artifacts, Checkpoints, Board, Skills, Integrations, Devices) · Activity (Live, Tool Feed, Status, Gym, Bots). **Handoffs**, **Blackboard**, and **Bots** are **owner-only** desktop views (hidden in Everyday mode and gated with an owner-only notice on scoped devices).
 
 ### Everyday mode
 
@@ -53,6 +53,22 @@ Every session carries a **readable source chip** — Desktop, Telegram, Voice, S
 Fire **sandboxed iterate-to-green coding runs** on the daemon and watch rounds stream live (tokens, duration, thinking flag). The terminal state is a verdict — acceptance exit code, branch, and a colorized diff. **Review-only: Beacon never merges or pushes** — and that's asserted, not just documented: `smoke:coding` exits non-zero if a `git merge` or `git push` ever shows up in the generated review commands. Runs are capped by default at **30 rounds / 1200s wall** (the daemon's own defaults), editable per run. The Loop Manager adds a PM cockpit above it: register repos, keep a `TASKS.md` board, edit the `LOOP.md` contract, and fire in Autonomous / Composed / Supervised mode — or start from nothing and let a loop **bootstrap a brand-new project** from the board. `TASKS.md` is rewritten byte-faithfully (only the task's own line changes), and both Loop and Documents are confined to allowed paths under the project root.
 
 ![A finished run — Converted ✓, acceptance exit 0, and the reviewable diff](docs/shots/run-2-artifact.png)
+
+### Coding view: turn diffs, handoffs & Blackboard (owner-only)
+
+Built for Prometheus `0.10.0+` (each daemon subsystem is experimental and off by default; when disabled on the daemon, Beacon shows an unavailable state cleanly). All three surfaces are **owner-only** desktop views:
+
+- **Per-turn unified diffs** — inspect unified diffs on file checkpoints before deciding whether to restore a turn.
+- **Outside-agent handoffs (owner-only)** — under **Coding → Handoffs**, toggle per-project egress (default off, folder-bound), preview the server-compiled brief and confirm by hash before launching a confined outside ACP agent, watch live status, and cancel in flight.
+- **Blackboard mission overlay (owner-only)** — under **Coding → Blackboard**, inspect git-verified mission progress, the pinned `mission.md` constitution, roadmap items, the append-only interpretations log, active worker worktrees, and Pillar status + **Revoke** (pillar tokens are minted and managed solely by the daemon and are never displayed in the UI).
+
+### Bots roster & manager (owner-only)
+
+Under **Activity → Bots** (desktop-only, **owner-only**, hidden in Everyday mode), Beacon surfaces Prometheus `0.10.0+` declarative bots:
+
+- **Roster & status** — light (shared daemon) vs heavy (dedicated) deployment, exposure (`internal` vs `internet-facing`), read-only or isolated memory badges, daily USD spend bar against the persisted spend ledger, Pause state, manifest errors, and declared routines.
+- **Manage & organize** — create, edit, enable/disable, and delete or purge bots; organize and filter by Group and Tags; **Run now** (unattended fail-closed by default, or attended routing approvals to **NEEDS YOU** labeled with the bot); and **Open bot chat**.
+- **Scoped grants & confirmations** — inspect each bot's scoped grants with their `run_mode` (attended chat grants never apply to scheduled/unattended runs unless explicitly promoted), revoke a single bot's grants without touching owner grants, and confirm power-widening edits, enabling, purge, or grant promotion through server-verified confirmation steps.
 
 ### Documents with AI redlines
 
@@ -350,16 +366,23 @@ are read from the environment only — **never** committed.
 
 ## Status & known limits
 
-Beacon is **in beta** and moves fast alongside Prometheus; the current version is on the
+Beacon is **MIT-licensed and in beta** and moves fast alongside Prometheus; the current version is on the
 [Releases](https://github.com/OAraLabs/beacon/releases/latest) page. Shipped and verified hands-on
 (macOS over Tailscale and Linux against a live daemon): the setup wizard + pairing, streaming
 chat with the tool timeline + ActivityLine + artifact download chips, the sessions sidebar
 with recency groups and the Automated fold, every view, the Attention inbox, coding runs +
-Loop Manager, Documents with AI redlines, the Models key manager + SuperGrok OAuth, the
+Loop Manager, Coding turn diffs + owner-only Handoffs & Blackboard overlay, owner-only Bots
+roster & manager, Documents with AI redlines, the Models key manager + SuperGrok OAuth, the
 Memory editor, half-open-socket liveness detection, themes, palette, quick capture, the
 Pulse tray + HUD, notifications, and the offline outbox.
 
 Honest limits, so you're not surprised:
+
+- **0.10.0 owner-only views require matching daemon opt-in** — Handoffs, the Blackboard overlay,
+  and Bots are desktop-only owner views (hidden in Everyday mode; scoped devices see an
+  owner-only notice) and require Prometheus `0.10.0+` with the corresponding experimental
+  subsystem enabled; against older or default-off daemons they render an unavailable/disabled
+  state cleanly.
 
 - **Coding live views only show runs launched from that Beacon instance** — you can't attach
   to a run started elsewhere, and a relaunch mid-run loses the live view (the run itself
