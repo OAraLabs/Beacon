@@ -440,6 +440,15 @@ const api: BeaconBridge = {
       ipcRenderer.on(IPC.SYSTEM_THEME_CHANGED, listener)
       return () => ipcRenderer.removeListener(IPC.SYSTEM_THEME_CHANGED, listener)
     }
+  },
+  omarchyTheme: {
+    get: () => ipcRenderer.invoke(IPC.OMARCHY_THEME_GET),
+    onChange: (cb) => {
+      const listener = (_e: Electron.IpcRendererEvent, snapshot: import('@shared/omarchy-theme').OmarchyThemeSnapshot | null): void =>
+        cb(snapshot)
+      ipcRenderer.on(IPC.OMARCHY_THEME_CHANGED, listener)
+      return () => ipcRenderer.removeListener(IPC.OMARCHY_THEME_CHANGED, listener)
+    }
   }
 }
 

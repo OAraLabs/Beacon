@@ -243,6 +243,8 @@ export const IPC = {
   // forwards it. Not a guess — the alternative was tested and does not deliver live changes.
   SYSTEM_THEME_GET: 'system-theme:get', // renderer -> main: is the OS currently dark?
   SYSTEM_THEME_CHANGED: 'system-theme:changed', // main -> renderer: the OS appearance flipped
+  OMARCHY_THEME_GET: 'omarchy-theme:get', // renderer -> main: active Omarchy colors.toml palette on Linux, else null
+  OMARCHY_THEME_CHANGED: 'omarchy-theme:changed', // main -> renderer: Omarchy colors.toml changed live
   // Dev-gated resolve-path breadcrumbs (findings 2/5). Fire-and-forget `send`, never
   // `invoke`: instrumentation must not add a round-trip to the path it measures.
   UI_TRACE: 'ui:trace',
@@ -1349,5 +1351,10 @@ export interface BeaconBridge {
     isDark(): Promise<boolean>
     /** Subscribe to OS appearance flips. Fires on every transition while subscribed. */
     onChange(cb: (isDark: boolean) => void): Unsubscribe
+  }
+  /** Live Omarchy Linux colors.toml theme bridge (Linux only; null on other platforms). */
+  omarchyTheme: {
+    get(): Promise<import('./omarchy-theme').OmarchyThemeSnapshot | null>
+    onChange(cb: (snapshot: import('./omarchy-theme').OmarchyThemeSnapshot | null) => void): Unsubscribe
   }
 }

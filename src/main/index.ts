@@ -11,6 +11,7 @@ import { UNANSWERED, createLooker, type HelperProcess } from './offer-looker'
 import { CHAT_UPLOAD_SAFE_BYTES as OFFER_BYTES_MAX } from '@shared/attachments'
 import { dirname, isAbsolute, join, resolve } from 'path'
 import { refusedSwitches } from '@shared/release-gate'
+import { applyWaylandSwitches, readOmarchyTheme, watchOmarchyTheme } from './omarchy-theme'
 import { buildFlavor, debuggingAllowedHere } from './build-flavor'
 import { IPC } from '@shared/ipc'
 import { FrameBatcher, isUrgent, type StreamItem } from '@shared/frame-batch'
@@ -260,6 +261,7 @@ if (!builtinSpellcheck(process.platform)) {
 // beacon-artifact:// (rendered artifacts) — privileged-scheme registration is only honoured
 // BEFORE app ready, so this runs at module load; the handler itself registers in whenReady.
 registerArtifactRenderScheme()
+applyWaylandSwitches()
 
 // ── beacon:// deep links + single instance ────────────────────────────────────
 // The desktop MINTS beacon://pair for phones (devices.ts); receiving is this. One instance holds
@@ -2820,6 +2822,9 @@ app.whenReady().then(() => {
   // created later. broadcast() already skips windows mid-teardown, so a flip during a close is safe.
   handleFromShell(IPC.SYSTEM_THEME_GET, () => nativeTheme.shouldUseDarkColors)
   nativeTheme.on('updated', () => broadcast(IPC.SYSTEM_THEME_CHANGED, nativeTheme.shouldUseDarkColors))
+  handleFromShell(IPC.OMARCHY_THEME_GET, () => readOmarchyTheme())
+  const stopOmarchyWatch = watchOmarchyTheme((snapshot) => broadcast(IPC.OMARCHY_THEME_CHANGED, snapshot))
+  app.on('before-quit', stopOmarchyWatch)
 
   // First-run vs returning launch: connect if a gateway is stored (setup) or pinned via env (dev);
   // otherwise stay in setup mode (the renderer shows the first-run form, then calls setup:save).
