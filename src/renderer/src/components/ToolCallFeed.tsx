@@ -2,6 +2,7 @@ import { successPct, rateColor, toolCallsReading, toolStatRows, type TelemetryDT
 import { useEffect, useState, type CSSProperties } from 'react'
 import { useGateway } from '../gateway-store'
 import { fmtLatency, type ToolCallRecord } from '@shared/gateway-events'
+import { useDeviceRole } from './OwnerOnlyNote'
 
 // Tool Call Feed (Phase 5a) — ported from the web ToolCallFeed: the tool_call_start/end frames the
 // store already pairs → name, inputs, success/error, latency, expandable. Inline-styled (no Tailwind,
@@ -119,11 +120,15 @@ function ToolCallRow({ tc }: { tc: ToolCallRecord }) {
 
 export function ToolCallFeed() {
   const { toolCalls } = useGateway()
+  const role = useDeviceRole()
   const [filter, setFilter] = useState('')
   const [telemetry, setTelemetry] = useState<TelemetryDTO | null>(null)
   useEffect(() => {
     const b = window.beacon
-    if (!b) return
+    if (!b || role === 'limited' || role === undefined) {
+      setTelemetry(null)
+      return
+    }
     let alive = true
     void b.daemon
       .get('/api/telemetry')
@@ -132,7 +137,7 @@ export function ToolCallFeed() {
     return () => {
       alive = false
     }
-  }, [])
+  }, [role])
   const filtered = filter ? toolCalls.filter((tc) => tc.toolName.toLowerCase().includes(filter.toLowerCase())) : toolCalls
   const ok = toolCalls.filter((tc) => tc.success === true).length
   const err = toolCalls.filter((tc) => tc.success === false).length

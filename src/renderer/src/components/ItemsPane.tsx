@@ -38,7 +38,7 @@ export function ItemsPane({
 
   const [workspace, setWorkspace] = useState<SessionWorkspaceDTO | null | 'loading' | 'unavailable'>('loading')
   const [checkpoints, setCheckpoints] = useState<CheckpointRow[] | 'loading' | 'unavailable'>('loading')
-  const [artifacts, setArtifacts] = useState<ArtifactEntry[] | 'loading'>('loading')
+  const [artifacts, setArtifacts] = useState<ArtifactEntry[] | 'loading' | 'unavailable'>('loading')
   const [openingId, setOpeningId] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
 
@@ -47,10 +47,15 @@ export function ItemsPane({
     if (!b) return
     setNote(null)
 
-    void b.artifacts
-      .list()
-      .then((rows) => setArtifacts(sortArtifacts(Array.isArray(rows) ? rows : [])))
-      .catch(() => setArtifacts([]))
+    if (!roleHeard || limited) {
+      setArtifacts(limited ? 'unavailable' : 'loading')
+    } else {
+      setArtifacts('loading')
+      void b.artifacts
+        .list()
+        .then((rows) => setArtifacts(sortArtifacts(Array.isArray(rows) ? rows : [])))
+        .catch(() => setArtifacts([]))
+    }
 
     if (!sessionId || !roleHeard || limited) {
       setWorkspace(limited ? 'unavailable' : null)
@@ -191,7 +196,7 @@ export function ItemsPane({
                 Artifacts
                 {Array.isArray(artifacts) && artifacts.length > 0 ? <span className="items-count">{artifacts.length}</span> : null}
               </span>
-              {onOpenView ? (
+              {onOpenView && !limited ? (
                 <button className="items-section-link" onClick={() => onOpenView('artifacts')}>
                   All
                 </button>
@@ -200,6 +205,8 @@ export function ItemsPane({
             {note ? <div className="items-note" role="status">{note}</div> : null}
             {artifacts === 'loading' ? (
               <div className="items-muted">Reading…</div>
+            ) : artifacts === 'unavailable' ? (
+              <div className="items-muted">Artifacts are available to the owner.</div>
             ) : artifacts.length === 0 ? (
               <div className="items-muted">No agent artifacts yet. Files Prometheus outputs appear here.</div>
             ) : (
