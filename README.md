@@ -30,7 +30,7 @@ On first launch Beacon asks one question: set Prometheus up on this Mac, or join
 
 ## What's in the window
 
-A six-entry nav rail that never expands — **Mission** · **Chats** · **Coding** · **Workspace** · **Activity** · **Config**. A surface's second level is a pill row at the top of the surface, not a tree in the rail: Chats (Chat, Sessions) · Coding (Run, Loop Manager, Handoffs, Blackboard) · Workspace (Files, Documents, Wiki, Artifacts, Checkpoints, Board, Skills, Integrations, Devices) · Activity (Live, Tool Feed, Status, Gym, Bots). **Handoffs**, **Blackboard**, and **Bots** are **owner-only** desktop views (hidden in Everyday mode and gated with an owner-only notice on scoped devices).
+A six-entry nav rail that never expands — **Mission** · **Chats** · **Coding** · **Workspace** · **Activity** · **Config**. A surface's second level is a pill row at the top of the surface, not a tree in the rail: Chats (Chat, Sessions) · Coding (Run, coding loops, Handoffs, OAra Blackboard) · Workspace (Files, Documents, Wiki, Artifacts, Checkpoints, Board, Skills, Integrations, Devices) · Activity (Live, Tool Feed, Status, Gym, Bots). **Handoffs**, **OAra Blackboard**, and **Bots** are **owner-only** desktop views (hidden in Everyday mode and gated with an owner-only notice on scoped devices).
 
 ### Everyday mode
 
@@ -54,13 +54,13 @@ Fire **sandboxed iterate-to-green coding runs** on the daemon and watch rounds s
 
 ![A finished run — Converted ✓, acceptance exit 0, and the reviewable diff](docs/shots/run-2-artifact.png)
 
-### Coding view: turn diffs, handoffs & Blackboard (owner-only)
+### Coding view: turn diffs, handoffs & OAra Blackboard (owner-only)
 
 Built for Prometheus `0.10.0+` (each daemon subsystem is experimental and off by default; when disabled on the daemon, Beacon shows an unavailable state cleanly). All three surfaces are **owner-only** desktop views:
 
 - **Per-turn unified diffs** — inspect unified diffs on file checkpoints before deciding whether to restore a turn.
 - **Outside-agent handoffs (owner-only)** — under **Coding → Handoffs**, toggle per-project egress (default off, folder-bound), preview the server-compiled brief and confirm by hash before launching a confined outside ACP agent, watch live status, and cancel in flight.
-- **Blackboard mission overlay (owner-only)** — under **Coding → Blackboard**, inspect git-verified mission progress, the pinned `mission.md` constitution, roadmap items, the append-only interpretations log, active worker worktrees, and Pillar status + **Revoke** (pillar tokens are minted and managed solely by the daemon and are never displayed in the UI).
+- **OAra Blackboard mission overlay (owner-only)** — under **Coding → Blackboard**, inspect git-verified mission progress, the pinned `mission.md` constitution, roadmap items, the append-only interpretations log, active worker worktrees, and Pillar status + **Revoke** (the daemon mints a pillar-only credential with a limited scope and never displays tokens in the UI). The coordinator is the separate **OAra Blackboard** pillar (not yet available); Prometheus `0.10.0` ships the open core it plugs into.
 
 ### Bots roster & manager (owner-only)
 
@@ -370,16 +370,16 @@ Beacon is **MIT-licensed and in beta** and moves fast alongside Prometheus; the 
 [Releases](https://github.com/OAraLabs/beacon/releases/latest) page. Shipped and verified hands-on
 (macOS over Tailscale and Linux against a live daemon): the setup wizard + pairing, streaming
 chat with the tool timeline + ActivityLine + artifact download chips, the sessions sidebar
-with recency groups and the Automated fold, every view, the Attention inbox, coding runs +
-Loop Manager, Coding turn diffs + owner-only Handoffs & Blackboard overlay, owner-only Bots
+with recency groups and the Automated fold, every view, the Attention inbox, coding runs and
+loops, Coding turn diffs + owner-only Handoffs & OAra Blackboard overlay, owner-only Bots
 roster & manager, Documents with AI redlines, the Models key manager + SuperGrok OAuth, the
 Memory editor, half-open-socket liveness detection, themes, palette, quick capture, the
 Pulse tray + HUD, notifications, and the offline outbox.
 
 Honest limits, so you're not surprised:
 
-- **0.10.0 owner-only views require matching daemon opt-in** — Handoffs, the Blackboard overlay,
-  and Bots are desktop-only owner views (hidden in Everyday mode; scoped devices see an
+- **0.10.0 owner-only views require matching daemon opt-in** — Handoffs, the OAra Blackboard
+  overlay, and Bots are desktop-only owner views (hidden in Everyday mode; scoped devices see an
   owner-only notice) and require Prometheus `0.10.0+` with the corresponding experimental
   subsystem enabled; against older or default-off daemons they render an unavailable/disabled
   state cleanly.
