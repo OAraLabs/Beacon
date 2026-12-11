@@ -97,26 +97,29 @@ let mermaidSeq = 0
 let mermaidQueue: Promise<void> = Promise.resolve()
 
 /** Defense-in-depth sanitizer over mermaid's SVG output before dangerouslySetInnerHTML:
- *  strips scripts, inline event handlers, embedded images/iframes/objects, and non-web links. */
+ *  parses under text/html (matching DOMPurify's HTML serialization and the innerHTML sink, avoiding
+ *  XML/HTML parser differentials and preserving Mermaid <br> labels inside foreignObject), and strips
+ *  scripts, inline event handlers, embedded images/media/SMIL/frames, and non-web links. */
 function sanitizeMermaidSvg(raw: string): string {
-  const doc = new DOMParser().parseFromString(raw, 'image/svg+xml')
-  const svgEl = doc.documentElement
-  if (!svgEl || svgEl.tagName.toLowerCase() !== 'svg' || doc.querySelector('parsererror')) return ''
-  for (const bad of svgEl.querySelectorAll('script, iframe, object, embed, img, image, audio, video, form')) {
+  const doc = new DOMParser().parseFromString(raw, 'text/html')
+  const svgEl = doc.body.childElementCount === 1 ? doc.body.firstElementChild : null
+  if (!svgEl || svgEl.tagName.toLowerCase() !== 'svg') return ''
+  for (const bad of svgEl.querySelectorAll('script, iframe, object, embed, img, image, feimage, audio, video, form, animate, set')) {
     bad.remove()
   }
   for (const el of [svgEl, ...svgEl.querySelectorAll('*')]) {
+    const isAnchor = el.tagName.toLowerCase() === 'a'
     for (const attr of [...el.attributes]) {
       const name = attr.name.toLowerCase()
       if (name.startsWith('on')) {
         el.removeAttribute(attr.name)
       } else if (name === 'href' || name === 'xlink:href') {
         const val = attr.value.trim()
-        if (!val.startsWith('#') && !isWebUrl(val)) el.removeAttribute(attr.name)
+        if (!val.startsWith('#') && !(isAnchor && isWebUrl(val))) el.removeAttribute(attr.name)
       }
     }
   }
-  return new XMLSerializer().serializeToString(svgEl)
+  return svgEl.outerHTML
 }
 
 function enqueueMermaidRender(code: string): Promise<string> {
