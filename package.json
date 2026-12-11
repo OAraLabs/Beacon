@@ -292,6 +292,7 @@
     "smoke:login-item": "ELECTRON_RUN_AS_NODE=1 electron out/main/login-item-smoke.js",
     "smoke:sign-fingerprint": "node scripts/sign-by-fingerprint.mjs --self-test",
     "smoke:armilla-pace": "ELECTRON_RUN_AS_NODE=1 electron out/main/armilla-pace-smoke.js",
+    "smoke:armilla-model": "ELECTRON_RUN_AS_NODE=1 electron out/main/armilla-model-smoke.js",
     "smoke:session-activity": "ELECTRON_RUN_AS_NODE=1 electron out/main/session-activity-smoke.js src/main/live-frames.json",
     "smoke:live-announce": "ELECTRON_RUN_AS_NODE=1 electron out/main/live-announce-smoke.js",
     "probe:badge": "node scripts/badge-probe.mjs",

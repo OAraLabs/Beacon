@@ -91,6 +91,7 @@ export default defineConfig({
           'tray-hint-smoke': resolve('src/main/tray-hint-smoke.ts'),
           'login-item-smoke': resolve('src/main/login-item-smoke.ts'),
           'armilla-pace-smoke': resolve('src/main/armilla-pace-smoke.ts'),
+          'armilla-model-smoke': resolve('src/main/armilla-model-smoke.ts'),
           'theme-applier-smoke': resolve('src/main/theme-applier-smoke.ts'),
           'session-activity-smoke': resolve('src/main/session-activity-smoke.ts'),
           'kept-panes-smoke': resolve('src/main/kept-panes-smoke.ts'),

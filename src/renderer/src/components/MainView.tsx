@@ -2503,6 +2503,13 @@ export function MainView() {
               onResolveApproval={(id, d) => void resolveApproval(id, d, 'row')}
               onNewChat={goHome}
               onOpenView={setView}
+              onOpenSession={(id) => {
+                void select(id)
+                setView('chat')
+              }}
+              voicePhase={handsFreePhase}
+              micLevel={micLevel}
+              onVoiceToggle={() => void onHandsFreeToggle()}
             />
           ) : view === 'toolfeed' ? (
             <ToolCallFeed />
