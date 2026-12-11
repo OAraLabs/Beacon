@@ -425,6 +425,23 @@ body {
    every one would glue a genuinely multi-paragraph list item into a single block.
    These live in CSS, not in the `components` map, because a descendant selector is the whole
    point: an inline style on <p> cannot say "only when inside an <li>", and would outrank this. */
+.md-body {
+  line-height: 1.55;
+}
+.md-body h2 {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 12px 0 4px;
+}
+.md-body h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 12px 0 4px;
+}
+.md-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
 .md-body p {
   margin: 0 0 11px;
 }
@@ -7870,6 +7887,9 @@ button.git-file:focus-visible {
 }
 .config-nav-item {
   width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   text-align: left;
   padding: 6px 10px;
   border-radius: 7px;
@@ -7880,6 +7900,13 @@ button.git-file:focus-visible {
   font-size: 12.5px;
   cursor: pointer;
   transition: background var(--t-fast) var(--ease);
+}
+.config-nav-item svg {
+  color: var(--ink4);
+}
+.config-nav-item:hover svg,
+.config-nav-item.is-active svg {
+  color: var(--ink2);
 }
 .config-nav-item:hover {
   background: var(--node);
@@ -8128,4 +8155,162 @@ button.git-file:focus-visible {
   font-size: 11.5px;
   color: var(--ink3);
   line-height: 1.35;
+}
+
+/* ── Markdown Preview Reader (PreviewPane) ──────────────────────────────────────────────────── */
+.preview-md-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line2);
+}
+.preview-md-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.preview-md-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--node);
+  border: 1px solid var(--line2);
+}
+.preview-md-seg-btn {
+  padding: 2px 9px;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: var(--ink3);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.preview-md-seg-btn:hover {
+  color: var(--ink);
+}
+.preview-md-seg-btn.is-active {
+  background: var(--sang-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+.preview-md-doc {
+  font-family: var(--font-body);
+  padding: 4px 6px 24px;
+  user-select: text;
+}
+.preview-md-doc .md-body {
+  font-family: var(--font-body);
+  line-height: 1.65;
+}
+.preview-md-doc .md-body h1 {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--ink);
+  margin: 2px 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line2);
+}
+.preview-md-doc .md-body h2 {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 500;
+  color: var(--ink);
+  margin-top: 20px;
+}
+.preview-md-doc .md-body h3 {
+  font-family: var(--font-ui);
+  font-weight: 600;
+  color: var(--ink);
+  margin-top: 16px;
+}
+.preview-md-doc .md-body table {
+  font-family: var(--font-ui);
+  line-height: 1.45;
+  overflow-wrap: normal;
+}
+.preview-md-doc .md-body th {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.preview-md-doc .md-body td {
+  vertical-align: top;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+.preview-md-note {
+  margin-top: 14px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink4);
+}
+.wiki-memory-card .md-body {
+  font-family: var(--font-body);
+  line-height: 1.6;
+}
+
+/* ── PreviewPane embedded sub-header (avoids duplicate X beside SidePanel header) ───────────── */
+.preview-subhead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line2);
+  background: var(--paper);
+  flex-shrink: 0;
+}
+.preview-clear-btn {
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--line2);
+  background: transparent;
+  color: var(--ink3);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.preview-clear-btn:hover {
+  background: var(--node);
+  color: var(--ink);
+  border-color: var(--line);
+}
+
+/* ── Service, Provider, Extension & File-Type Icon Badges ───────────────────────────────────── */
+.service-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--node);
+  border: 1px solid var(--line2);
+  color: var(--ink2);
+  flex-shrink: 0;
+}
+.file-type-icon {
+  color: var(--ink3);
+}
+.file-type-icon.is-dir {
+  color: var(--lapis-text);
+}
+.file-type-icon.is-md {
+  color: var(--sang-text);
+}
+.file-type-icon.is-code {
+  color: var(--ink2);
 }

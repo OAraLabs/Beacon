@@ -24,7 +24,9 @@ import {
 import { RestClient } from './connection/rest'
 import { resolveView, NAV_VIEWS, DEFAULT_VIEW } from '@shared/views'
 import { isAllowedDaemonPath, fmtUptime, tokenPct, CONFIG_TABS, asList, joinFilePath, parentFilePath, breadcrumbs, fmtBytes, mergeSkillPins, cronFormReady, cronJobStatus, groupStoriesByStatus, nextStoryPosition, storyBlockedLine, STORY_COLUMNS, httpStatusFromError, isAuthError, nextToken, connectionTestLabel, type StoryDTO, successPct, ratePct, rateColor } from '@shared/daemon-api'
-import { previewTitle } from '@shared/preview'
+import { previewNotice } from '@shared/artifacts'
+import { isMarkdownPreview, previewTitle, stripPreviewTruncation } from '@shared/preview'
+import { resolveFileIcon, resolveServiceIcon } from '@shared/service-icons'
 import { buildSessionTree, isSubagent, parentKeyOf, sessionDisplayTitle, snippetTitle } from '@shared/session-tree'
 
 let failures = 0
@@ -318,6 +320,32 @@ async function main(): Promise<void> {
     'image → title or "image"'
   )
   assert(previewTitle({ kind: 'text', title: '🔧 grep', body: '…' }) === '🔧 grep', 'text → title')
+  const truncatedMdTitle = previewNotice({ kind: 'text', text: '# x', truncated: true }, 'spec.md')
+  assert(
+    isMarkdownPreview({ kind: 'file', path: 'docs/BLACKBOARD-ARCHITECTURE.md' }) &&
+      !isMarkdownPreview({ kind: 'file', path: 'notes/todo.txt' }) &&
+      isMarkdownPreview({ kind: 'text', title: truncatedMdTitle, body: '# x' }) &&
+      stripPreviewTruncation(truncatedMdTitle) === 'spec.md' &&
+      isMarkdownPreview({ kind: 'text', title: 'spec.md (truncated at 512 KB)', body: '# x' }) &&
+      isMarkdownPreview({ kind: 'text', title: 'skill: triage', body: '# x' }) &&
+      !isMarkdownPreview({ kind: 'text', title: 'log.txt', body: 'x' }) &&
+      !isMarkdownPreview({ kind: 'text', title: '🔧 grep', body: 'x' }) &&
+      isMarkdownPreview({ kind: 'summary', title: 'Compressed history', body: 'x', sessionId: 's', anchorCount: 3, depth: 1 }),
+    'isMarkdownPreview detects .md files, real previewNotice truncated .md artifacts, skills, and summaries'
+  )
+  assert(
+    resolveServiceIcon('anthropic') === 'anthropic' &&
+      resolveServiceIcon('github-mcp') === 'github' &&
+      resolveServiceIcon('prefs') === 'plug' &&
+      resolveServiceIcon('cosmos') === 'plug' &&
+      resolveServiceIcon('example') === 'plug' &&
+      resolveServiceIcon('provider') === 'plug' &&
+      resolveServiceIcon('guide') === 'plug' &&
+      resolveFileIcon('README.md') === 'md' &&
+      resolveFileIcon('src', true) === 'dir' &&
+      resolveFileIcon('config.yaml') === 'config',
+    'service/file icon classifiers resolve known providers/files and respect word boundaries'
+  )
 
   // ── 12. write bridge: RestClient.writeDaemon method + url + body + bearer + guard ──
   console.log('\n[smoke] === 11b. tool-call latency: a fast call is not a call that did not happen ===')

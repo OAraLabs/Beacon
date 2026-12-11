@@ -43,6 +43,8 @@ import {
   type UsageReport
 } from '@shared/usage'
 import { usePreview } from '../preview-store'
+import { ServiceBadge } from './ServiceBadge'
+import type { ServiceIconId } from '@shared/service-icons'
 import { ModelKeysTab } from './ModelKeysTab'
 import { ConnectorsTab } from './ConnectorsTab'
 import { DevicesPanel } from './DevicesPanel'
@@ -80,6 +82,24 @@ const CONFIG_DISPLAY_LABEL: Record<string, string> = {
   wiki: 'Wiki stats',
   skin: 'Appearance',
   config: 'Daemon'
+}
+
+const CONFIG_NAV_ICON: Record<string, ServiceIconId> = {
+  models: 'openai',
+  memory: 'memory',
+  soul: 'gemini',
+  profiles: 'agents',
+  skills: 'skills',
+  cron: 'cron',
+  wiki: 'obsidian',
+  connectors: 'plug',
+  devices: 'ollama',
+  grants: 'tasks',
+  usage: 'groq',
+  telemetry: 'code',
+  sentinel: 'browser',
+  skin: 'figma',
+  config: 'system'
 }
 
 function configNavLabel(id: string, fallback: string): string {
@@ -1007,7 +1027,8 @@ export function ConfigPanel({ initialTab }: { initialTab?: string }) {
                     setAuthErr(false)
                   }}
                 >
-                  {configNavLabel(t.id, t.label)}
+                  <ServiceBadge id={CONFIG_NAV_ICON[t.id] ?? 'system'} size={13} framed={false} />
+                  <span>{configNavLabel(t.id, t.label)}</span>
                 </button>
               ))}
             </div>

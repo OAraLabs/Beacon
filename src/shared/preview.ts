@@ -64,6 +64,24 @@ export function previewTitle(t: PreviewTarget): string {
   return t.title
 }
 
+const TRUNCATION_SUFFIX_RE = /(?:\s+—\s+showing the first\s+\d+\s+[KMG]?B|\s*\([^)]*\))$/i
+const MD_PREVIEW_RE = /\.(?:md|markdown|mdx)$/i
+
+/** Strip a previewNotice / truncation suffix from a preview title so extension detection sees the real filename. */
+export function stripPreviewTruncation(title: string): string {
+  return title.trim().replace(TRUNCATION_SUFFIX_RE, '').trim()
+}
+
+/** True when a preview target's text body is Markdown and should default to a rendered reading view
+ *  (with a Rendered ⇄ Source toggle). Covers workspace `.md` files, `.md` artifacts (including those
+ *  with a previewNotice truncation suffix), `skill: …` definitions, and compaction summaries. */
+export function isMarkdownPreview(t: PreviewTarget): boolean {
+  if (t.kind === 'file') return MD_PREVIEW_RE.test(t.path.trim())
+  if (t.kind === 'text') return MD_PREVIEW_RE.test(stripPreviewTruncation(t.title)) || t.title.startsWith('skill: ')
+  if (t.kind === 'summary') return true
+  return false
+}
+
 /**
  * The <img src> for an image preview target, or '' when it carries neither variant.
  *

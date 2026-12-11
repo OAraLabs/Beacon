@@ -1,9 +1,11 @@
-import { useEffect, useState, type CSSProperties } from 'react'
+import { Component, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { usePreview } from '../preview-store'
-import { previewTitle, previewImageSrc, type PreviewTarget } from '@shared/preview'
+import { isMarkdownPreview, previewTitle, previewImageSrc, stripPreviewTruncation, type PreviewTarget } from '@shared/preview'
 import { fmtBytes, isAuthError, type FileReadDTO } from '@shared/daemon-api'
 import { NotAuthorized } from './NotAuthorized'
 import { RunInspector } from './RunInspector'
+import { WikiPageBody } from './WikiPageBody'
+import { FileTypeIcon, ServiceBadge } from './ServiceBadge'
 
 // Hermes preview pane (Phase 7). Renders the one open PreviewTarget (file / image / text / render /
 // summary). On the chat view it is EMBEDDED as the dock's inspector pane (R3: one dock slot on the
@@ -34,24 +36,78 @@ const bodyStyle: CSSProperties = { flex: 1, overflow: 'auto', padding: 12 }
 const preStyle: CSSProperties = { margin: 0, fontFamily: MONO, fontSize: 12, color: 'var(--c-text)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }
 const toolbar: CSSProperties = { display: 'flex', gap: 6, marginBottom: 10 }
 const copyBtn = (disabled = false): CSSProperties => ({
+  font: 'inherit',
   fontSize: 11,
   padding: '3px 9px',
   borderRadius: 6,
   border: '1px solid var(--c-line)',
   background: 'var(--c-raise)',
   color: disabled ? 'var(--c-text-faint)' : 'var(--c-text)',
-  cursor: disabled ? 'not-allowed' : 'pointer',
-  font: 'inherit'
+  cursor: disabled ? 'not-allowed' : 'pointer'
 })
 
 function copyText(s: string): void {
   void navigator.clipboard?.writeText(s).catch(() => undefined)
 }
 
+function MarkdownModeToggle({ view, onChange }: { view: 'rendered' | 'source'; onChange: (v: 'rendered' | 'source') => void }) {
+  return (
+    <div className="preview-md-seg" role="group" aria-label="Markdown view mode">
+      <button
+        type="button"
+        className={`preview-md-seg-btn${view === 'rendered' ? ' is-active' : ''}`}
+        aria-pressed={view === 'rendered'}
+        onClick={() => onChange('rendered')}
+      >
+        Rendered
+      </button>
+      <button
+        type="button"
+        className={`preview-md-seg-btn${view === 'source' ? ' is-active' : ''}`}
+        aria-pressed={view === 'source'}
+        onClick={() => onChange('source')}
+      >
+        Source
+      </button>
+    </div>
+  )
+}
+
+class MarkdownErrorBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true }
+  }
+  render(): ReactNode {
+    return this.state.failed ? this.props.fallback : this.props.children
+  }
+}
+
+function MarkdownPreviewBody({ content, view, truncatedNote }: { content: string; view: 'rendered' | 'source'; truncatedNote?: string }) {
+  const sourceFallback = (
+    <pre style={preStyle} data-testid="preview-md-source">
+      {content}
+      {truncatedNote ? `\n\n${truncatedNote}` : ''}
+    </pre>
+  )
+  if (view === 'source') return sourceFallback
+  return (
+    <MarkdownErrorBoundary key={content.length} fallback={sourceFallback}>
+      <div className="preview-md-doc" data-testid="preview-md-rendered">
+        <WikiPageBody content={content} />
+        {truncatedNote ? <div className="preview-md-note">{truncatedNote}</div> : null}
+      </div>
+    </MarkdownErrorBoundary>
+  )
+}
+
 function FilePreview({ path }: { path: string }) {
   const [data, setData] = useState<FileReadDTO | null>(null)
   const [err, setErr] = useState(false)
   const [authErr, setAuthErr] = useState(false)
+  const isMd = isMarkdownPreview({ kind: 'file', path })
+  const [view, setView] = useState<'rendered' | 'source'>('rendered')
+  useEffect(() => setView('rendered'), [path])
   useEffect(() => {
     const b = window.beacon
     if (!b) return
@@ -80,18 +136,22 @@ function FilePreview({ path }: { path: string }) {
   const canCopyContent = !!data && !data.binary && data.content != null
   return (
     <div>
-      <div style={toolbar}>
-        <button style={copyBtn()} title={`Copy path: ${path}`} onClick={() => copyText(path)}>
-          ⧉ Copy path
-        </button>
-        <button
-          style={copyBtn(!canCopyContent)}
-          disabled={!canCopyContent}
-          title="Copy file content"
-          onClick={() => data?.content != null && copyText(data.content)}
-        >
-          ⧉ Copy content
-        </button>
+      <div className="preview-md-bar">
+        {isMd ? <MarkdownModeToggle view={view} onChange={setView} /> : null}
+        <div className="preview-md-actions">
+          <button type="button" style={copyBtn()} title={`Copy path: ${path}`} onClick={() => copyText(path)}>
+            ⧉ Copy path
+          </button>
+          <button
+            type="button"
+            style={copyBtn(!canCopyContent)}
+            disabled={!canCopyContent}
+            title="Copy file content"
+            onClick={() => data?.content != null && copyText(data.content)}
+          >
+            ⧉ Copy
+          </button>
+        </div>
       </div>
       {err ? (
         <div style={{ color: 'var(--c-err)', fontSize: 13 }}>Failed to read file.</div>
@@ -99,6 +159,12 @@ function FilePreview({ path }: { path: string }) {
         <div style={{ color: 'var(--c-text-dim)', fontSize: 13 }}>Loading…</div>
       ) : data.binary ? (
         <div style={{ color: 'var(--c-text-dim)', fontSize: 13 }}>Binary file — no preview ({fmtBytes(data.size)}).</div>
+      ) : isMd ? (
+        <MarkdownPreviewBody
+          content={data.content ?? ''}
+          view={view}
+          truncatedNote={data.truncated ? '… (truncated at 256 KB)' : undefined}
+        />
       ) : (
         <pre style={preStyle}>
           {data.content}
@@ -178,17 +244,35 @@ function RenderPreview({ target }: { target: Extract<PreviewTarget, { kind: 'ren
   )
 }
 
-function PreviewBody({ target, onOpenSession }: { target: PreviewTarget; onOpenSession?: (id: string) => void }) {
-  if (target.kind === 'file') return <FilePreview path={target.path} />
-  if (target.kind === 'render') return <RenderPreview target={target} />
-  if (target.kind === 'run') return <RunInspector target={target} />
-  if (target.kind === 'image') {
-    const src = previewImageSrc(target)
-    return <img src={src} alt={target.title ?? 'image'} style={{ maxWidth: '100%', borderRadius: 8, border: '1px solid var(--c-line)', display: 'block' }} />
-  }
-  if (target.kind === 'summary') {
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+function TextMarkdownPreview({ body }: { body: string }) {
+  const [view, setView] = useState<'rendered' | 'source'>('rendered')
+  return (
+    <div>
+      <div className="preview-md-bar">
+        <MarkdownModeToggle view={view} onChange={setView} />
+        <div className="preview-md-actions">
+          <button type="button" style={copyBtn()} title="Copy markdown source" onClick={() => copyText(body)}>
+            ⧉ Copy
+          </button>
+        </div>
+      </div>
+      <MarkdownPreviewBody content={body} view={view} />
+    </div>
+  )
+}
+
+function SummaryPreview({
+  target,
+  onOpenSession
+}: {
+  target: Extract<PreviewTarget, { kind: 'summary' }>
+  onOpenSession?: (id: string) => void
+}) {
+  const [view, setView] = useState<'rendered' | 'source'>('rendered')
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div className="preview-md-bar">
+        <MarkdownModeToggle view={view} onChange={setView} />
         <div style={{ fontSize: 11, color: 'var(--c-text-dim)', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <span>
             {/* The honest claim: a count, not a position. See PreviewTarget's summary kind. */}
@@ -197,6 +281,7 @@ function PreviewBody({ target, onOpenSession }: { target: PreviewTarget; onOpenS
           <span style={{ color: 'var(--c-text-faint)' }}>depth {target.depth}</span>
           {onOpenSession ? (
             <button
+              type="button"
               onClick={() => onOpenSession(target.sessionId)}
               style={{ fontSize: 11, padding: '2px 8px', borderRadius: 6, border: '1px solid var(--c-line)', background: 'var(--c-raise)', color: 'var(--c-text)', cursor: 'pointer' }}
             >
@@ -204,9 +289,25 @@ function PreviewBody({ target, onOpenSession }: { target: PreviewTarget; onOpenS
             </button>
           ) : null}
         </div>
-        <pre style={preStyle}>{target.body}</pre>
       </div>
-    )
+      <MarkdownPreviewBody content={target.body} view={view} />
+    </div>
+  )
+}
+
+function PreviewBody({ target, onOpenSession }: { target: PreviewTarget; onOpenSession?: (id: string) => void }) {
+  if (target.kind === 'file') return <FilePreview key={target.path} path={target.path} />
+  if (target.kind === 'render') return <RenderPreview key={target.url} target={target} />
+  if (target.kind === 'run') return <RunInspector target={target} />
+  if (target.kind === 'image') {
+    const src = previewImageSrc(target)
+    return <img src={src} alt={target.title ?? 'image'} style={{ maxWidth: '100%', borderRadius: 8, border: '1px solid var(--c-line)', display: 'block' }} />
+  }
+  if (target.kind === 'summary') {
+    return <SummaryPreview key={`${target.sessionId}\0${target.title}\0${target.body.length}`} target={target} onOpenSession={onOpenSession} />
+  }
+  if (isMarkdownPreview(target)) {
+    return <TextMarkdownPreview key={`${target.title}\0${target.body.length}`} body={target.body} />
   }
   return <pre style={preStyle}>{target.body}</pre>
 }
@@ -222,19 +323,29 @@ export function PreviewPane({ onOpenSession, embedded = false }: { onOpenSession
       </div>
     )
   }
+  const title = previewTitle(target)
+  const isSkillTarget = target.kind === 'text' && target.title.startsWith('skill: ')
+  const showFileIcon = !isSkillTarget && (target.kind === 'file' || target.kind === 'render' || (target.kind === 'text' && isMarkdownPreview(target)))
   return (
     <aside style={embedded ? { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 } : pane} data-embedded={embedded || undefined}>
-      <div style={header}>
-        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-text)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {previewTitle(target)}
+      <div className={embedded ? 'preview-subhead' : undefined} style={embedded ? undefined : header}>
+        {isSkillTarget ? (
+          <ServiceBadge id="skills" size={14} framed={false} />
+        ) : showFileIcon ? (
+          <FileTypeIcon name={stripPreviewTruncation(title)} size={14} />
+        ) : null}
+        <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--c-text)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {title}
         </span>
         <button
+          type="button"
           onClick={close}
           title={embedded ? 'Clear the inspector' : 'Close preview'}
           aria-label={embedded ? 'Clear the inspector' : 'Close preview'}
-          style={{ background: 'transparent', border: 'none', color: 'var(--c-text-dim)', cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0 }}
+          className={embedded ? 'preview-clear-btn' : undefined}
+          style={embedded ? undefined : { background: 'transparent', border: 'none', color: 'var(--c-text-dim)', cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0 }}
         >
-          ✕
+          {embedded ? 'Clear' : '✕'}
         </button>
       </div>
       <div style={bodyStyle}>
