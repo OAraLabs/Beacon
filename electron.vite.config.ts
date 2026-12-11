@@ -234,6 +234,7 @@ export default defineConfig({
           'offer-look-process': resolve('src/main/offer-look-process.ts'),
           'saved-prompts-smoke': resolve('src/main/saved-prompts-smoke.ts'),
           'quick-capture-smoke': resolve('src/main/quick-capture-smoke.ts'),
+          'lasso-smoke': resolve('src/main/lasso-smoke.ts'),
           'ui-mode-smoke': resolve('src/main/ui-mode-smoke.ts'),
           'at-references-smoke': resolve('src/main/at-references-smoke.ts'),
           'updater-smoke': resolve('src/main/updater-smoke.ts'),
