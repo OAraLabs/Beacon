@@ -54,6 +54,7 @@ export type IconName =
   | 'speaker'
   | 'panel'
   | 'wrench'
+  | 'bot'
 
 const PATHS: Record<IconName, ReactNode> = {
   // Git (session list and header). Three shapes, so the state is never told by colour alone:
@@ -350,6 +351,16 @@ const PATHS: Record<IconName, ReactNode> = {
   ),
   wrench: (
     <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z" />
+  ),
+  bot: (
+    <>
+      <path d="M12 8V4H8" />
+      <rect width="16" height="12" x="4" y="8" rx="2" />
+      <path d="M2 14h2" />
+      <path d="M20 14h2" />
+      <path d="M15 13v2" />
+      <path d="M9 13v2" />
+    </>
   )
 }
 

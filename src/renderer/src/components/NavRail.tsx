@@ -18,6 +18,7 @@ const ENTRY_ICON: Record<string, IconName> = {
   // A RETICLE, not a bolt: the bolt is the autonomy chip's glyph, and one symbol used for two
   // unrelated things made the header's `full · auto` read as if it belonged to Mission.
   mission: 'reticle',
+  bots: 'bot',
   config: 'config',
   'grp:conversations': 'chat',
   'grp:coding': 'code',
@@ -73,8 +74,8 @@ export function NavRail({ view, onSelect }: { view: ViewId; onSelect: (v: ViewId
   // home is called Today.
   const mode = useUiMode()
   const tree = navTreeFor(mode)
-  const labels = { mission: homeLabel(mode), config: 'Config' } as Record<ViewId, string>
-  // R1 is a contract, not a hope: a seventh entry is a bug, so it renders as one.
+  const labels = { mission: homeLabel(mode), bots: 'Bots', config: 'Config' } as Record<ViewId, string>
+  // R1 is a contract, not a hope: anything past RAIL_MAX is a bug, so it truncates visibly.
   const entries = tree.length > RAIL_MAX ? tree.slice(0, RAIL_MAX) : tree
   return (
     <nav className="rail-scroll" style={rail} aria-label="Views" data-rail-entries={tree.length} data-ui-mode={mode}>
