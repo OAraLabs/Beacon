@@ -1,6 +1,6 @@
 {
   "name": "beacon-desktop",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Prometheus Beacon — native desktop client (Electron shell over the Beacon chat UI, talking to the Prometheus daemon as a peer surface).",
   "private": true,
   "author": {

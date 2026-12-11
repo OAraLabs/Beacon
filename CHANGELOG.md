@@ -6,6 +6,18 @@ later update themselves.
 
 ## Unreleased
 
+## 0.6.1 (2026-12-11)
+
+Beacon 0.6.1 introduces **Armilla v2 ("Living Orrery")** on Mission and fixes a layout bug that squished large Skills, Blackboard, and Coding card lists flat instead of scrolling.
+
+### Armilla v2 — Living Orrery
+- **5-zone high-DPI Mission Canvas (`#115`).** Upgraded the Santucci armillary sphere to a live 5-zone telemetry observatory synced to all 9 Skin Codex plates, honoring `@shared/armilla-pace` idle cadence and `prefers-reduced-motion`.
+- **Interactive Core & orbiting Bot mini-Armillas.** Click the center core to toggle Beacon Voice (with live microphone RMS harmonic rings) or jump to waiting **NEEDS YOU** approvals. Active declarative bots orbit as true-3D mini-Armillas with daily USD spend arcs (empty sky when 0 bots; outer idle bots render as moonlets that bloom on hover/wake; click opens bot chat, Shift-click opens Bots).
+- **Continuous cadence loops, Meridian sigils & Watchmaker bar.** Armed routines ride continuous logarithmic cadence tracks alongside the 24-hour circadian patina arc and a mechanical Pause Everything caliper lock. Active OAra Blackboard pillars, Outside-Agent Handoffs, and MCP bezel ticks render for owners in Full mode and stay hidden on scoped devices and in Everyday mode. Includes a frame switcher (*Santucci / Keplerian / Astrolabe*), quiet **Complications** ledger, **"Day 1 → Today"** 5-second replay, drag-to-tilt, and one-click **Zero-PII Export Plate (PNG)** containing aggregate counts only.
+
+### Fixes
+- **Skills, Blackboard, and Coding card scroll layout (`#116`).** Added `flexShrink: 0` to overflow-hidden cards inside flex scroll containers so long lists (such as 100+ installed skills in Workspace → Skills) scroll cleanly instead of collapsing into thin horizontal lines.
+
 ## 0.6.0 (2026-12-11)
 
 Beacon 0.6.0 ships the desktop UI overhaul (typography presets, grouped left Config navigation, Focus mode, sidebar triage, Conversation Items dock, rendered Markdown preview, and static SVG service/file badges) alongside owner-only Coding and Bots views for Prometheus 0.10.0+, Home Assistant oversight, faster multi-session chat switching, model-picker and tool-chip clarity, and OAra Gym dashboard upgrades. All new operator views stay owner-only (hidden in Everyday mode) and degrade cleanly against older or default-off Prometheus daemons.
