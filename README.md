@@ -2,7 +2,7 @@
 
 The MIT-licensed native desktop cockpit for **[Prometheus](https://github.com/OAraLabs/Prometheus)** — a local-first AI agent daemon. Beacon is a pure client (Electron + React): no bundled backend, no model keys on disk; the daemon stays the single source of truth. It joins a Prometheus by approval or a one-time code, talks REST (`:8005`) + an authenticated WebSocket (`:8010`), and works the same whether the daemon is on `localhost` or across your tailnet.
 
-![Beacon's Mission home — Armilla telemetry, first-flight checklist, agent HUD, and the chat composer](docs/shots/install-9-mission-home.png)
+![Beacon's Mission home — Armilla telemetry sphere, live agent HUD, seven-entry left rail with Bots, and Editorial typography](docs/shots/install-9-mission-home.png)
 
 The full view-by-view tour lives in the Prometheus repo: **[Beacon guide](https://github.com/OAraLabs/Prometheus/blob/main/docs/guide/beacon.md)** · [Install & pairing walkthrough](https://github.com/OAraLabs/Prometheus/blob/main/docs/guide/install.md).
 
@@ -30,7 +30,7 @@ On first launch Beacon asks one question: set Prometheus up on this Mac, or join
 
 ## What's in the window
 
-A six-entry nav rail that never expands — **Mission** · **Chats** · **Coding** · **Workspace** · **Activity** · **Config**. A surface's second level is a pill row at the top of the surface, not a tree in the rail: Chats (Chat, Sessions) · Coding (Run, coding loops, Handoffs, OAra Blackboard) · Workspace (Files, Documents, Wiki, Artifacts, Checkpoints, Board, Skills, Integrations, Devices) · Activity (Live, Tool Feed, Status, Gym, Bots). **Handoffs**, **OAra Blackboard**, and **Bots** are **owner-only** desktop views (hidden in Everyday mode and gated with an owner-only notice on scoped devices).
+A seven-entry nav rail that never expands — **Mission** · **Chats** · **Coding** · **Workspace** · **Activity** · **Bots** · **Config**. A surface's second level is a pill row at the top of the surface (or a left drill-down column on Coding and Config), not a tree in the rail: Chats (Chat, Sessions) · Coding (Run, Loop Manager, Handoffs, OAra Blackboard) · Workspace (Files, Artifacts, Board, Documents, Wiki, Checkpoints, Skills, Integrations) · Activity (Live, Tool Feed, Status, Gym) · Bots · Config (grouped left sidebar: Agent, Routines & Knowledge, Connections & Access with Devices and Grants, Observability & Daemon). **Handoffs**, **OAra Blackboard**, and **Bots** are **owner-only** desktop views (hidden in Everyday mode and gated with an owner-only notice on scoped devices).
 
 ### Everyday mode
 
@@ -64,7 +64,7 @@ Built for Prometheus `0.10.0+` (each daemon subsystem is experimental and off by
 
 ### Bots roster & manager (owner-only)
 
-Under **Activity → Bots** (desktop-only, **owner-only**, hidden in Everyday mode), Beacon surfaces Prometheus `0.10.0+` declarative bots:
+From the top-level **Bots** rail destination right under Activity (desktop-only, **owner-only**, hidden in Everyday mode), Beacon surfaces Prometheus `0.10.0+` declarative bots:
 
 - **Roster & status** — light (shared daemon) vs heavy (dedicated) deployment, exposure (`internal` vs `internet-facing`), read-only or isolated memory badges, daily USD spend bar against the persisted spend ledger, Pause state, manifest errors, and declared routines.
 - **Manage & organize** — create, edit, enable/disable, and delete or purge bots; organize and filter by Group and Tags; **Run now** (unattended fail-closed by default, or attended routing approvals to **NEEDS YOU** labeled with the bot); and **Open bot chat**.
@@ -84,7 +84,9 @@ A calm writing surface over the daemon's documents folder — auto-save, multi-t
 
 Config → **Models** manages every provider key over the daemon's REST (paste once — live immediately, never displayed again), links each provider's console, and shows **how** each one is connected. xAI supports **"Sign in with SuperGrok"** — an OAuth device flow that uses your subscription instead of an API key.
 
-Config → **Cron** is a real scheduler, not a viewer: create a job (name + schedule + command), **Run** it now fire-and-forget, enable/disable it, or delete it — every write re-reads `/api/cron`. The schedule is sanity-checked client-side and fully validated by the daemon. Armed jobs also show up on the Armilla as diamonds parked at their firing hour, so the dial reports schedules rather than only history.
+Config → **Routines** (`/api/cron`) is a real scheduler, not a viewer: start from built-in **starter templates** or create a custom job (name + schedule with plain-English preview + command), **Run** it now fire-and-forget, enable/disable it, or delete it — every write re-reads `/api/cron`. The schedule is sanity-checked client-side and fully validated by the daemon. Armed jobs also show up on the Armilla as diamonds parked at their firing hour, so the dial reports schedules rather than only history.
+
+**Unified Skills & Knowledge:** Workspace → **Skills** combines **Installed & Pinned** with **Proposed Drafts** (full Accept / Reject review for daemon-proposed skill drafts). Workspace → **Wiki** includes a read-only **Memory** view (`MEMORY.md` and `USER.md`) alongside the compiled wiki. **Activity → Status** includes a 30-day usage summary, and **Tool Feed** shows an owner-gated daemon telemetry strip.
 
 **Integrations** is deliberately generic (contract v0.1): every view renders from a manifest plus wire schemas, with *no* integration-specific code in Beacon. If a control surface can't be expressed in the contract, that's a contract gap to fix — not a special case to hard-code. New integrations need no Beacon release.
 
@@ -94,15 +96,17 @@ Config → **Cron** is a real scheduler, not a viewer: create a job (name + sche
 
 Config → **Memory** is an editor, not a viewer: the agent's `MEMORY.md` and `USER.md` are editable in place, with a live character meter against the daemon's budget. Saves are conflict-safe — if the agent wrote memory while you were typing, the save is rejected (409) and comes back with the current truth so your draft rebases on top of it; a stale save can never clobber. The daemon snapshots the previous content before every write, so there's history behind every edit.
 
-### Nine themes — the Skin Codex
+### Nine themes & live typography presets — Config → Appearance
 
 NOX (The Observatory, default) · NIGREDO (The Camera Obscura) · LVX (The Vellum) · AVRVM · VMBRA · AERVGO · CAERVLA · GLAVCVM (The Herbarium) · AETHER — nine plates, live-preview tiles, one click, persisted. Plus **SYSTEMA**, a tenth choice that follows the OS appearance and re-skins live between NOX and LVX as the system flips light/dark. Every informational color pair in every plate is measured by `npm run lint:contrast`, not eyeballed.
 
-![The Skin Codex theme menu](docs/shots/extra-theme-picker.png)
+Underneath the plates sits the live-preview **Typography** picker (also reachable from `⌘K`): **Editorial** (default — humanist chrome with book-serif replies using bundled OFL variable fonts), **Classic Beacon** (EB Garamond), **Modern Sans**, and **Studio Mono**. Every service, provider, tool group, and file icon uses static inline SVG glyphs inheriting the active plate's tokens — zero external font or icon fetches at runtime.
 
-### The sessions panel
+![Config → Appearance — grouped left Config nav with static SVG badges, the Skin Codex plates, and the live Typography preset picker](docs/shots/extra-theme-picker.png)
 
-264px beside the thread. Three scopes — **All · Unread · Voice**, each with its count — and a
+### The sessions panel & NEEDS YOU triage shelf
+
+264px beside the thread. A review-only **NEEDS YOU** triage shelf at the top flags pending approvals (clicking **Review** focuses the full approval card — never bypassing approval guards) and failed outbox sends. Below sit three scopes — **All · Unread · Voice**, each with its count — and a
 filter button that opens the source facets (Beacon, iOS, Desktop, Web, Telegram, Automated,
 Harness, Unlabelled) in a popover, because source is a facet, not a top-level mode. Rows are
 compact (28px): source tag · title · unread dot · time. The footer is the open conversation's
@@ -125,14 +129,13 @@ as a state), a `N pulled` chip expands, and one summary line up top
 (`1 backend down · 1 provider without a key`) comes with a **Show only problems** filter. Providers are one row each (name · model · key state · Add /
 Replace key); the key field opens only on demand.
 
-### The dock: an inspector, a browser and a terminal beside the conversation
+### The dock: inspector, browser, terminal, progress & conversation items beside the chat
 
 The chat view has exactly **one** right-hand dock — the conversation stays, the dock opens beside
 it, like Claude Code's desktop layout. It hosts one pane at a time (a three-way split is unusable
-at these widths): the **inspector** (a tool call's arguments and result, a file, a rendered
-artifact), the **browser**, or the **terminal**. One segmented control in the thread header —
-adjacent to the pane it opens — picks which; `⌘1` / `⌘2` / `⌘3` toggle them from any view, `Esc`
-closes, and the composer's **Browser** / **Terminal** buttons open the two you would hand
+at these widths): the **inspector** (`⌘1` — tool call arguments/results, files, rendered artifacts, and a **Rendered ⇄ Source** Markdown reader for `.md` files, `.md` artifacts, skills, and summaries), the **browser** (`⌘2`), the **terminal** (`⌘3`), **progress** (`⌘4`), or **items** (`⌘5` — the conversation's work folder, turn checkpoints, and recent artifacts, gated by device role and UI mode). One segmented control in the thread header —
+adjacent to the pane it opens — picks which; `⌘1`–`⌘5` toggle them from any view, `Esc`
+closes, **Focus mode (`⌘\`)** hides the sidebar and dock without clobbering your persisted dock state, and switching chats restores each conversation's last dock pane. The composer's **Browser** / **Terminal** buttons open the two you would hand
 something to the agent from. The dock is deliberately *not* reachable from the rail: a trigger at
 the far-left edge that opens a pane at the far-right edge was the defect this replaces. Opening
 the browser or terminal collapses the session list so the thread keeps its reading width; the
@@ -228,7 +231,11 @@ never a second source of truth.
 | `⌘1` / `Ctrl+1` | Open / close the inspector pane (the dock, beside the chat) |
 | `⌘2` / `Ctrl+2` | Open / close the browser pane (same dock) |
 | `⌘3` / `Ctrl+3` | Open / close the terminal pane (same dock) |
-| `⌘L` · `⌘F` · `⌘[` `⌘]` · `⌘R` | In the browser pane: address bar · find · back/forward · reload |
+| `⌘4` / `Ctrl+4` | Open / close the progress pane (same dock) |
+| `⌘5` / `Ctrl+5` | Open / close the conversation items pane (work folder, checkpoints, artifacts) |
+| `⌘\` / `Ctrl+\` | Toggle Focus mode (hide/show sidebar & dock; outside inputs) |
+| `⌘[` / `⌘]` | Navigate back / forward through view history (outside inputs; or browser history in browser pane) |
+| `⌘L` · `⌘F` · `⌘R` | In the browser pane: address bar · find · reload |
 | `⌘⇧B` / `Ctrl+Shift+B` | Summon Beacon from anywhere (global) |
 | `⌘⇧Space` / `Ctrl+Shift+Space` | Quick-capture mini composer (global) |
 
