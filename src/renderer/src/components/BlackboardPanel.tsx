@@ -532,7 +532,7 @@ export function BlackboardPanel() {
                   const acc = acceptanceCommandOf(item)
                   const canStart = item.status !== 'merged' && !item.claimed && (item.missing_dependencies?.length ?? 0) === 0 && !board.paused
                   return (
-                    <div key={item.id} style={{ border: '1px solid var(--c-line)', borderRadius: 6, background: 'var(--c-base)', overflow: 'hidden' }}>
+                    <div key={item.id} style={{ border: '1px solid var(--c-line)', borderRadius: 6, background: 'var(--c-base)', overflow: 'hidden', flexShrink: 0 }}>
                       <div style={{ padding: '8px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                         <button
                           onClick={() => setExpandedItem(isOpen ? null : item.id)}
