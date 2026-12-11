@@ -47,7 +47,7 @@ const btn = (primary = false, disabled = false): CSSProperties => ({
   cursor: disabled ? 'not-allowed' : 'pointer',
   font: 'inherit'
 })
-const card: CSSProperties = { border: '1px solid var(--c-line)', borderRadius: 8, padding: 14, marginBottom: 12, background: 'var(--c-raise)' }
+const card: CSSProperties = { border: '1px solid var(--c-line)', borderRadius: 8, padding: 14, marginBottom: 12, background: 'var(--c-raise)', flexShrink: 0 }
 const pre: CSSProperties = { margin: 0, fontFamily: MONO, fontSize: 12, color: 'var(--c-text)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }
 const dim: CSSProperties = { fontSize: 12, color: 'var(--c-text-dim)' }
 const toneColor = (t: 'ok' | 'warn' | 'err'): string => (t === 'ok' ? 'var(--c-ok)' : t === 'err' ? 'var(--c-err)' : 'var(--c-warn)')
