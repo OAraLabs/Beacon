@@ -119,8 +119,8 @@ export type NavEntry =
   | { kind: 'view'; id: ViewId } // standalone rail destination
   | { kind: 'group'; group: NavGroup } // a surface with an R2 pill row over its children
 
-/** R1: six or fewer rail entries, forever. */
-export const RAIL_MAX = 6
+/** R1: seven or fewer rail entries (Mission · Chats · Coding · Workspace · Activity · Bots · Config). */
+export const RAIL_MAX = 7
 
 // Group labels are the surface's page title (R2) and stay distinct from every child label. The
 // handoff's rail reads "Files" for the workspace entry; it is "Workspace" here because the
@@ -138,8 +138,10 @@ export const NAV_TREE: NavEntry[] = [
   // what you have queued, and at the tail of a nine-pill row they were the two nobody found.
   // Devices left for Config (a setting, not a place); Integrations stayed, so this is 8 pills.
   { kind: 'group', group: { id: 'grp:workspace', label: 'Workspace', children: ['files', 'artifacts', 'board', 'documents', 'wiki', 'checkpoints', 'skills', 'integrations'] } },
-  // "What's happening": Live · Tool Feed · Status · Gym · Bots.
-  { kind: 'group', group: { id: 'grp:activity', label: 'Activity', children: ['activity', 'toolfeed', 'status', 'gym', 'bots'] } },
+  // "What's happening": Live · Tool Feed · Status · Gym.
+  { kind: 'group', group: { id: 'grp:activity', label: 'Activity', children: ['activity', 'toolfeed', 'status', 'gym'] } },
+  // Declarative bots roster & manager — its own top-level destination right under Activity (owner-only, hidden in Everyday mode).
+  { kind: 'view', id: 'bots' },
   // Config is a destination, not a group — it navigates directly.
   { kind: 'view', id: 'config' }
 ]

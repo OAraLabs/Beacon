@@ -133,16 +133,16 @@ function main(): void {
 
   // ── G. Config + Mission are the standalone top-level leaves — every other view has a parent group ──
   assert(
-    NAV_VIEWS.every((v) => (v.id === 'config' || v.id === 'mission' ? groupForView(v.id) === null : groupForView(v.id) !== null)),
-    `Config and Mission are top-level leaves; every other view sits inside exactly one group`
+    NAV_VIEWS.every((v) => (v.id === 'config' || v.id === 'mission' || v.id === 'bots' ? groupForView(v.id) === null : groupForView(v.id) !== null)),
+    `Config, Mission, and Bots are top-level leaves; every other view sits inside exactly one group`
   )
 
-  // ── H. R1: the rail is where you are — six or fewer, never expands, destinations only ── [9 fixed]
+  // ── H. R1: the rail is where you are — seven or fewer, never expands, destinations only ── [9 fixed]
   assert(NAV_TREE.length <= RAIL_MAX, `rail holds ${NAV_TREE.length} entries (R1: at most ${RAIL_MAX})`)
-  assert(RAIL_MAX === 6, `RAIL_MAX is still six — Integrations was considered for a rail entry of its own and kept as a Workspace pill instead`)
+  assert(RAIL_MAX === 7, `RAIL_MAX is seven (Mission · Chats · Coding · Workspace · Activity · Bots · Config)`)
   assert(
-    NAV_TREE.map((e) => (e.kind === 'view' ? LABEL[e.id] : e.group.label)).join(' · ') === 'Mission · Chats · Coding · Workspace · Activity · Config',
-    `rail reads Mission · Chats · Coding · Workspace · Activity · Config`
+    NAV_TREE.map((e) => (e.kind === 'view' ? LABEL[e.id] : e.group.label)).join(' · ') === 'Mission · Chats · Coding · Workspace · Activity · Bots · Config',
+    `rail reads Mission · Chats · Coding · Workspace · Activity · Bots · Config`
   )
   const chats = NAV_TREE.find((e) => e.kind === 'group' && e.group.id === 'grp:conversations')!
   assert(railDestination(chats) === 'chat', `the Chats entry lands on the thread (children[0] = chat)`)
@@ -150,7 +150,7 @@ function main(): void {
   assert(railEntryActive(chats, 'sessions') && railEntryActive(chats, 'chat') && !railEntryActive(chats, 'coding'), `a group entry is active for ANY of its children and no other view`)
   assert(!NAV_TREE.some((e) => e.kind === 'view' && (['browser', 'terminal', 'inspector'] as string[]).includes(e.id)), `no pane is a rail entry (R3)`)
   // ── R2: the pill row is exactly the group's children; a standalone view has no second level ──
-  assert(subNavForView('mission') === null && subNavForView('config') === null, `Mission and Config have no pill row`)
+  assert(subNavForView('mission') === null && subNavForView('bots') === null && subNavForView('config') === null, `Mission, Bots, and Config have no pill row`)
   // Presentation is a property of the GROUP, not of the renderer guessing: Coding draws its second
   // level as a left drill-down (two altitudes on one engine, and the list must stay visible while a
   // run is going), everything else uses R2's pill row. Both are still the same `children`.
@@ -159,10 +159,10 @@ function main(): void {
   assert(subNavForView('coding')?.children.join(',') === 'coding,loop-manager,handoffs,blackboard', `…and it is still the SAME second level — a column is presentation, not a different model`)
   assert(
     subNavForView('files')?.children.join(',') === 'files,artifacts,board,documents,wiki,checkpoints,skills,integrations' &&
-      subNavForView('toolfeed')?.children.join(',') === 'activity,toolfeed,status,gym,bots' &&
+      subNavForView('toolfeed')?.children.join(',') === 'activity,toolfeed,status,gym' &&
       subNavForView('loop-manager')?.children.join(',') === 'coding,loop-manager,handoffs,blackboard' &&
       subNavForView('sessions')?.children.join(',') === 'chat,sessions',
-    `Workspace / Activity / Coding / Chats pill rows carry exactly the sub-views the old rail tree held`
+    `Workspace / Activity / Coding / Chats pill rows carry their expected sub-views`
   )
 
   // ── fail-loud count guard (plain code, not an assert — avoids self-counting) ──
