@@ -1,6 +1,8 @@
 import { GitMark } from './GitMark'
 import { useCallback, useEffect, useRef, useState, type DragEvent as RDragEvent, type ReactNode } from 'react'
-import type { SessionSummary } from '@shared/ipc'
+import type { ApprovalRequest, SessionSummary } from '@shared/ipc'
+import { composeAttention } from '@shared/attention'
+import { clearStall, useStalls } from '../attention-store'
 import { InstanceList } from './InstanceList'
 import { Icon } from './Icon'
 import {
@@ -108,7 +110,7 @@ function TurnIndicator({ turn, now }: { turn: SessionTurn | undefined; now: numb
       role="img"
       aria-label={ind.label}
       title={ind.label}
-      style={ind.kind === 'working' ? { transform: `rotate(${ind.tick * 90}deg)` } : undefined}
+      style={ind.kind === 'working' || ind.kind === 'waiting' ? { transform: `rotate(${ind.tick * 90}deg)` } : undefined}
     />
   )
 }
@@ -164,6 +166,11 @@ interface Props {
   /** Open a session in a new pane beside the focused one. `canOpenBeside` false: no room for another. */
   onOpenBeside?: (id: string) => void
   canOpenBeside?: boolean
+  /** Triage shelf: pending approvals (review-only: always opens the full card), stalls, and failed outbox sends. */
+  pendingApprovals?: ApprovalRequest[]
+  onReviewApproval?: (requestId: string) => void
+  outboxFailed?: number
+  onReconnect?: () => void
 }
 
 const GATEWAY_BADGE: Record<string, string> = {
@@ -296,11 +303,14 @@ function matches(s: SessionSummary, q: string, override?: string): boolean {
   return s.id.toLowerCase().includes(ql) || (override ?? '').toLowerCase().includes(ql)
 }
 
-export function Sidebar({ sessions, active, unread, onSelect, onForget, titles, onRename, onNew, pinned, onTogglePin, onManage, onOpenStatus, width, onWidth, fitWidth, popped, onPopOut, onReturnHere, onScreen, onOpenBeside, canOpenBeside }: Props) {
+export function Sidebar({ sessions, active, unread, onSelect, onForget, titles, onRename, onNew, pinned, onTogglePin, onManage, onOpenStatus, width, onWidth, fitWidth, popped, onPopOut, onReturnHere, onScreen, onOpenBeside, canOpenBeside, pendingApprovals, onReviewApproval, outboxFailed, onReconnect }: Props) {
   const [query, setQuery] = useState('')
   // The list's width while its divider is being dragged; null otherwise (then `width` renders).
   const [liveWidth, setLiveWidth] = useState<number | null>(null)
   const { sessionActivity, activityNow } = useGateway()
+  const stalls = useStalls()
+  const attention = composeAttention(pendingApprovals ?? [], stalls, outboxFailed ?? 0)
+  const activeWorkers = Object.values(sessionActivity).filter((t) => rowIndicator(t, activityNow)?.kind === 'waiting').length
   const searchRef = useRef<HTMLInputElement>(null)
   // ⌘F focuses the filter — because the field now SAYS `⌘F`, and a hint for a chord that does
   // nothing is a small lie the user pays for every time they try it. Plain ⌘F only: ⌘⇧F is
@@ -742,6 +752,71 @@ export function Sidebar({ sessions, active, unread, onSelect, onForget, titles, 
         </div>
       ) : null}
       <div className="session-list">
+        {attention.length > 0 ? (
+          <section className="sidebar-triage" aria-label="Needs your attention" data-testid="sidebar-triage">
+            <div className="sidebar-triage-head">
+              <span className="sidebar-triage-cap">
+                <span className="sidebar-triage-dot" aria-hidden />
+                Needs you · {attention.length}
+              </span>
+              {activeWorkers > 0 ? (
+                <span className="sidebar-triage-workers">
+                  {activeWorkers} worker{activeWorkers === 1 ? '' : 's'}
+                </span>
+              ) : null}
+            </div>
+            <ul className="sidebar-triage-list">
+              {attention.slice(0, 3).map((item) =>
+                item.kind === 'approval' ? (
+                  <li key={item.key} className="sidebar-triage-item">
+                    <div className="sidebar-triage-text">
+                      <span className="sidebar-triage-title">{item.approval.toolName}</span>
+                      {item.approval.description ? <span className="sidebar-triage-meta">{item.approval.description}</span> : null}
+                    </div>
+                    <div className="sidebar-triage-actions">
+                      <button
+                        className="sidebar-triage-btn is-primary"
+                        onClick={() => onReviewApproval?.(item.approval.requestId)}
+                        aria-label={`Review ${item.approval.toolName}`}
+                      >
+                        Review
+                      </button>
+                    </div>
+                  </li>
+                ) : item.kind === 'stall' ? (
+                  <li key={item.key} className="sidebar-triage-item">
+                    <div className="sidebar-triage-text">
+                      <span className="sidebar-triage-title">No reply yet</span>
+                      <span className="sidebar-triage-meta">{titles?.[item.sessionId] || item.sessionId}</span>
+                    </div>
+                    <div className="sidebar-triage-actions">
+                      <button className="sidebar-triage-btn is-primary" onClick={() => onSelect(item.sessionId)}>
+                        Open
+                      </button>
+                      <button className="sidebar-triage-btn" onClick={() => clearStall(item.sessionId)} aria-label="Dismiss stall">
+                        ✕
+                      </button>
+                    </div>
+                  </li>
+                ) : (
+                  <li key={item.key} className="sidebar-triage-item">
+                    <div className="sidebar-triage-text">
+                      <span className="sidebar-triage-title">
+                        {item.failed} message{item.failed === 1 ? '' : 's'} failed
+                      </span>
+                      <span className="sidebar-triage-meta">Waiting to resend</span>
+                    </div>
+                    {onReconnect ? (
+                      <button className="sidebar-triage-btn is-primary" onClick={onReconnect}>
+                        Retry
+                      </button>
+                    ) : null}
+                  </li>
+                )
+              )}
+            </ul>
+          </section>
+        ) : null}
         {naming?.kind === 'new' ? (
           <div className="project-naming">
             <Icon name="files" size={11} />

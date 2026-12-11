@@ -12,12 +12,15 @@ import { parseSessionWindowRoute } from '@shared/session-windows'
 // legacy var names styles.css consumes resolve to the design-system palette.
 import '@fontsource-variable/inter'
 import '@fontsource-variable/jetbrains-mono'
-// Codex re-skin (LVX/NOX): bundled OFL — Cormorant Garamond (display), EB Garamond (body),
-// IBM Plex Mono (telemetry/labels). No network fetch; CSP-safe.
+// Codex re-skin (LVX/NOX): bundled OFL — Cormorant Garamond (display), Literata (Linux/Win
+// fallback for Iowan Old Style prose), Ysabeau (Cormorant's own companion sans — Linux/Win
+// fallback for Optima UI chrome), IBM Plex Mono (telemetry/labels). No network fetch; CSP-safe.
 import '@fontsource/cormorant-garamond/400.css'
 import '@fontsource/cormorant-garamond/500.css'
 import '@fontsource/cormorant-garamond/600.css'
 import '@fontsource/cormorant-garamond/500-italic.css'
+import '@fontsource-variable/literata'
+import '@fontsource-variable/ysabeau'
 import '@fontsource/eb-garamond/400.css'
 import '@fontsource/eb-garamond/500.css'
 import '@fontsource/eb-garamond/400-italic.css'

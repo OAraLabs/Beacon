@@ -100,6 +100,9 @@ export const SHORTCUTS: { keys: string; does: string }[] = [
   { keys: '⌘2 / Ctrl+2', does: 'Open or close the browser pane (same dock)' },
   { keys: '⌘3 / Ctrl+3', does: 'Open or close the terminal pane (same dock)' },
   { keys: '⌘4 / Ctrl+4', does: 'Open or close the progress pane (same dock)' },
+  { keys: '⌘5 / Ctrl+5', does: 'Open or close the items pane (same dock)' },
+  { keys: '⌘\\ / Ctrl+\\', does: 'Toggle focus mode (hide sidebar and dock)' },
+  { keys: '⌘[ / ⌘]', does: 'Navigate back / forward between views' },
   { keys: '⌘⇧B / Ctrl+Shift+B', does: 'Summon Beacon from anywhere (global)' }
 ]
 

@@ -1990,62 +1990,32 @@ export function ChatShell({
           </div>
         </div>
         <div className="thread-tools">
-          {/* Screen 1's right cluster, in order: AUTONOMY CHIP · host chip · read-aloud · dock
-              group · overflow. The autonomy chip is this ProfilePicker — it renders `full · auto`,
-              which is exactly what the design labels it; moving it to the overflow briefly took
-              the chip out of the header the design requires. The SKIN picker did move, to
-              Config → Skin, because the handoff says the plate belongs where you change it. */}
-          {limited ? null : (
-            <ProfilePicker
-              state={profileState}
-              names={profileNames}
-              onSelect={(c) => void onSelectProfile(c)}
-              disabled={profileState.effective === null}
-            />
-          )}
-          {/* Which groups of tools this chat's next run is offered (Prometheus PR 988). Asked for this device's own
-              chats too: the route answers a scoped device for its own sessions. Read again when a turn ends or the
-              profile changes, since either can change what the next run gets. */}
-          {!roleHeard ? null : (
-            <ToolsetsChip
-              sessionId={sessionId}
-              refreshKey={profileState.effective === null ? `${turnsEnded}` : `${turnsEnded}:${profileState.effective}`}
-              open={toolsOpen}
-              onOpenChange={setToolsOpen}
-              returnFocus={() => moreButton.current?.focus()}
-            />
-          )}
-          {/* The folder this conversation is working in, always shown where the conversation is
-              (@shared/work-folder). Not for an approved device, and not before main has said
-              which this is: the workspace routes are the owner's, and nothing is asked that
-              would be refused. */}
+          {/* Per-conversation workspace context (folder + git branch). Autonomy & toolsets moved to
+              the composer row beside ModelSwitcher so what governs the next turn lives together;
+              HostChip shows here only when the link is not connected (when connected, the sidebar's
+              Your Prometheus row carries the live ping). */}
           {limited || !roleHeard ? null : <WorkFolderChip sessionId={sessionId} where={otherComputerName(hostDisplayName(status.gateway))} refreshKey={turnsEnded} />}
           {limited || !roleHeard ? null : <GitChip sessionId={sessionId} refreshKey={turnsEnded} onAsk={askAssistant} />}
-          {/* One chip for state, host and distance — shared with Mission's banner. */}
-          <HostChip />
-          <button
-            className={`thread-speak${readAloud ? ' is-on' : ''}`}
-            onClick={() => setReadAloud((on) => !on)}
-            disabled={!speechOk}
-            aria-pressed={readAloud}
-            title={
-              speechOk
-                ? readAloud
-                  ? 'Reading replies aloud — click to stop'
-                  : 'Read replies aloud as they finish'
-                : 'Read replies aloud — this build has no speech synthesiser'
-            }
-            aria-label="Read replies aloud"
-          >
-            <Icon name="speaker" size={13} />
-          </button>
-          {onToggleDock ? <DockGroup pane={dockPane} onToggle={onToggleDock} /> : null}
-          {onPopOut || onPopIn ? (
+          {status.state !== 'connected' ? <HostChip /> : null}
+          {readAloud ? (
             <button
-              className={`thread-popout${onPopIn ? ' is-popped' : ''}`}
-              onClick={() => (onPopIn ? onPopIn() : onPopOut?.())}
-              title={onPopIn ? 'Return this conversation to the main window' : 'Open this conversation in its own window'}
-              aria-label={onPopIn ? 'Return to main window' : 'Open in its own window'}
+              className="thread-speak is-on"
+              onClick={() => setReadAloud(false)}
+              disabled={!speechOk}
+              aria-pressed={true}
+              title="Reading replies aloud — click to stop"
+              aria-label="Stop reading replies aloud"
+            >
+              <Icon name="speaker" size={13} />
+            </button>
+          ) : null}
+          {onToggleDock ? <DockGroup pane={dockPane} onToggle={onToggleDock} /> : null}
+          {onPopIn ? (
+            <button
+              className="thread-popout is-popped"
+              onClick={() => onPopIn()}
+              title="Return this conversation to the main window"
+              aria-label="Return to main window"
             >
               <Icon name="popout" size={13} />
             </button>
@@ -2063,7 +2033,7 @@ export function ChatShell({
                 setExportNote('')
                 setExportOpen((o) => !o)
               }}
-              title="More — rename, pin, export, delete"
+              title="More — rename, pin, read aloud, export, delete"
               aria-label="More"
               aria-expanded={exportOpen}
             >
@@ -2110,6 +2080,19 @@ export function ChatShell({
                     }}
                   >
                     {onPopIn ? 'Return to main window' : 'Open in its own window'}
+                  </button>
+                ) : null}
+                {speechOk ? (
+                  <button
+                    className="export-choice"
+                    role="menuitemcheckbox"
+                    aria-checked={readAloud}
+                    onClick={() => {
+                      setExportOpen(false)
+                      setReadAloud((on) => !on)
+                    }}
+                  >
+                    {readAloud ? 'Stop reading replies aloud' : 'Read replies aloud'}
                   </button>
                 ) : null}
                 {/* The Tools chip shows only when something is held back; this row always opens its panel. */}
@@ -2320,113 +2303,6 @@ export function ChatShell({
                         untrusted
                       </span>
                     ) : null}
-                    {flatText(shown) ? (
-                      <button
-                        className="msg-copy"
-                        onClick={() => copyMessage(item.m.key, shown)}
-                        title="Copy message"
-                        aria-label="Copy message text"
-                      >
-                        <Icon name={copiedKey === item.m.key ? 'check' : 'copy'} size={12} />
-                      </button>
-                    ) : null}
-                    {/* Edit into a branch (B4). USER rows only, and only where something durable
-                        precedes them — a fork of nothing is not a fork, and the daemon 404s on
-                        it, so the control says why instead of failing on click. */}
-                    {isOperatorTurn(item.m) ? (
-                      <button
-                        className="msg-copy"
-                        onClick={() => {
-                          setEditKey(item.m.key)
-                          setEditDraft(flatText(shown))
-                          setForkNotice('')
-                        }}
-                        disabled={!canEditIntoBranch(rendered, item.m.key) || sending || forking}
-                        title={editUnavailableReason(rendered, item.m.key) ?? 'Edit this message into a new branch'}
-                        aria-label="Edit this message into a new branch"
-                      >
-                        <Icon name="code" size={12} />
-                      </button>
-                    ) : null}
-                    {item.m.key === lastUserKey ? (
-                      <>
-                        <button
-                          className="msg-copy"
-                          onClick={() => void retryLast()}
-                          disabled={sending}
-                          title="Retry — send this message again"
-                          aria-label="Retry last message"
-                        >
-                          <Icon name="refresh" size={12} />
-                        </button>
-                        <span style={{ position: 'relative', display: 'inline-flex' }}>
-                          <button
-                            className="msg-copy"
-                            onClick={() => setRetryMenuOpen((o) => !o)}
-                            disabled={sending || modelCatalog.length === 0}
-                            title="Retry with a different model"
-                            aria-label="Retry with a different model"
-                            aria-expanded={retryMenuOpen}
-                          >
-                            ⇄
-                          </button>
-                          {retryMenuOpen ? (
-                            <div
-                              role="menu"
-                              aria-label="Retry with model"
-                              style={{
-                                position: 'absolute',
-                                top: '100%',
-                                right: 0,
-                                zIndex: 30,
-                                minWidth: 190,
-                                background: 'var(--c-raise)',
-                                border: '1px solid var(--c-line)',
-                                borderRadius: 8,
-                                padding: 4,
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: 2
-                              }}
-                            >
-                              {modelCatalog.map((m) => (
-                                <button
-                                  key={m.key}
-                                  role="menuitem"
-                                  disabled={m.available === false}
-                                  onClick={() => {
-                                    setRetryMenuOpen(false)
-                                    void retryWithModel(m.key)
-                                  }}
-                                  style={{
-                                    textAlign: 'left',
-                                    fontSize: 12,
-                                    padding: '4px 8px',
-                                    borderRadius: 6,
-                                    border: 'none',
-                                    background: m.key === currentModelKey ? 'var(--c-arc-soft)' : 'transparent',
-                                    color: m.available === false ? 'var(--c-text-faint)' : 'var(--c-text)',
-                                    cursor: m.available === false ? 'not-allowed' : 'pointer',
-                                    font: 'inherit'
-                                  }}
-                                >
-                                  {m.label}
-                                  {m.key === currentModelKey ? ' · current' : ''}
-                                </button>
-                              ))}
-                            </div>
-                          ) : null}
-                        </span>
-                        <button
-                          className="msg-copy"
-                          onClick={editLast}
-                          title="Edit — copy back into the composer"
-                          aria-label="Edit last message"
-                        >
-                          ✎
-                        </button>
-                      </>
-                    ) : null}
                   </div>
                   {editKey === item.m.key ? (
                     <div className="msg-body" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -2503,6 +2379,120 @@ export function ChatShell({
                     <span className="msg-interrupted" title="You stopped this turn — the agent kept what it had already produced">
                       stopped
                     </span>
+                  ) : null}
+                  {editKey !== item.m.key && (!item.m.pending || item.m.role !== 'assistant') &&
+                    (flatText(shown) || isOperatorTurn(item.m) || item.m.key === lastUserKey) ? (
+                    <div className="msg-actions">
+                      {flatText(shown) ? (
+                        <button
+                          className={`msg-copy${copiedKey === item.m.key ? ' is-copied' : ''}`}
+                          onClick={() => copyMessage(item.m.key, shown)}
+                          title="Copy message"
+                          aria-label="Copy message text"
+                        >
+                          <Icon name={copiedKey === item.m.key ? 'check' : 'copy'} size={12} />
+                          {copiedKey === item.m.key ? <span>Copied</span> : null}
+                        </button>
+                      ) : null}
+                      {/* Edit into a branch (B4). USER rows only, and only where something durable
+                          precedes them — a fork of nothing is not a fork, and the daemon 404s on
+                          it, so the control says why instead of failing on click. */}
+                      {isOperatorTurn(item.m) ? (
+                        <button
+                          className="msg-copy"
+                          onClick={() => {
+                            setEditKey(item.m.key)
+                            setEditDraft(flatText(shown))
+                            setForkNotice('')
+                          }}
+                          disabled={!canEditIntoBranch(rendered, item.m.key) || sending || forking}
+                          title={editUnavailableReason(rendered, item.m.key) ?? 'Edit this message into a new branch'}
+                          aria-label="Edit this message into a new branch"
+                        >
+                          <Icon name="code" size={12} />
+                        </button>
+                      ) : null}
+                      {item.m.key === lastUserKey ? (
+                        <>
+                          <button
+                            className="msg-copy"
+                            onClick={() => void retryLast()}
+                            disabled={sending}
+                            title="Retry — send this message again"
+                            aria-label="Retry last message"
+                          >
+                            <Icon name="refresh" size={12} />
+                          </button>
+                          <span style={{ position: 'relative', display: 'inline-flex' }}>
+                            <button
+                              className="msg-copy"
+                              onClick={() => setRetryMenuOpen((o) => !o)}
+                              disabled={sending || modelCatalog.length === 0}
+                              title="Retry with a different model"
+                              aria-label="Retry with a different model"
+                              aria-expanded={retryMenuOpen}
+                            >
+                              ⇄
+                            </button>
+                            {retryMenuOpen ? (
+                              <div
+                                role="menu"
+                                aria-label="Retry with model"
+                                style={{
+                                  position: 'absolute',
+                                  bottom: '100%',
+                                  marginBottom: 4,
+                                  right: 0,
+                                  zIndex: 30,
+                                  minWidth: 190,
+                                  background: 'var(--c-raise)',
+                                  border: '1px solid var(--c-line)',
+                                  borderRadius: 8,
+                                  padding: 4,
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: 2
+                                }}
+                              >
+                                {modelCatalog.map((m) => (
+                                  <button
+                                    key={m.key}
+                                    role="menuitem"
+                                    disabled={m.available === false}
+                                    onClick={() => {
+                                      setRetryMenuOpen(false)
+                                      void retryWithModel(m.key)
+                                    }}
+                                    style={{
+                                      textAlign: 'left',
+                                      fontSize: 12,
+                                      padding: '4px 8px',
+                                      borderRadius: 6,
+                                      border: 'none',
+                                      background: m.key === currentModelKey ? 'var(--c-arc-soft)' : 'transparent',
+                                      color: m.available === false ? 'var(--c-text-faint)' : 'var(--c-text)',
+                                      cursor: m.available === false ? 'not-allowed' : 'pointer',
+                                      font: 'inherit'
+                                    }}
+                                  >
+                                    {m.label}
+                                    {m.key === currentModelKey ? ' · current' : ''}
+                                  </button>
+                                ))}
+                              </div>
+                            ) : null}
+                          </span>
+                          <button
+                            className="msg-copy"
+                            onClick={editLast}
+                            title="Edit — copy back into the composer"
+                            aria-label="Edit last message"
+                          >
+                            ✎
+                          </button>
+                        </>
+                      ) : null}
+                    </div>
                   ) : null}
                   </div>
                 </div>
@@ -2651,6 +2641,25 @@ export function ChatShell({
               error={modelError}
               defaultKey={modelDefaultKey}
               fallbackLabel={agentInfo?.model}
+            />
+          )}
+          {limited ? null : (
+            <ProfilePicker
+              placement="composer"
+              state={profileState}
+              names={profileNames}
+              onSelect={(c) => void onSelectProfile(c)}
+              disabled={profileState.effective === null}
+            />
+          )}
+          {!roleHeard ? null : (
+            <ToolsetsChip
+              sessionId={sessionId}
+              placement="composer"
+              refreshKey={profileState.effective === null ? `${turnsEnded}` : `${turnsEnded}:${profileState.effective}`}
+              open={toolsOpen}
+              onOpenChange={setToolsOpen}
+              returnFocus={() => moreButton.current?.focus()}
             />
           )}
           {/* NO TOOL CHIP, and NO `Search` BUTTON.

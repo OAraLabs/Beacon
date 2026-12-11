@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ADD_PHONE, ADD_PROMETHEUS, instanceRows, type InstanceRowView } from '@shared/instance-rows'
 import { useInstances } from '../instances-store'
+import { useGatewayLatency } from './HostChip'
 import { Icon } from './Icon'
 
 // "Your Prometheus" at the top of the sidebar (docs/MULTI-PROMETHEUS.md §5): nothing while Beacon keeps one; with two or more, a row
@@ -11,6 +12,12 @@ import { Icon } from './Icon'
 export function InstanceList() {
   const rows = instanceRows(useInstances())
   if (!rows) return null
+  return <InstanceListSection rows={rows} />
+}
+
+function InstanceListSection({ rows }: { rows: InstanceRowView[] }) {
+  const { status, latencyMs } = useGatewayLatency()
+  const activePing = status.state === 'connected' ? latencyMs : null
   return (
     <section className="instance-list" aria-label="Your Prometheus" data-testid="instance-list">
       <div className="instance-list-head">
@@ -24,7 +31,7 @@ export function InstanceList() {
           <Icon name="plus" size={14} />
         </button>
       </div>
-      <InstanceRowButtons rows={rows} compact />
+      <InstanceRowButtons rows={rows} compact activeLatencyMs={activePing} />
     </section>
   )
 }
@@ -35,12 +42,14 @@ export function InstanceRowButtons({
   rows,
   onDone,
   menu = false,
-  compact = false
+  compact = false,
+  activeLatencyMs = null
 }: {
   rows: InstanceRowView[]
   onDone?: () => void
   menu?: boolean
   compact?: boolean
+  activeLatencyMs?: number | null
 }) {
   const [switching, setSwitching] = useState<string | null>(null)
   const go = async (r: InstanceRowView): Promise<void> => {
@@ -72,6 +81,11 @@ export function InstanceRowButtons({
             <span className={`instance-dot is-${r.dot}`} aria-hidden="true" />
             <span className="instance-name">{r.name}</span>
             <span className="instance-detail">{switching === r.id ? 'Switching…' : r.detail}</span>
+            {r.current && activeLatencyMs !== null ? (
+              <span className="instance-ping" aria-label={`Latency ${activeLatencyMs} milliseconds`}>
+                {activeLatencyMs}ms
+              </span>
+            ) : null}
             {r.note ? (
               <span className="instance-warn" title={r.note} data-testid="instance-note" aria-hidden="true">
                 <Icon name="warning" size={12} />

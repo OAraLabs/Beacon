@@ -22,7 +22,7 @@ function assert(cond: boolean, label: string, detail?: string): void {
   console.log(`[owner-only-smoke] ${cond ? 'PASS' : 'FAIL'}  ${label}${!cond && detail ? `  — ${detail}` : ''}`)
   if (!cond) failures++
 }
-const EXPECTED = 9
+const EXPECTED = 10
 process.on('exit', () => {
   if (checks !== EXPECTED) {
     console.error(`[owner-only-smoke] FAIL — ran ${checks} checks, expected exactly ${EXPECTED}`)
@@ -91,4 +91,10 @@ const copy = src('src/shared/onboarding-strings.ts')
 assert(
   /limited/.test(hello) && /openMakeOwner\(/.test(hello) && /done\.owner\./.test(hello) && /owner:\s*\{[^}]*button:\s*'Make this Beacon an owner'/.test(copy),
   '"You\'re all set" on an approved device offers "Make this Beacon an owner" (once: the end of path B), and finishing that way opens Settings at it'
+)
+const tcf = src('src/renderer/src/components/ToolCallFeed.tsx')
+const ip = src('src/renderer/src/components/ItemsPane.tsx')
+assert(
+  /useDeviceRole\(/.test(tcf) && /role === 'limited'/.test(tcf) && /useDeviceRole\(/.test(ip) && /limited/.test(ip) && /!roleHeard \|\| limited[\s\S]*artifacts\s*\.\s*list/.test(ip),
+  'ToolCallFeed and ItemsPane gate owner-only fetches (/api/telemetry, /api/artifacts, workspace, checkpoints) behind useDeviceRole so scoped devices never trigger 403s'
 )

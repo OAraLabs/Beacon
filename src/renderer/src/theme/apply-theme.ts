@@ -1,4 +1,5 @@
 import { coerceThemeChoice, THEMES, THEME_KEY, type Theme, type ThemeChoice } from '@shared/theme'
+import { coerceFontPreset, DEFAULT_FONT_PRESET, FONT_PRESET_KEY, type FontPreset } from '@shared/typography'
 import { THEME_INSTANCE_KEY, skinForInstance, type FolderChange } from '@shared/theme-instance'
 import { createThemeApplier } from '@shared/theme-applier'
 import { syncTitlebarOverlay, syncWcoAttribute } from './window-chrome'
@@ -46,12 +47,51 @@ export function currentThemeChoice(): ThemeChoice | null {
 /** Read the persisted choice, apply it, return the PLATE actually worn. Defaults to NOX. Call once
  *  on app mount. An old-build-persisted garbage value coerces to the default plate, as before. */
 export async function loadAndApplyTheme(): Promise<Theme> {
+  void loadAndApplyFont()
   // The open Prometheus's own skin, else the skin last worn (an existing Beacon's one skin, or a Prometheus with none yet).
   const [own, last] = await Promise.all([window.beacon?.settings.get(THEME_INSTANCE_KEY).catch(() => null), window.beacon?.settings.get(THEME_KEY).catch(() => null)])
   // Main settles a Prometheus's skin when its folder opens (instance-skin.ts), so its own is there to read; the skin last worn is
   // only the paint when no folder is open yet. The window never writes a skin for a Prometheus it did not pick on.
   const { choice } = skinForInstance(own, last == null ? null : coerceThemeChoice(last))
   return applier.applyChoice(choice)
+}
+
+let activeFont: FontPreset = DEFAULT_FONT_PRESET
+const fontListeners = new Set<(preset: FontPreset) => void>()
+
+/** Subscribe to typography preset changes (e.g., triggered via Cmd+K while Appearance is open). */
+export function onFontPresetChange(cb: (preset: FontPreset) => void): () => void {
+  fontListeners.add(cb)
+  return () => {
+    fontListeners.delete(cb)
+  }
+}
+
+/** Apply a typography preset to the document root immediately (no reload). */
+export function applyFontPreset(preset: FontPreset): void {
+  activeFont = preset
+  document.documentElement.setAttribute('data-font', preset)
+  for (const cb of fontListeners) cb(preset)
+}
+
+/** The typography preset currently applied in this window. */
+export function currentFontPreset(): FontPreset {
+  return coerceFontPreset(document.documentElement.getAttribute('data-font') ?? activeFont)
+}
+
+/** Load and apply the persisted typography preset (defaults to 'editorial'). */
+export async function loadAndApplyFont(): Promise<FontPreset> {
+  const raw = await window.beacon?.settings.get(FONT_PRESET_KEY).catch(() => null)
+  const preset = coerceFontPreset(raw)
+  applyFontPreset(preset)
+  return preset
+}
+
+/** Persist and immediately apply a typography preset across this window. */
+export async function setFontPreset(preset: FontPreset): Promise<FontPreset> {
+  applyFontPreset(preset)
+  await window.beacon?.settings.set(FONT_PRESET_KEY, preset).catch(() => undefined)
+  return preset
 }
 
 /**

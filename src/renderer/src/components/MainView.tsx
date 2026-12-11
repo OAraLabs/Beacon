@@ -117,8 +117,11 @@ import {
   SESSION_LIST_WIDTH,
   SESSION_LIST_WIDTH_SETTING_KEY,
   togglePane as togglePaneState,
+  rememberSessionDock,
+  recallSessionDock,
   type PanelPane,
-  type PanelState
+  type PanelState,
+  type SessionDockMap
 } from '@shared/side-panel'
 import { Icon } from './Icon'
 import { PaneDropZones, type PaneDropZone } from './PaneDropZones'
@@ -131,6 +134,9 @@ import { MissionHome } from './MissionHome'
 import { ChatHome, type HomeStart } from './ChatHome'
 import type { PendingFile } from '../attachments-io'
 import { noteView } from '../view-trail-store'
+import { initialViewHistory, pushViewHistory, stepViewBack, stepViewForward, type ViewHistory } from '@shared/view-history'
+import { FONT_PRESET_META } from '@shared/typography'
+import { setFontPreset } from '../theme/apply-theme'
 import { DEFAULT_VIEW, NAV_VIEWS, usesPillRow as usesPillRowIn, viewLabel, type ViewId } from '@shared/views'
 import { configTabVisible, homeLabel, navTreeFor, viewInMode, viewVisible } from '@shared/ui-mode'
 import { setUiMode, useUiMode } from '../ui-mode-store'
@@ -875,6 +881,31 @@ export function MainView() {
   // rail groups. Opening it always lands on the chat view, because that is where it lives.
   const [panel, setPanel] = useState<PanelState>(DEFAULT_PANEL_STATE)
   const panelRef = useRef(panel)
+  // Per-conversation dock continuity: switching away from a chat and back restores the dock pane
+  // you had open for that conversation (in-memory, bounded to 64 sessions).
+  const dockBySessionRef = useRef<SessionDockMap>({})
+  const activeRefForDock = useRef<ChatTarget>(active)
+  activeRefForDock.current = active
+  const [outboxFailed, setOutboxFailed] = useState(0)
+  useEffect(() => {
+    const b = window.beacon
+    if (!b) return
+    let alive = true
+    const poll = (): void => {
+      void b.outbox
+        .status()
+        .then((s) => alive && setOutboxFailed(s.failed ?? 0))
+        .catch(() => undefined)
+    }
+    poll()
+    const iv = setInterval(poll, 15_000)
+    const off = b.connection.onStatus(() => poll())
+    return () => {
+      alive = false
+      clearInterval(iv)
+      off()
+    }
+  }, [])
   // Desired width per pane (R3: 300 for the inspector, 392 for browser/terminal until dragged).
   // Browser and terminal share one persisted width; the inspector keeps its own.
   const [panelWidths, setPanelWidths] = useState<Partial<Record<PanelPane, number>>>({})
@@ -919,6 +950,9 @@ export function MainView() {
   const applyPanel = useCallback((next: PanelState) => {
     panelRef.current = next
     setPanel(next)
+    if (viewRef.current === 'chat' && activeRefForDock.current) {
+      dockBySessionRef.current = rememberSessionDock(dockBySessionRef.current, activeRefForDock.current, next)
+    }
     const b = window.beacon
     if (b) {
       void b.settings.set(PANEL_OPEN_KEY, next.open ? '1' : '0').catch(() => undefined)
@@ -929,10 +963,27 @@ export function MainView() {
     // very adjacency defect R3 exists to kill.
     if (next.open && !canDock(viewRef.current)) setView('chat')
   }, [])
-  /** The dock is SHOWING only on a surface it can sit beside (the thread, or a coding run):
-   *  `open` persists across views and launch lands on Mission, so the dock group's pressed state
-   *  and the palette's verbs derive from this, not from `open` alone. */
-  const panelShowing = canDock(view) && panel.open
+  // Restore per-conversation dock state when switching between chats.
+  const prevActiveForDock = useRef<ChatTarget>(active)
+  useEffect(() => {
+    const prev = prevActiveForDock.current
+    prevActiveForDock.current = active
+    if (viewRef.current !== 'chat' || prev === active || !active) return
+    const recalled = recallSessionDock(dockBySessionRef.current, active)
+    if (!recalled) return
+    if (recalled.open === panelRef.current.open && recalled.pane === panelRef.current.pane) return
+    panelRef.current = recalled
+    setPanel(recalled)
+  }, [active])
+  const [focusMode, setFocusMode] = useState(false)
+  const focusModeRef = useRef(false)
+  focusModeRef.current = focusMode
+  const viewHistoryRef = useRef<ViewHistory>(initialViewHistory(keptView ?? DEFAULT_VIEW))
+  const steppingHistoryRef = useRef(false)
+  /** The dock is SHOWING only on a surface it can sit beside (the thread, or a coding run) and
+   *  not suppressed by Focus mode: `open` persists across views and launch lands on Mission, so
+   *  the dock group's pressed state and the palette's verbs derive from this, not from `open` alone. */
+  const panelShowing = !focusMode && canDock(view) && panel.open
   // The session list's width is the user's (a divider on its right edge). DESIRED width persists;
   // what renders is that width fitted to the window and to the dock when one is showing, so the
   // conversation never drops under its minimum because the list was dragged wide.
@@ -959,14 +1010,17 @@ export function MainView() {
   // all of them, not around one.
   const conversationMin = panesMinWidth(layout.panes.length)
   const listShown = fitSessionListWidth(listWidth, viewportWidth, dockFootprint, conversationMin)
+
   /** R3, derived not stored: the session list yields to the wide panes (browser, terminal) — but
    *  only when keeping it would actually squeeze the conversation. See showSessions. */
-  const sessionsShowing = showSessions(view, panel, {
-    viewport: viewportWidth,
-    dock: panelWidths[panel.pane] ?? paneInfo(panel.pane).defaultWidth,
-    list: listShown,
-    conversationMin
-  })
+  const sessionsShowing =
+    !focusMode &&
+    showSessions(view, panel, {
+      viewport: viewportWidth,
+      dock: panelWidths[panel.pane] ?? paneInfo(panel.pane).defaultWidth,
+      list: listShown,
+      conversationMin
+    })
   /** How many panes fit beside the list and the dock right now. A split past this is refused, and the
    *  caller offers the session its own window instead. */
   const paneRoom = viewportWidth - RAIL_WIDTH - (sessionsShowing ? listShown : 0) - dockFootprint
@@ -974,15 +1028,51 @@ export function MainView() {
   maxPanesRef.current = maxPanes
   const canOpenBeside = layout.panes.length < maxPanes && active !== null
   /** The dock group / composer / palette / ⌘1 ⌘2 ⌘3. On the chat view: the showing pane closes
-   *  the dock, anything else opens on it. From ANY OTHER view the toggle only ever opens — it
-   *  brings the chat view up with that pane; a persisted-open dock the user cannot see must never
-   *  "close" on the press that was meant to reveal it. */
+   *  the dock, anything else opens on it. From ANY OTHER view (or Focus mode) the toggle only ever
+   *  opens — a hidden dock must never "close" on the press that was meant to reveal it. */
   const togglePane = useCallback(
-    (pane: PanelPane) => applyPanel(canDock(viewRef.current) ? togglePaneState(panelRef.current, pane) : { open: true, pane }),
+    (pane: PanelPane) => {
+      if (focusModeRef.current) {
+        setFocusMode(false)
+        applyPanel({ open: true, pane })
+        return
+      }
+      applyPanel(canDock(viewRef.current) ? togglePaneState(panelRef.current, pane) : { open: true, pane })
+    },
     [applyPanel]
   )
+  const toggleFocusMode = useCallback(() => {
+    setFocusMode((f) => !f)
+  }, [])
+  const goViewBack = useCallback(() => {
+    const res = stepViewBack(viewHistoryRef.current, (v) => viewVisible(v, uiMode) && v !== viewRef.current)
+    if (!res || res.view === viewRef.current) return
+    viewHistoryRef.current = res.history
+    steppingHistoryRef.current = true
+    setView(res.view)
+  }, [uiMode])
+  const goViewForward = useCallback(() => {
+    const res = stepViewForward(viewHistoryRef.current, (v) => viewVisible(v, uiMode) && v !== viewRef.current)
+    if (!res || res.view === viewRef.current) return
+    viewHistoryRef.current = res.history
+    steppingHistoryRef.current = true
+    setView(res.view)
+  }, [uiMode])
+  useEffect(() => {
+    if (steppingHistoryRef.current) {
+      steppingHistoryRef.current = false
+      return
+    }
+    viewHistoryRef.current = pushViewHistory(viewHistoryRef.current, view)
+  }, [view])
   /** Show a pane (pop-in, reattach): never closes. */
-  const showPane = useCallback((pane: PanelPane) => applyPanel({ open: true, pane }), [applyPanel])
+  const showPane = useCallback(
+    (pane: PanelPane) => {
+      if (focusModeRef.current) setFocusMode(false)
+      applyPanel({ open: true, pane })
+    },
+    [applyPanel]
+  )
   const closePanel = useCallback(() => applyPanel({ ...panelRef.current, open: false }), [applyPanel])
   const onPanelWidth = useCallback((w: number) => {
     const pane = panelRef.current.pane
@@ -1966,6 +2056,15 @@ export function MainView() {
         e.preventDefault()
         setSheetOpen(false)
         setPaletteOpen((o) => !o)
+      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === '\\' && !inEditable(e)) {
+        e.preventDefault()
+        toggleFocusMode()
+      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === '[' && !inEditable(e)) {
+        e.preventDefault()
+        goViewBack()
+      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === ']' && !inEditable(e)) {
+        e.preventDefault()
+        goViewForward()
       } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && paneForChord(e.key)) {
         // ⌘n toggles the nth pane in dock order. Derived from PANEL_PANES rather than a literal
         // /^[1-3]$/, which had to be remembered and would have left ⌘4 silently dead.
@@ -1984,7 +2083,7 @@ export function MainView() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [togglePane, closePanel])
+  }, [togglePane, closePanel, toggleFocusMode, goViewBack, goViewForward])
 
   const paletteCommands: PaletteCommand[] = [
     // Only the views this mode shows; the home goes by its name in this mode (Today or Mission).
@@ -2016,6 +2115,13 @@ export function MainView() {
         setView('chat')
       }
     })),
+    {
+      id: 'action:focus-mode',
+      label: focusMode ? 'Exit focus mode (show sidebar & dock)' : 'Enter focus mode (hide sidebar & dock)',
+      hint: '⌘\\',
+      group: 'action',
+      run: toggleFocusMode
+    },
     {
       id: 'action:new-chat',
       label: 'New chat',
@@ -2066,6 +2172,13 @@ export function MainView() {
       group: 'action',
       run: () => setUiMode(uiMode === 'everyday' ? 'full' : 'everyday')
     },
+    ...FONT_PRESET_META.map<PaletteCommand>((preset) => ({
+      id: `action:font:${preset.id}`,
+      label: `Font: ${preset.label} (${preset.pair})`,
+      hint: 'appearance',
+      group: 'action',
+      run: () => void setFontPreset(preset.id)
+    })),
     // Saved prompts and starters, AFTER the fixed actions: the palette shows five rows a group, so
     // rows put first would push Reconnect and Settings out of the list it opens on. Choosing one
     // opens the chat view with its text in the message box; it is never sent from here.
@@ -2184,6 +2297,10 @@ export function MainView() {
                   onOpenBeside={(id) => openSessionBeside(id, 'right')}
                   canOpenBeside={canOpenBeside}
                   fitWidth={(w) => fitSessionListWidth(w, window.innerWidth, dockFootprint, conversationMin)}
+                  pendingApprovals={rowApprovals}
+                  onReviewApproval={showApproval}
+                  outboxFailed={outboxFailed}
+                  onReconnect={() => void window.beacon?.connection.reconnect()}
                 />
               ) : null}
               {/* THE PANES (@shared/split-panes): one conversation per pane, left to right, one focused.
@@ -2318,7 +2435,7 @@ export function MainView() {
                   Progress pane). Keyed by pane so switching panes clears a fallback; pinned to the
                   pane's width so a broken pane does not squeeze the conversation. The dock buttons
                   in the thread header, outside this boundary, still close it. */}
-              {panel.open ? (
+              {panelShowing ? (
                 <ErrorBoundary
                   key={panel.pane}
                   label={`the ${paneInfo(panel.pane).label} pane`}
@@ -2332,6 +2449,7 @@ export function MainView() {
                   onClose={closePanel}
                   onSendToChat={sendToChat}
                   onOpenSession={(id) => void select(id)}
+                  onOpenView={setView}
                   sessionId={active}
                   view={view}
                   pendingApprovalIds={pendingApprovalIds}
