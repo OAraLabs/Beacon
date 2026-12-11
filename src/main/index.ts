@@ -1774,9 +1774,12 @@ function deliverLassoToQuickCapture(handoff: LassoHandoff, pos: { x: number; y: 
   pendingLassoHandoff = handoff
   if (!captureWindow || captureWindow.isDestroyed()) createCaptureWindow()
   const win = captureWindow!
+  const silent = handoff.mode === 'chat' && handoff.autoSend && handoff.delivery === 'silent-copy'
   win.setPosition(pos.x, pos.y, false)
-  win.show()
-  win.focus()
+  if (!silent) {
+    win.show()
+    win.focus()
+  }
   if (!win.webContents.isLoading()) {
     pendingLassoHandoff = null
     win.webContents.send(IPC.CAPTURE_HANDOFF, handoff)
@@ -2819,7 +2822,11 @@ app.whenReady().then(() => {
     deliverToQuickCapture: deliverLassoToQuickCapture,
     openSettingsAtLasso: () => {
       showWindow()
-      mainWindow?.webContents.send(IPC.OPEN_SETTINGS)
+      mainWindow?.webContents.send(IPC.OPEN_SETTINGS, 'lasso')
+    },
+    openSession: (sessionId?: string) => {
+      if (sessionId) showSession(sessionId)
+      else showWindow()
     },
     startSkillRecording: (displayBounds, rect) =>
       skillRecorder?.startRegion(displayBounds, rect) ?? Promise.resolve({ ok: false, error: 'skill recorder unavailable' }),

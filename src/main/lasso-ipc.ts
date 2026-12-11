@@ -1,4 +1,14 @@
-import { BrowserWindow, ClipboardItem, clipboard, dialog, globalShortcut, screen, type WebContents } from 'electron'
+import {
+  BrowserWindow,
+  ClipboardItem,
+  Notification,
+  clipboard,
+  dialog,
+  globalShortcut,
+  screen,
+  type WebContents
+} from 'electron'
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -7,7 +17,9 @@ import { screenshotFilename } from '@shared/capture'
 import { IPC } from '@shared/ipc'
 import {
   LASSO_SETTINGS_KEY,
+  clipWindowToDisplay,
   formatLassoPrompt,
+  isAllowedLassoDelivery,
   isUsableSelection,
   logicalToPhysicalCrop,
   parseLassoPrefs,
@@ -15,13 +27,18 @@ import {
   type LassoBounds,
   type LassoCommitRequest,
   type LassoCommitResult,
+  type LassoCopyReplyRequest,
+  type LassoCopyReplyResult,
   type LassoDisplayFrame,
   type LassoHandoff,
   type LassoPrefs,
   type LassoPrefsSnapshot,
   type LassoRect,
+  type LassoReplyDelivery,
   type LassoStartMode,
-  type LassoStartOptions
+  type LassoStartOptions,
+  type LassoWindowTarget,
+  type RawDesktopWindow
 } from '@shared/lasso'
 import { builtinSpellcheck } from '@shared/spellcheck'
 import { debuggingAllowedHere } from './build-flavor'
@@ -35,10 +52,12 @@ export interface LassoDeps {
   setSetting: (key: string, value: unknown) => void
   /** Hide transient popovers (HUD, QuickCapture) right before taking the freeze-frame. */
   hideTransientWindows: () => void
-  /** Deliver a cropped screenshot + prompt handoff into QuickCapture near the selection. */
+  /** Deliver a cropped screenshot + prompt handoff into QuickCapture (visible or background silent-copy). */
   deliverToQuickCapture: (handoff: LassoHandoff, pos: { x: number; y: number }) => void
   /** Open Beacon's main window on Settings scrolled to Screen Lasso. */
   openSettingsAtLasso: () => void
+  /** Open Beacon's main window on a session (e.g., when clicking a "Reply copied" notification). */
+  openSession?: (sessionId?: string) => void
   /** Start region video recording for SkillForge / video-ingest (Phase 2). */
   startSkillRecording?: (displayBounds: LassoBounds, rect: LassoRect) => Promise<{ ok: boolean; error?: string }>
   /** True while a skill recording is running (pressing hotkey again stops it). */
@@ -66,10 +85,77 @@ interface ActiveLassoSession {
   mode: LassoStartMode
   seedGoal?: string
   skillName?: string
+  windows: LassoWindowTarget[]
 }
 
 const QUICK_CAPTURE_W = 620
 const QUICK_CAPTURE_H = 380
+
+const TRANSIENT_BEACON_TITLES = new Set(['Beacon Screen Lasso', 'Beacon Quick Capture', 'Beacon HUD'])
+
+/**
+ * Stock macOS CoreGraphics front-to-back on-screen window list via JXA (no native addon, no shell).
+ * Runs in ~60 ms in parallel with desktopCapturer so hovering highlights windows with zero lag.
+ */
+const MACOS_WINDOW_LIST_JXA = [
+  'ObjC.import("CoreGraphics");',
+  'ObjC.import("Foundation");',
+  'const list = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0);',
+  'const arr = ObjC.deepUnwrap(ObjC.castRefToObject(list)) || [];',
+  'const out = [];',
+  'for (const w of arr) {',
+  '  if ((w.kCGWindowLayer || 0) !== 0) continue;',
+  '  const b = w.kCGWindowBounds;',
+  '  if (!b || b.Width < 24 || b.Height < 24) continue;',
+  '  out.push({ id: Number(w.kCGWindowNumber || 0), app: String(w.kCGWindowOwnerName || ""), title: String(w.kCGWindowName || ""), x: Math.round(b.X), y: Math.round(b.Y), width: Math.round(b.Width), height: Math.round(b.Height) });',
+  '}',
+  'JSON.stringify(out.slice(0, 60));'
+].join('\n')
+
+function listDisplayWindows(displayBounds: LassoBounds): Promise<LassoWindowTarget[]> {
+  if (process.platform !== 'darwin') return Promise.resolve([])
+  return new Promise((resolve) => {
+    execFile(
+      '/usr/bin/osascript',
+      ['-l', 'JavaScript', '-e', MACOS_WINDOW_LIST_JXA],
+      { timeout: 900, maxBuffer: 512 * 1024 },
+      (err, stdout) => {
+        if (err || !stdout) {
+          resolve([])
+          return
+        }
+        try {
+          const parsed = JSON.parse(stdout.trim())
+          if (!Array.isArray(parsed)) {
+            resolve([])
+            return
+          }
+          const targets: LassoWindowTarget[] = []
+          for (const item of parsed as RawDesktopWindow[]) {
+            if (!item || typeof item !== 'object') continue
+            if (item.title && TRANSIENT_BEACON_TITLES.has(item.title)) continue
+            const clipped = clipWindowToDisplay(item, displayBounds)
+            if (clipped) targets.push(clipped)
+          }
+          resolve(targets)
+        } catch {
+          resolve([])
+        }
+      }
+    )
+  })
+}
+
+function showLassoNotice(title: string, body: string, onClick?: () => void): void {
+  try {
+    if (!Notification.isSupported()) return
+    const n = new Notification({ title, body, silent: true })
+    if (onClick) n.on('click', onClick)
+    n.show()
+  } catch {
+    // Notifications are best-effort only.
+  }
+}
 
 export function registerLassoHandlers(deps: LassoDeps): LassoController {
   let overlayWindow: BrowserWindow | null = null
@@ -119,7 +205,13 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
 
   function snapshot(): LassoPrefsSnapshot {
     return {
-      prefs: { accelerator: prefs.accelerator, presets: prefs.presets.map((p) => ({ ...p })) },
+      prefs: {
+        accelerator: prefs.accelerator,
+        windowHighlight: prefs.windowHighlight,
+        defaultDelivery: prefs.defaultDelivery,
+        notifyOnCopy: prefs.notifyOnCopy,
+        presets: prefs.presets.map((p) => ({ ...p, ...(p.soul ? { soul: { ...p.soul } } : {}) }))
+      },
       shortcutRegistered: prefs.accelerator.length > 0 && registeredAccel === prefs.accelerator
     }
   }
@@ -145,7 +237,10 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
 
       const cursor = screen.getCursorScreenPoint()
       const display = screen.getDisplayNearestPoint(cursor)
-      const grabbed = await grabDisplayImage(display)
+      const [grabbed, windows] = await Promise.all([
+        grabDisplayImage(display),
+        prefs.windowHighlight ? listDisplayWindows(display.bounds) : Promise.resolve([])
+      ])
       if (!grabbed.ok) {
         return { ok: false, error: grabbed.error }
       }
@@ -165,7 +260,8 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
         imageHeight,
         mode,
         seedGoal,
-        skillName
+        skillName,
+        windows
       }
 
       const b = display.bounds
@@ -242,7 +338,8 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
       prefs: snapshot().prefs,
       mode: active.mode,
       seedGoal: active.seedGoal,
-      skillName: active.skillName
+      skillName: active.skillName,
+      windows: active.windows.map((w) => ({ ...w, rect: { ...w.rect } }))
     }
   })
 
@@ -300,6 +397,10 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
       await clipboard.write([
         new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })
       ])
+      if (prefs.notifyOnCopy) {
+        const label = typeof req.windowLabel === 'string' && req.windowLabel.trim() ? req.windowLabel.trim().slice(0, 48) : ''
+        showLassoNotice(label ? `Copied ${label}` : 'Screenshot copied', 'Ready to paste (⌘V)')
+      }
       return { ok: true }
     }
 
@@ -315,12 +416,20 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
       return { ok: true, savedPath: filePath }
     }
 
-    // Handoff to QuickCapture positioned right near the user's selection.
+    // Handoff to QuickCapture (visible near the selection, or background silent-copy).
     const wire = fitToWire(cropped)
     if (!wire.ok) return { ok: false, error: wire.error }
     const handoffMode: 'chat' | 'act' = req.mode === 'act' ? 'act' : 'chat'
     // Hard invariant: Box-to-Act NEVER auto-executes from a box drag. The operator always
     // reviews Goal + Text + Target App and then approves each action through SecurityGate.
+    const autoSend = handoffMode === 'act' ? false : req.autoSend === true
+    const delivery: LassoReplyDelivery =
+      handoffMode === 'act' || !autoSend
+        ? 'quick-capture'
+        : isAllowedLassoDelivery(req.delivery)
+          ? req.delivery
+          : prefs.defaultDelivery
+
     const handoff: LassoHandoff = {
       id: randomUUID(),
       base64: wire.base64,
@@ -329,11 +438,13 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
       height: wire.height,
       filename: screenshotFilename(Date.now(), wire.mimeType),
       prompt: formatLassoPrompt(req.prompt),
-      autoSend: handoffMode === 'act' ? false : req.autoSend === true,
+      autoSend,
       label: (req.label || (handoffMode === 'act' ? 'Act' : 'Ask')).slice(0, 32),
       mode: handoffMode,
       region: { ...req.rect },
-      skillName: typeof req.skillName === 'string' && req.skillName.trim() ? req.skillName.trim().slice(0, 80) : undefined
+      skillName: typeof req.skillName === 'string' && req.skillName.trim() ? req.skillName.trim().slice(0, 80) : undefined,
+      delivery,
+      notifyOnCopy: prefs.notifyOnCopy
     }
     const pos = placeQuickCaptureNear(displayBounds, req.rect, QUICK_CAPTURE_W, QUICK_CAPTURE_H, workArea)
     deps.deliverToQuickCapture(handoff, pos)
@@ -348,6 +459,29 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
     refreshShortcut()
     deps.onPrefsChanged?.(prefs)
     return snapshot()
+  })
+
+  handleFromShell(IPC.LASSO_COPY_REPLY, (_e, req: LassoCopyReplyRequest): LassoCopyReplyResult => {
+    if (!req || typeof req !== 'object') return { ok: false, error: 'invalid request' }
+    const label = typeof req.label === 'string' && req.label.trim() ? req.label.trim().slice(0, 40) : 'Screen Lasso'
+    const sessionId = typeof req.sessionId === 'string' && req.sessionId.trim() ? req.sessionId.trim() : undefined
+
+    if (typeof req.error === 'string' && req.error.trim()) {
+      if (req.notify !== false && prefs.notifyOnCopy) {
+        showLassoNotice(`${label} couldn't finish`, req.error.trim().slice(0, 140), () => deps.openSession?.(sessionId))
+      }
+      return { ok: true }
+    }
+
+    const text = typeof req.text === 'string' ? req.text.trim() : ''
+    if (!text) return { ok: false, error: 'empty reply' }
+    clipboard.writeText(text)
+    if (req.notify !== false && prefs.notifyOnCopy) {
+      const preview = text.replace(/\s+/g, ' ').slice(0, 96)
+      const suffix = text.length > 96 ? '…' : ''
+      showLassoNotice(`${label} copied — press ⌘V`, `${preview}${suffix}`, () => deps.openSession?.(sessionId))
+    }
+    return { ok: true }
   })
 
   return {

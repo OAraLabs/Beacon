@@ -9,7 +9,7 @@ import {
   type DoorRefusal,
   type StartForm
 } from '@shared/computer-door'
-import { buildActContextCaption, type LassoHandoff, type LassoRect } from '@shared/lasso'
+import { buildActContextCaption, type LassoHandoff, type LassoRect, type LassoReplyDelivery } from '@shared/lasso'
 import { screenAccessHint, screenshotFilename, type CaptureSourcesResult } from '@shared/capture'
 import {
   CAPTURE_DEFAULT_TARGET,
@@ -181,6 +181,8 @@ export function QuickCapture() {
   const targetRef = useRef(target)
   const sendingRef = useRef(sending)
   const seenHandoffIds = useRef<Set<string>>(new Set())
+  const replyTextRef = useRef('')
+  const activeAutoCopyRef = useRef<{ label: string; delivery: LassoReplyDelivery; notifyOnCopy: boolean } | null>(null)
   useEffect(() => {
     targetRef.current = target
   }, [target])
@@ -213,13 +215,48 @@ export function QuickCapture() {
       if (!('sessionId' in f) || f.sessionId !== targetRef.current) return
       if (f.kind === 'delta') {
         setStreaming(true)
+        replyTextRef.current += f.content
         setReply((r) => r + f.content)
       } else if (f.kind === 'done') {
         setStreaming(false)
+        const pending = activeAutoCopyRef.current
+        if (pending && (pending.delivery === 'silent-copy' || pending.delivery === 'quick-capture-copy')) {
+          activeAutoCopyRef.current = null
+          const finalText = replyTextRef.current.trim()
+          if (finalText) {
+            void b.lasso
+              .copyReply({
+                text: finalText,
+                label: pending.label,
+                sessionId: f.sessionId,
+                notify: pending.notifyOnCopy
+              })
+              .then((res) => {
+                if (res.ok) setCopiedReply(true)
+              })
+              .catch(() => undefined)
+          }
+        }
       } else if (f.kind === 'error') {
         // A turn that died says so here too; without this the caret blinks forever.
         setStreaming(false)
-        setNote(f.hint ? `${f.message} ${f.hint}` : f.message)
+        const errMsg = f.hint ? `${f.message} ${f.hint}` : f.message
+        setNote(errMsg)
+        const pending = activeAutoCopyRef.current
+        if (pending) {
+          activeAutoCopyRef.current = null
+          if (pending.delivery === 'silent-copy') {
+            void b.lasso
+              .copyReply({
+                text: '',
+                label: pending.label,
+                sessionId: f.sessionId,
+                notify: pending.notifyOnCopy,
+                error: errMsg
+              })
+              .catch(() => undefined)
+          }
+        }
       }
     })
     return off
@@ -309,7 +346,13 @@ export function QuickCapture() {
         const res = (await b.daemon.write('/api/sessions', { gateway: BEACON_GATEWAY }, 'POST').catch(() => null)) as { session_id?: string } | null
         if (!res?.session_id) {
           // Nothing was cleared: the text and the files are still here to send again.
-          setNote('Could not start a new conversation. Open Beacon to see whether it is connected, then try again.')
+          const msg = 'Could not start a new conversation. Open Beacon to see whether it is connected, then try again.'
+          setNote(msg)
+          const pending = activeAutoCopyRef.current
+          if (pending?.delivery === 'silent-copy') {
+            activeAutoCopyRef.current = null
+            void b.lasso.copyReply({ text: '', label: pending.label, notify: pending.notifyOnCopy, error: msg }).catch(() => undefined)
+          }
           return
         }
         sessionId = res.session_id
@@ -317,6 +360,7 @@ export function QuickCapture() {
         setStarted(sessionId)
         setTarget(sessionId)
       }
+      replyTextRef.current = ''
       setReply('')
       setStreaming(true)
       setDraft('')
@@ -339,7 +383,13 @@ export function QuickCapture() {
         setDraft((cur) => restoreAfterFailedSend(text, staged, sent, { draft: cur, files: [] }).draft)
         setFiles((cur) => restoreAfterFailedSend(text, staged, sent, { draft: '', files: cur }).files)
         const why = err instanceof Error ? err.message : String(err)
-        setNote(sent > 0 ? `${sent} of ${staged.length} files went, then: ${why}. The rest are back in the box.` : `Not sent: ${why}`)
+        const msg = sent > 0 ? `${sent} of ${staged.length} files went, then: ${why}. The rest are back in the box.` : `Not sent: ${why}`
+        setNote(msg)
+        const pending = activeAutoCopyRef.current
+        if (pending?.delivery === 'silent-copy') {
+          activeAutoCopyRef.current = null
+          void b.lasso.copyReply({ text: '', label: pending.label, sessionId, notify: pending.notifyOnCopy, error: msg }).catch(() => undefined)
+        }
       }
     } finally {
       sendingRef.current = false
@@ -382,10 +432,16 @@ export function QuickCapture() {
       }
       setActMode(false)
       if (h.autoSend) {
+        activeAutoCopyRef.current =
+          h.delivery === 'silent-copy' || h.delivery === 'quick-capture-copy'
+            ? { label: h.label, delivery: h.delivery, notifyOnCopy: h.notifyOnCopy !== false }
+            : null
         setDraft(h.prompt)
         setFiles([shot])
         void sendPayload(h.prompt, [shot])
       } else {
+        activeAutoCopyRef.current = null
+        replyTextRef.current = ''
         setReply('')
         setStreaming(false)
         setDraft(h.prompt)

@@ -105,6 +105,7 @@ export const IPC = {
   LASSO_OPEN_SETTINGS: 'lasso:open-settings', // #lasso -> main (send): dismiss overlay and open Settings at Screen Lasso
   LASSO_PREFS_GET: 'lasso:prefs:get', // renderer -> main: canonical LassoPrefs + live shortcut status
   LASSO_PREFS_SET: 'lasso:prefs:set', // renderer -> main: persist LassoPrefs + refresh global shortcut live
+  LASSO_COPY_REPLY: 'lasso:copy-reply', // #capture -> main: write finished Lasso reply to clipboard & notify
   // Skill Recording (Phase 2, @shared/skill-record): region screen recording or video import
   // routed through Prometheus POST /api/learning/video-ingest → drafts in SkillsPanel.
   SKILL_RECORD_STATE: 'skill-record:state', // renderer -> main: current recording/ingest state
@@ -909,7 +910,7 @@ export interface BeaconBridge {
      * GET /api/status — returns the test outcome so the UI can show real feedback. */
     saveSettings(req: SaveConnectionSettingsRequest): Promise<SaveConnectionSettingsResult>
     /** App menu Preferences (⌘,) → main asks the renderer to open Connection Settings. */
-    onOpenSettings(cb: () => void): Unsubscribe
+    onOpenSettings(cb: (section?: string) => void): Unsubscribe
     /** Main opened another Prometheus's cache folder (hello named a different one at this address): everything on screen came from
      *  the old one, so the app remounts. */
     /** Another Prometheus's folder is open now. `change` says that one's skin and whether the OS is dark (@shared/theme-instance), so the window can wear it as it remounts. */
@@ -1252,6 +1253,7 @@ export interface BeaconBridge {
     openSettings(): void
     getPrefs(): Promise<import('./lasso').LassoPrefsSnapshot>
     setPrefs(prefs: import('./lasso').LassoPrefs): Promise<import('./lasso').LassoPrefsSnapshot>
+    copyReply(req: import('./lasso').LassoCopyReplyRequest): Promise<import('./lasso').LassoCopyReplyResult>
   }
   /** Skill Recording (Phase 2, @shared/skill-record): region video recording & video import. */
   skillRecord: {

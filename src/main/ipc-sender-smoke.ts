@@ -169,7 +169,7 @@ const files: SourceFile[] = walk(MAIN).map((p) => ({ path: relative(ROOT, p).spl
 const REGISTRATIONS: Record<string, { helper: number; raw: number }> = {
   'src/main/ipc.ts': { helper: 41, raw: 0 },
   'src/main/index.ts': { helper: 37, raw: 0 },
-  'src/main/lasso-ipc.ts': { helper: 7, raw: 0 },
+  'src/main/lasso-ipc.ts': { helper: 8, raw: 0 },
   'src/main/skill-record-ipc.ts': { helper: 5, raw: 0 },
   'src/main/integrations-ipc.ts': { helper: 6, raw: 0 },
   'src/main/loop-ipc.ts': { helper: 5, raw: 0 },

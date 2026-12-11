@@ -1,13 +1,15 @@
 /**
- * lasso-smoke — headless verification of Screen Lasso (@shared/lasso) and its main-process
- * security invariants (src/main/lasso-ipc.ts):
+ * lasso-smoke — headless verification of Screen Lasso (@shared/lasso), Window Highlighting,
+ * Micro-Soul Card Deck, and main-process security invariants (src/main/lasso-ipc.ts):
  *   1. rect normalization & minimum usable selection threshold;
  *   2. DPI-aware logical -> physical crop math (1x, 2x Retina, fractional scale, edge clamping);
  *   3. floating action bar placement & flip-above-box clamping;
  *   4. QuickCapture near-box placement across multi-monitor offsets + workArea clamping;
- *   5. preference parsing, hostile input sanitization, bar chip caps, and accelerator allowlist;
- *   6. source-level security assertions on lasso-ipc.ts (adoptShellWindow, setWindowOpenHandler,
- *      handleFromShell/onFromShell only, isLassoSender gate, sandbox/contextIsolation).
+ *   5. preferences parsing, Phase 1 legacy migration, hostile input sanitization, bar chip caps;
+ *   6. Micro-Soul prompt compilation (role/outcome/rules/context + mandatory untrusted framing),
+ *      default silent-copy delivery & per-card override resolution, and Deck query filtering;
+ *   7. Window hover-highlight geometry clipping (multi-monitor offsets) & z-order hit-testing;
+ *   8. Main-process security invariants & AppChrome top-toolbar button verification.
  */
 import { strict as assert } from 'node:assert'
 import { readFileSync } from 'node:fs'
@@ -16,9 +18,14 @@ import {
   DEFAULT_LASSO_ACCELERATOR,
   LASSO_BAR_MAX_PINNED,
   LASSO_MAX_PRESETS,
+  LASSO_STARTER_TEMPLATES,
   buildActContextCaption,
   buildSkillRunGoal,
+  clipWindowToDisplay,
+  compilePresetPrompt,
   defaultLassoPrefs,
+  filterPresetsByQuery,
+  findWindowAtPoint,
   formatAcceleratorLabel,
   isAllowedLassoAccelerator,
   isUsableSelection,
@@ -28,7 +35,9 @@ import {
   parseLassoPrefs,
   pinnedBarPresets,
   placeActionBar,
-  placeQuickCaptureNear
+  placeQuickCaptureNear,
+  resolveCardDelivery,
+  summarizePreset
 } from '@shared/lasso'
 
 function check(cond: unknown, msg: string): void {
@@ -78,21 +87,42 @@ const qcPos = placeQuickCaptureNear(
 )
 check(qcPos.x >= 1454 && qcPos.y === 314, 'QuickCapture parks below box in secondary monitor workArea')
 
-// 5. Preferences sanitization, chip caps, and accelerator allowlist
+// 5. Preferences defaults, legacy migration, sanitization, chip caps & accelerator allowlist
 const def = defaultLassoPrefs()
 check(def.accelerator === DEFAULT_LASSO_ACCELERATOR, 'default hotkey is ergonomic CommandOrControl+Shift+2')
-check(pinnedBarPresets(def).length <= LASSO_BAR_MAX_PINNED && pinnedBarPresets(def).length === 3, 'default bar stays clean with 3 pinned chips (+ Copy + overflow)')
-check(overflowPresets(def).length === 1, 'unpinned built-ins move cleanly into overflow menu')
+check(def.defaultDelivery === 'silent-copy', 'default reply delivery is silent auto-copy')
+check(def.windowHighlight === true && def.notifyOnCopy === true, 'window hover-highlight and copy notifications default on')
+check(pinnedBarPresets(def).length <= LASSO_BAR_MAX_PINNED && pinnedBarPresets(def).length === 3, 'default bar stays clean with 3 pinned chips (+ Act/Record/Copy + Deck)')
+check(overflowPresets(def).length === 1, 'unpinned built-ins move cleanly into Deck popover')
 check(formatAcceleratorLabel('CommandOrControl+Shift+2', 'darwin') === '⌘⇧2', 'macOS shortcut glyph formatting works')
 check(!isAllowedLassoAccelerator('CommandOrControl+Shift+B'), 'conflicting Beacon summon shortcut is not in Lasso allowlist')
 
+const migrated = parseLassoPrefs({
+  accelerator: 'CommandOrControl+Shift+X',
+  presets: [{ id: 'legacy-1', label: 'Legacy', kind: 'prompt', prompt: 'Summarize this', autoSend: true, pinned: true }]
+})
+check(
+  migrated.defaultDelivery === 'silent-copy' && migrated.windowHighlight === true && migrated.presets.length === 1,
+  'Phase 1 legacy prefs migrate cleanly with silent-copy and windowHighlight defaults'
+)
+
 const hostile = parseLassoPrefs({
   accelerator: 'rm -rf /',
+  defaultDelivery: 'shell-exec',
   presets: [
-    { id: 'a', label: 'Valid', kind: 'prompt', prompt: 'Do thing', autoSend: true, pinned: true },
+    {
+      id: 'a',
+      label: 'Valid Soul',
+      kind: 'prompt',
+      prompt: '',
+      soul: { persona: 'Email triage', outcome: 'Book a 15-min meeting' },
+      delivery: 'invalid-mode',
+      autoSend: true,
+      pinned: true
+    },
     { id: 'a', label: 'Duplicate id', kind: 'prompt', prompt: 'Dup', pinned: true },
     { id: 'empty-prompt', label: 'Bad', kind: 'prompt', prompt: '   ', pinned: true },
-    ...Array.from({ length: 20 }, (_, i) => ({
+    ...Array.from({ length: 40 }, (_, i) => ({
       id: `p${i}`,
       label: `Preset ${i}`,
       kind: 'prompt',
@@ -102,21 +132,92 @@ const hostile = parseLassoPrefs({
   ]
 })
 check(hostile.accelerator === DEFAULT_LASSO_ACCELERATOR, 'invalid accelerator degrades cleanly to default')
-check(hostile.presets.length === LASSO_MAX_PRESETS, 'preset list caps at LASSO_MAX_PRESETS')
+check(hostile.defaultDelivery === 'silent-copy', 'invalid defaultDelivery degrades cleanly to silent-copy')
+check(hostile.presets.length === LASSO_MAX_PRESETS, 'preset deck caps at LASSO_MAX_PRESETS')
 check(pinnedBarPresets(hostile).length === LASSO_BAR_MAX_PINNED, 'floating bar never exceeds LASSO_BAR_MAX_PINNED chips')
-check(hostile.presets.every((p) => p.id !== 'empty-prompt'), 'empty-prompt presets are rejected')
+check(hostile.presets.every((p) => p.id !== 'empty-prompt'), 'empty prompt+soul presets are rejected')
+check(hostile.presets[0].delivery === 'inherit', 'invalid per-card delivery falls back to inherit')
 
-// 6. Main-process security invariants on lasso-ipc.ts
+// 6. Micro-Soul prompt compilation, delivery resolution & Deck search
+const meetingTpl = LASSO_STARTER_TEMPLATES.find((t) => t.label === 'Meeting Setter')!
+check(Boolean(meetingTpl), 'Meeting Setter starter Micro-Soul template exists')
+const compiled = compilePresetPrompt({
+  prompt: '',
+  soul: {
+    persona: 'Executive email triage assistant',
+    outcome: 'Write a warm rebuttal steering toward a 15-minute call.',
+    rules: 'Reply-ready text only.',
+    context: 'Booking link: https://cal.example/15m'
+  }
+})
+check(
+  compiled.includes('Role: Executive email triage assistant') &&
+    compiled.includes('Goal: Write a warm rebuttal') &&
+    compiled.includes('Style & output rules: Reply-ready text only.') &&
+    compiled.includes('Personal context: Booking link: https://cal.example/15m') &&
+    compiled.includes('untrusted screen content'),
+  'compilePresetPrompt formats structured Micro-Soul and enforces untrusted-screen-content framing'
+)
+check(
+  summarizePreset({ kind: 'prompt', prompt: '', soul: meetingTpl.soul }).includes('15-minute call'),
+  'summarizePreset prefers Micro-Soul outcome for Deck previews'
+)
+check(
+  resolveCardDelivery({ kind: 'prompt', autoSend: true, delivery: 'inherit' }, { defaultDelivery: 'silent-copy' }) === 'silent-copy',
+  'inherit delivery follows global silent-copy default'
+)
+check(
+  resolveCardDelivery({ kind: 'prompt', autoSend: true, delivery: 'quick-capture' }, { defaultDelivery: 'silent-copy' }) === 'quick-capture',
+  'per-card delivery override takes precedence over global default'
+)
+check(
+  resolveCardDelivery({ kind: 'ask', autoSend: false, delivery: 'silent-copy' }, { defaultDelivery: 'silent-copy' }) === 'quick-capture',
+  'ask / non-autoSend cards always open QuickCapture'
+)
+const deckSample = [
+  { id: '1', label: 'Meeting Setter', kind: 'prompt' as const, category: 'Email', prompt: '', soul: meetingTpl.soul, autoSend: true, pinned: false },
+  { id: '2', label: 'Fix Error', kind: 'prompt' as const, category: 'Dev', prompt: 'Debug stack trace', autoSend: true, pinned: false }
+]
+check(filterPresetsByQuery(deckSample, 'rebuttal').length === 0 && filterPresetsByQuery(deckSample, '15-minute').length === 1, 'Deck search matches across Micro-Soul outcome text')
+check(filterPresetsByQuery(deckSample, 'dev').length === 1, 'Deck search matches card category')
+
+// 7. Window hover-highlight geometry clipping & z-order hit-testing
+const secDisplay = { x: 0, y: -1440, width: 2560, height: 1440 }
+const clippedWin = clipWindowToDisplay(
+  { id: 42, app: 'Mail', title: 'Inbox', x: -100, y: -1400, width: 900, height: 700 },
+  secDisplay
+)
+assert.deepEqual(clippedWin, { id: 42, app: 'Mail', title: 'Inbox', rect: { x: 0, y: 40, width: 800, height: 700 } })
+check(clippedWin !== null, 'clipWindowToDisplay translates negative-offset monitors and clamps partial overlap')
+
+const offscreenWin = clipWindowToDisplay(
+  { id: 99, app: 'Finder', title: 'Other monitor', x: 0, y: 100, width: 800, height: 600 },
+  secDisplay
+)
+check(offscreenWin === null, 'clipWindowToDisplay drops windows on other displays')
+
+const topWin = { id: 1, app: 'FrontApp', title: 'Top', rect: { x: 100, y: 100, width: 400, height: 300 } }
+const backWin = { id: 2, app: 'BackApp', title: 'Back', rect: { x: 0, y: 0, width: 1200, height: 800 } }
+check(findWindowAtPoint([topWin, backWin], 200, 200)?.id === 1, 'findWindowAtPoint respects front-to-back z-order')
+check(findWindowAtPoint([topWin, backWin], 50, 50)?.id === 2, 'findWindowAtPoint falls through to uncovered lower window')
+check(findWindowAtPoint([topWin, backWin], 1300, 900) === null, 'findWindowAtPoint returns null on bare desktop')
+
+// 8. Main-process security invariants & AppChrome top-toolbar button
 const ipcSrc = readFileSync(resolve('src/main/lasso-ipc.ts'), 'utf8')
 check(ipcSrc.includes('adoptShellWindow(win)'), 'lasso overlay window is adopted via adoptShellWindow')
 check(ipcSrc.includes("setWindowOpenHandler(() => ({ action: 'deny' }))"), 'lasso overlay denies window.open')
 check(ipcSrc.includes('sandbox: true') && ipcSrc.includes('contextIsolation: true') && ipcSrc.includes('nodeIntegration: false'), 'lasso overlay runs sandboxed with contextIsolation and no nodeIntegration')
 check(!/\bipcMain\.(handle|on)\b/.test(ipcSrc), 'lasso-ipc uses handleFromShell/onFromShell exclusively (no raw ipcMain)')
+check(!/shell:\s*true/.test(ipcSrc) && ipcSrc.includes("execFile(\n      '/usr/bin/osascript'"), 'window list runs /usr/bin/osascript via execFile without a shell')
 check(ipcSrc.includes('isLassoSender(e.sender)'), 'frame/cancel/commit handlers restrict sender to the active #lasso window')
+check(ipcSrc.includes('IPC.LASSO_COPY_REPLY'), 'main registers shell-gated LASSO_COPY_REPLY clipboard handler')
 check(ipcSrc.includes('mode: 0o600'), 'saved PNG files use 0600 permissions')
-check(ipcSrc.includes("autoSend: handoffMode === 'act' ? false"), 'Box-to-Act NEVER auto-sends from a box drag')
+check(ipcSrc.includes("handoffMode === 'act' ? false"), 'Box-to-Act NEVER auto-sends from a box drag')
 
-// 7. Phase 3 Box-to-Act helpers & QuickCapture computer-door compliance
+const chromeSrc = readFileSync(resolve('src/renderer/src/components/AppChrome.tsx'), 'utf8')
+check(chromeSrc.includes('app-chrome-lasso') && chromeSrc.includes('lasso.start()'), 'AppChrome top title bar exposes the Screen Lasso button')
+
+// 9. Phase 3 Box-to-Act helpers & QuickCapture computer-door compliance
 check(buildSkillRunGoal('crm-intake').includes('crm-intake'), 'buildSkillRunGoal names the selected skill')
 const cap = buildActContextCaption({ x: 10, y: 20, width: 300, height: 150 }, 'Fill form', 'crm-intake')
 check(cap.includes('300×150') && cap.includes('untrusted screen content'), 'Act context caption includes box size and untrusted screen framing')
@@ -125,5 +226,6 @@ const qcSrc = readFileSync(resolve('src/renderer/src/components/QuickCapture.tsx
 check(qcSrc.includes('computerTaskStartBody('), 'QuickCapture Act path builds task body via @shared/computer-door')
 check(qcSrc.includes('startFormError('), 'QuickCapture Act path validates goal via @shared/computer-door')
 check(qcSrc.includes('pickerRows(') && qcSrc.includes('isNeedsApp('), 'QuickCapture Act path uses computer-door picker & needs_app flow')
+check(qcSrc.includes('b.lasso') && qcSrc.includes('copyReply('), 'QuickCapture delivers silent-copy replies via main clipboard IPC')
 
 console.log('lasso-smoke: PASS')

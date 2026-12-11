@@ -112,9 +112,9 @@ export default function App() {
     window.addEventListener('beacon:add-instance', onAdd)
     window.addEventListener('beacon:add-phone', onPhone)
     window.addEventListener('beacon:connection-changed', onChanged)
-    const off = window.beacon?.connection.onOpenSettings(() => {
-      writeTrail('menu or tray')
-      setSettingsAt(null)
+    const off = window.beacon?.connection.onOpenSettings((section) => {
+      writeTrail(section ? `menu or tray, ${section}` : 'menu or tray')
+      setSettingsAt(section ?? null)
       setSettingsOpen(true)
     })
     // Main opened another Prometheus's folder: what is on screen is the old one's, so remount the same way.

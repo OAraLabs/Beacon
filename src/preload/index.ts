@@ -55,8 +55,9 @@ const api: BeaconBridge = {
     },
     getSettings: () => ipcRenderer.invoke(IPC.CONNECTION_GET_SETTINGS),
     saveSettings: (req: SaveConnectionSettingsRequest) => ipcRenderer.invoke(IPC.CONNECTION_SAVE_SETTINGS, req),
-    onOpenSettings: (cb: () => void) => {
-      const listener = (): void => cb()
+    onOpenSettings: (cb: (section?: string) => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, section?: unknown): void =>
+        cb(typeof section === 'string' && section ? section : undefined)
       ipcRenderer.on(IPC.OPEN_SETTINGS, listener)
       return () => ipcRenderer.removeListener(IPC.OPEN_SETTINGS, listener)
     },
@@ -306,7 +307,8 @@ const api: BeaconBridge = {
     commit: (req) => ipcRenderer.invoke(IPC.LASSO_COMMIT, req),
     openSettings: () => ipcRenderer.send(IPC.LASSO_OPEN_SETTINGS),
     getPrefs: () => ipcRenderer.invoke(IPC.LASSO_PREFS_GET),
-    setPrefs: (prefs) => ipcRenderer.invoke(IPC.LASSO_PREFS_SET, prefs)
+    setPrefs: (prefs) => ipcRenderer.invoke(IPC.LASSO_PREFS_SET, prefs),
+    copyReply: (req) => ipcRenderer.invoke(IPC.LASSO_COPY_REPLY, req)
   },
   skillRecord: {
     state: () => ipcRenderer.invoke(IPC.SKILL_RECORD_STATE),
