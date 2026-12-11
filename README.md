@@ -1,6 +1,8 @@
 # OAra Beacon
 
-The MIT-licensed native desktop cockpit for **[Prometheus](https://github.com/OAraLabs/Prometheus)** — a local-first AI agent daemon. Beacon is a pure client (Electron + React): no bundled backend, no model keys on disk; the daemon stays the single source of truth. It joins a Prometheus by approval or a one-time code, talks REST (`:8005`) + an authenticated WebSocket (`:8010`), and works the same whether the daemon is on `localhost` or across your tailnet.
+**The desktop cockpit for your local-first agent.**
+
+MIT-licensed native desktop client (Electron + React) for **[Prometheus](https://github.com/OAraLabs/Prometheus)** — your local-first AI agent daemon. No bundled backend, no model keys on disk; the daemon stays the single source of truth. It joins a Prometheus by approval or a one-time code, talks REST (`:8005`) + an authenticated WebSocket (`:8010`), and works the same whether the daemon is on `localhost` or across your tailnet.
 
 ![Beacon's Mission home — Armilla telemetry sphere, live agent HUD, seven-entry left rail with Bots, and Editorial typography](docs/shots/install-9-mission-home.png)
 
