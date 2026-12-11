@@ -123,19 +123,19 @@ function ServerCard({ s, onNote, note, reload, canWrite }: { s: McpServer; onNot
           </>
         )}
       </div>
-      <div style={{ fontFamily: MONO, fontSize: 11, color: 'var(--c-text-dim)', margin: '6px 0 0 18px', overflowWrap: 'anywhere' }}>
+      <div style={{ fontFamily: MONO, fontSize: 11, color: 'var(--c-text-dim)', margin: '6px 0 0 32px', overflowWrap: 'anywhere' }}>
         {s.transport === 'stdio' ? s.command ?? '(no command)' : s.url ?? '(no url)'}
       </div>
-      <div style={{ fontSize: 11, color: s.health === 'failed' ? 'var(--c-err)' : 'var(--c-text-dim)', margin: '4px 0 0 18px' }}>
+      <div style={{ fontSize: 11, color: s.health === 'failed' ? 'var(--c-err)' : 'var(--c-text-dim)', margin: '4px 0 0 32px' }}>
         {healthLabel(s)}
       </div>
       {s.headerNames.length > 0 ? (
-        <div style={{ fontSize: 11, color: 'var(--c-text-dim)', margin: '4px 0 0 18px' }}>
+        <div style={{ fontSize: 11, color: 'var(--c-text-dim)', margin: '4px 0 0 32px' }}>
           Signs in with a token Prometheus keeps ({s.headerNames.join(', ')}). It is never shown here.
         </div>
       ) : null}
       {s.tools.length > 0 ? (
-        <div style={{ margin: '6px 0 0 18px' }}>
+        <div style={{ margin: '6px 0 0 32px' }}>
           <button style={{ ...btn(), border: 'none', background: 'transparent', color: 'var(--c-arc)', padding: 0 }} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
             {open ? '▾' : '▸'} tools ({s.allowedTools === null ? `all ${s.tools.length} allowed` : `${s.allowedTools.length} of ${s.tools.length} allowed`})
           </button>

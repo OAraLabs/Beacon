@@ -5,6 +5,7 @@ import remarkMath from 'remark-math'
 import type { ContentPart } from '@shared/parts'
 import { callsFromParts, type TimelineCall } from '@shared/timeline'
 import { mediaRenderUrl } from '@shared/artifacts'
+import { isWebUrl } from '@shared/browser-pane'
 import { markdownUrlTransform } from '@shared/markdown-urls'
 import { shouldOpenInPane } from '@shared/pane-link'
 import { requestPaneLink } from '../link-open'
@@ -92,6 +93,65 @@ function useRehypeKatex(): RehypePlugins | undefined {
 let mermaidLoader: Promise<typeof import('mermaid')> | null = null
 const loadMermaid = (): Promise<typeof import('mermaid')> => (mermaidLoader ??= import('mermaid'))
 let mermaidSeq = 0
+/** Serialize mermaid initialize+render calls so multiple fences in one document never race on global config. */
+let mermaidQueue: Promise<void> = Promise.resolve()
+
+/** Defense-in-depth sanitizer over mermaid's SVG output before dangerouslySetInnerHTML:
+ *  strips scripts, inline event handlers, embedded images/iframes/objects, and non-web links. */
+function sanitizeMermaidSvg(raw: string): string {
+  const doc = new DOMParser().parseFromString(raw, 'image/svg+xml')
+  const svgEl = doc.documentElement
+  if (!svgEl || svgEl.tagName.toLowerCase() !== 'svg' || doc.querySelector('parsererror')) return ''
+  for (const bad of svgEl.querySelectorAll('script, iframe, object, embed, img, image, audio, video, form')) {
+    bad.remove()
+  }
+  for (const el of [svgEl, ...svgEl.querySelectorAll('*')]) {
+    for (const attr of [...el.attributes]) {
+      const name = attr.name.toLowerCase()
+      if (name.startsWith('on')) {
+        el.removeAttribute(attr.name)
+      } else if (name === 'href' || name === 'xlink:href') {
+        const val = attr.value.trim()
+        if (!val.startsWith('#') && !isWebUrl(val)) el.removeAttribute(attr.name)
+      }
+    }
+  }
+  return new XMLSerializer().serializeToString(svgEl)
+}
+
+function enqueueMermaidRender(code: string): Promise<string> {
+  let resolveOut!: (svg: string) => void
+  let rejectOut!: (err: unknown) => void
+  const result = new Promise<string>((res, rej) => {
+    resolveOut = res
+    rejectOut = rej
+  })
+  mermaidQueue = mermaidQueue
+    .then(async () => {
+      const m = await loadMermaid()
+      const mermaid = m.default
+      mermaid.initialize({
+        startOnLoad: false,
+        securityLevel: 'strict',
+        suppressErrorRendering: true,
+        theme: 'base',
+        themeVariables: mermaidThemeVars()
+      })
+      const id = `beacon-mmd-${++mermaidSeq}`
+      try {
+        const out = await mermaid.render(id, code)
+        const clean = sanitizeMermaidSvg(out.svg)
+        if (!clean) throw new Error('sanitized diagram was empty')
+        resolveOut(clean)
+      } catch (e) {
+        document.getElementById(id)?.remove()
+        document.getElementById(`d${id}`)?.remove()
+        rejectOut(e)
+      }
+    })
+    .catch((e) => rejectOut(e))
+  return result
+}
 
 function mermaidThemeVars(): Record<string, string> {
   const cs = getComputedStyle(document.documentElement)
@@ -127,34 +187,18 @@ function MermaidDiagram({ code }: { code: string }) {
     // is an invalid diagram — rendering only after a 250ms quiet beat keeps the error state from
     // strobing and the parser from running per keystroke.
     const t = setTimeout(() => {
-      loadMermaid()
-        .then(async (m) => {
-          const mermaid = m.default
-          mermaid.initialize({
-            startOnLoad: false,
-            securityLevel: 'strict',
-            theme: 'base',
-            themeVariables: mermaidThemeVars()
-          })
-          const id = `beacon-mmd-${++mermaidSeq}`
-          try {
-            const out = await mermaid.render(id, code)
-            if (alive) {
-              setSvg(out.svg)
-              setErr(null)
-            }
-          } catch (e) {
-            // mermaid can leave its temp error element behind on a failed parse — remove it.
-            document.getElementById(id)?.remove()
-            document.getElementById(`d${id}`)?.remove()
-            if (alive) {
-              setSvg(null)
-              setErr(e instanceof Error ? e.message.split('\n')[0] : String(e))
-            }
+      enqueueMermaidRender(code)
+        .then((cleanSvg) => {
+          if (alive) {
+            setSvg(cleanSvg)
+            setErr(null)
           }
         })
-        .catch(() => {
-          if (alive) setErr('diagram renderer failed to load')
+        .catch((e) => {
+          if (alive) {
+            setSvg(null)
+            setErr(e instanceof Error ? e.message.split('\n')[0] : String(e))
+          }
         })
     }, 250)
     return () => {
@@ -316,7 +360,7 @@ export function TextBlock({ text }: { text: string }) {
   // override there cannot know it is inside an `li`. Paragraph margins therefore live in CSS —
   // an inline `style` on `p` would win over `.md-body li > p` no matter how specific that got.
   return (
-    <div className="md-body" style={{ fontSize: 14, lineHeight: 1.55, color: 'var(--c-text)', overflowWrap: 'anywhere' }}>
+    <div className="md-body" style={{ fontSize: 14, color: 'var(--c-text)', overflowWrap: 'anywhere' }}>
       <Markdown
         remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }]]}
         rehypePlugins={rehypePlugins}
@@ -329,8 +373,8 @@ export function TextBlock({ text }: { text: string }) {
         components={{
           strong: ({ children }) => <strong style={{ color: 'var(--c-text)', fontWeight: 600 }}>{children}</strong>,
           em: ({ children }) => <em style={{ color: 'var(--c-text-dim)' }}>{children}</em>,
-          h2: ({ children }) => <h2 style={{ fontSize: 16, fontWeight: 600, margin: '12px 0 4px' }}>{children}</h2>,
-          h3: ({ children }) => <h3 style={{ fontSize: 14, fontWeight: 600, margin: '12px 0 4px' }}>{children}</h3>,
+          h2: ({ children }) => <h2>{children}</h2>,
+          h3: ({ children }) => <h3>{children}</h3>,
           // className passes through: a task list (- [ ] / - [x]) is `ul.contains-task-list > li.task-list-item`, and styles.css takes
           // its bullet off there, so an item shows its checkbox only. Dropping the class drew a bullet AND a checkbox on every item
           // (the Path B film's first reply). A plain list keeps its bullets.
@@ -345,25 +389,35 @@ export function TextBlock({ text }: { text: string }) {
               {children}
             </li>
           ),
-          a: ({ href, children }) => (
-            <a
-              href={href}
-              target="_blank"
-              rel="noreferrer"
-              style={{ color: 'var(--c-arc)' }}
-              // A person's plain click on a LOCAL link (this machine, a private network, a tailnet)
-              // opens the browser pane instead of the system browser: an agent that serves a page
-              // for you hands you a URL, and retyping it into the pane was the bug. The ONE place a
-              // chat message can reach the pane, and only through this click — see
-              // src/shared/pane-link.ts for the rule and browser-invariant.ts R9 for what pins it.
-              // Declined (public site, modifier held, untrusted click, no pane here) → untouched,
-              // so it opens the system browser exactly as before.
-              onClick={(e) => {
-                if (shouldOpenInPane(e.nativeEvent, href) && requestPaneLink(href as string)) e.preventDefault()
-              }}
-            >
-              {children}
-            </a>
+          a: ({ href, children }) =>
+            !href ? (
+              <span style={{ color: 'var(--c-text-dim)' }}>{children}</span>
+            ) : (
+              <a
+                href={href}
+                target="_blank"
+                rel="noreferrer"
+                style={{ color: 'var(--c-arc)' }}
+                // A person's plain click on a LOCAL link (this machine, a private network, a tailnet)
+                // opens the browser pane instead of the system browser: an agent that serves a page
+                // for you hands you a URL, and retyping it into the pane was the bug. The ONE place a
+                // chat message can reach the pane, and only through this click — see
+                // src/shared/pane-link.ts for the rule and browser-invariant.ts R9 for what pins it.
+                // Declined (public site, modifier held, untrusted click, no pane here) → untouched,
+                // so it opens the system browser exactly as before.
+                onClick={(e) => {
+                  if (shouldOpenInPane(e.nativeEvent, href) && requestPaneLink(href as string)) e.preventDefault()
+                }}
+              >
+                {children}
+              </a>
+            ),
+          // External markdown images are blocked by markdownUrlTransform (key === 'src') and CSP;
+          // render the alt text as a quiet inline label instead of a broken-image glyph.
+          img: ({ alt }) => (
+            <span style={{ fontSize: 12, fontFamily: MONO, color: 'var(--c-text-faint)' }}>
+              [{alt?.trim() || 'image'}]
+            </span>
           ),
           // CodeBlock renders its own <pre>; the markdown-level <pre> becomes a passthrough.
           pre: ({ children }) => <>{children}</>,
@@ -409,11 +463,13 @@ export function TextBlock({ text }: { text: string }) {
           del: ({ children }) => <del style={{ color: 'var(--c-text-faint)' }}>{children}</del>,
           hr: () => <hr style={{ border: 'none', borderTop: '1px solid var(--c-line)', margin: '12px 0' }} />,
           table: ({ children }) => (
-            <table
-              style={{ fontSize: 12, borderCollapse: 'collapse', margin: '8px 0', width: '100%', border: '1px solid var(--c-line)' }}
-            >
-              {children}
-            </table>
+            <div className="md-table-wrap">
+              <table
+                style={{ fontSize: 12, borderCollapse: 'collapse', margin: '8px 0', width: '100%', border: '1px solid var(--c-line)' }}
+              >
+                {children}
+              </table>
+            </div>
           ),
           th: ({ children }) => (
             <th

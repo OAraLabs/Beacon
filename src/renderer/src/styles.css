@@ -425,6 +425,23 @@ body {
    every one would glue a genuinely multi-paragraph list item into a single block.
    These live in CSS, not in the `components` map, because a descendant selector is the whole
    point: an inline style on <p> cannot say "only when inside an <li>", and would outrank this. */
+.md-body {
+  line-height: 1.55;
+}
+.md-body h2 {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 12px 0 4px;
+}
+.md-body h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 12px 0 4px;
+}
+.md-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
 .md-body p {
   margin: 0 0 11px;
 }
@@ -8218,7 +8235,6 @@ button.git-file:focus-visible {
 .preview-md-doc .md-body table {
   font-family: var(--font-ui);
   line-height: 1.45;
-  border-radius: 6px;
   overflow-wrap: normal;
 }
 .preview-md-doc .md-body th {
@@ -8232,9 +8248,6 @@ button.git-file:focus-visible {
   vertical-align: top;
   overflow-wrap: break-word;
   word-break: normal;
-}
-.preview-md-doc .md-body td:first-child {
-  white-space: nowrap;
 }
 .preview-md-note {
   margin-top: 14px;

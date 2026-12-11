@@ -233,3 +233,10 @@ check(opened === "type: note first_seen: '2026-10-1", 'a window that ends inside
 const parsed = parseSearch({ query: 'tern', returned: 1, truncated: false, results: [{ path: 'topics/Tern.md', title: 'Tern', snippet: rawTern, in_title: true, in_path: true, mtime: 1 }] })
 check(parsed?.hits[0]?.snippet === tSnip, 'parseSearch hands the panel the cleaned snippet', parsed?.hits[0]?.snippet)
 check(/\{h\.snippet\}/.test(panel) && !/wikiSnippet|\.snippet\s*\.replace/.test(panel), 'and the panel shows the parsed hit\'s snippet as-is (no second, divergent cleaning)')
+
+// ReDoS regression guard: untrusted 256 KB .md files pass through splitFrontmatter in PreviewPane.
+// A leading `---` followed by a huge colon-free whitespace run must complete in linear time.
+const redosStart = Date.now()
+const redosRes = splitFrontmatter(`---\na${' '.repeat(250_000)}\n---\nbody`)
+const redosMs = Date.now() - redosStart
+check(redosRes.frontmatter === null && redosMs < 200, 'ReDoS guard: 250k-space line after --- returns linearly (<200ms)', { ms: redosMs })

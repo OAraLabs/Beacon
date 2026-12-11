@@ -42,8 +42,12 @@ const SAFE_NON_WEB_PROTOCOL = /^(mailto|ircs?|xmpp):/i
  * nowhere, which keeps the message text readable (the operator still sees the link's label and can
  * tell something was refused) instead of silently deleting content from a model reply.
  */
-export function markdownUrlTransform(value: string): string {
+export function markdownUrlTransform(value: string, key?: string): string {
   if (typeof value !== 'string') return ''
+  // Never load remote or scheme-based <img src> from model- or workspace-authored markdown:
+  // packaged builds already block external img-src via CSP, and refusing at the renderer layer
+  // closes tracking pixels / network exfil in dev builds too.
+  if (key === 'src') return ''
   const trimmed = value.trim()
   if (!trimmed) return ''
 

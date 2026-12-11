@@ -70,20 +70,20 @@ const SERVICE_PATTERNS: readonly [RegExp, ServiceIconId][] = [
   [/drive|gdrive|dropbox|icloud|\bs3\b|cloudflare|vercel|netlify/i, 'cloud'],
   [/home[-_ ]?assistant|__home__|\bhome\b|smart[-_ ]?home/i, 'home'],
   [/obsidian|notes|wiki|knowledge|logseq/i, 'obsidian'],
-  [/playwright|puppeteer|chrome|browser|web|fetch|search|exa|tavily|brave/i, 'browser'],
+  [/playwright|puppeteer|chrome|browser|web|fetch|search|\bexa\b|tavily|brave/i, 'browser'],
   [/postgres|sqlite|mysql|mongo|redis|supabase|neon|prisma|sql|database|\bdb\b/i, 'database'],
   [/figma|canva|sketch|design/i, 'figma'],
   [/docker|kube|k8s|container/i, 'docker'],
   [/voice|audio|spotify|whisper|tts|speech|media/i, 'voice'],
-  [/filesystem|files|folder|fs\b/i, 'files'],
+  [/filesystem|files|folder|\bfs\b/i, 'files'],
   [/shell|terminal|bash|zsh|ssh|exec/i, 'shell'],
   [/memory|brain|recall/i, 'memory'],
   [/cron|routine|timer/i, 'cron'],
-  [/coding|lsp|code|ide|vscode|cursor/i, 'code'],
+  [/coding|lsp|code|\bide\b|vscode|cursor/i, 'code'],
   [/agent|subagent|worker|swarm|symbiote/i, 'agents'],
   [/task|plan|board|jira|confluence|trello|clickup/i, 'tasks'],
   [/skill/i, 'skills'],
-  [/system|device|os\b|mac|linux/i, 'system']
+  [/system|device|\bos\b|\bmac\b|linux/i, 'system']
 ]
 
 /** Resolve any connector, MCP server, integration, model provider, or tool group name to an icon id. */

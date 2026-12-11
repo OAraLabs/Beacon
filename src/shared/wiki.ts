@@ -313,7 +313,7 @@ export interface WikiPageParts {
 
 const FM_OPEN = /^---[ \t]*$/
 const FM_CLOSE = /^(?:---|\.\.\.)[ \t]*$/
-const FM_KEY = /^([^\s#:'"\-][^:]*?)[ \t]*:(?:[ \t]+(.*))?$/
+const FM_KEY = /^([^\s#:'"\-][^:]*):(?:[ \t]+(.*))?$/
 const FM_ITEM = /^[ \t]*-[ \t]+(.*)$/
 
 function unquote(v: string): string {
@@ -335,8 +335,9 @@ function unquote(v: string): string {
 export function splitFrontmatter(content: string): WikiPageParts {
   const none: WikiPageParts = { frontmatter: null, body: content }
   const text = content.startsWith('﻿') ? content.slice(1) : content
+  const firstNl = text.indexOf('\n')
+  if (firstNl < 0 || !FM_OPEN.test(text.slice(0, firstNl).replace(/\r$/, ''))) return none
   const lines = text.split('\n').map((l) => l.replace(/\r$/, ''))
-  if (lines.length < 2 || !FM_OPEN.test(lines[0])) return none
 
   const fields: Array<[string, string]> = []
   let scalar = false // the last key opened a `|` / `>` block scalar, so indented lines are its text
@@ -365,9 +366,11 @@ export function splitFrontmatter(content: string): WikiPageParts {
     }
     const kv = FM_KEY.exec(line)
     if (!kv) return none
+    const key = kv[1].trimEnd()
+    if (!key) return none
     const value = kv[2] ?? ''
     scalar = /^[|>][+-]?\d*\s*$/.test(value)
-    fields.push([kv[1], scalar ? '' : unquote(value)])
+    fields.push([key, scalar ? '' : unquote(value)])
   }
   if (close < 0 || !fields.length) return none
 
