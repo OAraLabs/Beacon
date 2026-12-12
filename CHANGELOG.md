@@ -6,6 +6,19 @@ later update themselves.
 
 ## Unreleased
 
+## 0.6.2 (2026-12-11)
+
+Beacon 0.6.2 brings the **Codex Armilla** Da Vinci metalpoint facelift to Mission, tucks secondary observatory controls into a quiet header popover, and refreshes the desktop app icon to the new **Light Vellum** museum armillary tile (superseding the unpublished `0.6.1` draft, and carrying forward Armilla v2 and the card scroll fix).
+
+### Codex Armilla & Observatory Popover
+- **Da Vinci 3-tier metalpoint rendering (`#119`).** Upgraded the Mission Armilla to a single painter-sorted 3D draw list (`z` back-to-front) with perspective occlusion: slender champagne antique-gold primary front arcs tapering to cool-bronze back hairlines, double-rail graduated ecliptic with 32 ticks, stationary 24h horizon calibration ring with degree notches, silver polar axis with sphere finials, and whisper-faint Vitruvian compass circles behind the sphere (no static text inside the sphere). Driven strictly by Skin Codex CSS custom properties across all 9 plates.
+- **Click-core crimson shockwave + live RMS STT.** Clicking the central ruby core (`dragDist < 6px`, lower hit priority than satellites) fires a vermilion-carmine shockwave, washes warm crimson onto the nearest inner rings, launches Beacon Voice, and drives a single acoustic resonance ring from live microphone RMS; clicking again or pressing `Esc` stops/submits STT.
+- **Orbiting Baby Armillas for live bots.** Live bots orbit as 2-ring spinning baby Armillas (`0` live bots = `0` satellites) with `400ms` unfold/fold animations; hovering pauses *only* that satellite, dims the mother sphere ~20%, and draws a dashed sighting chord + crisp status label; clicking pulses the satellite and opens `Bots` focused on that bot (`Shift+click` opens `bot:<id>:main` chat).
+- **Quiet Observatory popover.** Removed the 4-button strip under the sphere and moved Instrument Frame (*Santucci / Keplerian / Astrolabe*), Complications ledger, Day 1 → Today replay, and Zero-PII Export Plate into a subtle `···` popover in the Armilla header (also accessible via right-click on the sphere).
+
+### App Icon
+- **Light Vellum (`LVX`) museum armillary tile (`#119`).** Replaced `build/icon.png` with the photorealistic 3D antique-brass armillary sphere and backlit ruby core on warm Light Vellum parchment, masked to the native macOS squircle.
+
 ## 0.6.1 (2026-12-11)
 
 Beacon 0.6.1 introduces **Armilla v2 ("Living Orrery")** on Mission and fixes a layout bug that squished large Skills, Blackboard, and Coding card lists flat instead of scrolling.
