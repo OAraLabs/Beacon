@@ -1477,7 +1477,7 @@ export function Armilla({
       hitTargetsRef.current = hits
     }
 
-    const tick = (now: number): void => {
+    const stepPhysics = (now: number): boolean => {
       if (lastT == null) lastT = now
       const dt = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000))
       lastT = now
@@ -1509,7 +1509,6 @@ export function Armilla({
       skyAngle += vel * dt
       innerAngle += vel * 1.55 * dt
 
-      // Advance orbiting baby Armillas: pause ONLY the hovered satellite so it is effortless to click
       const scaleStep = dt / (UNFOLD_MS / 1000)
       let anyAnimatingScale = false
       for (const anim of botAnims.values()) {
@@ -1533,9 +1532,7 @@ export function Armilla({
               ? 'failed'
               : 'idle'
 
-      draw(now)
-
-      const interactionActive =
+      return (
         dragRef.current.active ||
         hoveredRef.current !== null ||
         replayRef.current.active ||
@@ -1543,6 +1540,13 @@ export function Armilla({
         shockRef.current.redPulse > 0.01 ||
         shockRef.current.botPulseT > 0.01 ||
         anyAnimatingScale
+      )
+    }
+
+    const tick = (now: number): void => {
+      const interactionActive = stepPhysics(now)
+      draw(now)
+
       const delay = nextFrameDelay({
         heat,
         transients: ripples.length > 0 || comet !== null || interactionActive,
