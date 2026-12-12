@@ -597,6 +597,76 @@ export function isUsableSelection(rect: LassoRect | null): boolean {
   return rect !== null && rect.width >= LASSO_MIN_SIDE_PX && rect.height >= LASSO_MIN_SIDE_PX
 }
 
+export type LassoDragHandle = 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se' | 'move'
+
+/**
+ * Resize a selection rectangle from any edge/corner handle or move it inside `[0..maxW] × [0..maxH]`.
+ * Guarantees the resulting box always stays clamped to the viewport and at least `LASSO_MIN_SIDE_PX`
+ * on each side.
+ */
+export function resizeOrMoveRect(
+  start: LassoRect,
+  handle: LassoDragHandle,
+  dx: number,
+  dy: number,
+  maxW: number,
+  maxH: number
+): LassoRect {
+  const rdx = Math.round(dx)
+  const rdy = Math.round(dy)
+  if (handle === 'move') {
+    const w = Math.min(start.width, maxW)
+    const h = Math.min(start.height, maxH)
+    const x = Math.max(0, Math.min(maxW - w, start.x + rdx))
+    const y = Math.max(0, Math.min(maxH - h, start.y + rdy))
+    return { x, y, width: w, height: h }
+  }
+
+  let left = start.x
+  let top = start.y
+  let right = start.x + start.width
+  let bottom = start.y + start.height
+
+  if (handle.includes('w')) {
+    left = Math.max(0, Math.min(right - LASSO_MIN_SIDE_PX, start.x + rdx))
+  }
+  if (handle.includes('e')) {
+    right = Math.min(maxW, Math.max(left + LASSO_MIN_SIDE_PX, start.x + start.width + rdx))
+  }
+  if (handle.includes('n')) {
+    top = Math.max(0, Math.min(bottom - LASSO_MIN_SIDE_PX, start.y + rdy))
+  }
+  if (handle.includes('s')) {
+    bottom = Math.min(maxH, Math.max(top + LASSO_MIN_SIDE_PX, start.y + start.height + rdy))
+  }
+
+  return {
+    x: Math.round(left),
+    y: Math.round(top),
+    width: Math.max(LASSO_MIN_SIDE_PX, Math.round(right - left)),
+    height: Math.max(LASSO_MIN_SIDE_PX, Math.round(bottom - top))
+  }
+}
+
+export function cursorForHandle(handle: LassoDragHandle): string {
+  switch (handle) {
+    case 'n':
+    case 's':
+      return 'ns-resize'
+    case 'e':
+    case 'w':
+      return 'ew-resize'
+    case 'nw':
+    case 'se':
+      return 'nwse-resize'
+    case 'ne':
+    case 'sw':
+      return 'nesw-resize'
+    case 'move':
+      return 'move'
+  }
+}
+
 /**
  * Convert a logical CSS-pixel selection rectangle on a display into physical image pixel bounds
  * suitable for Electron's `NativeImage.crop()`. Handles Retina / fractional DPI scaling cleanly

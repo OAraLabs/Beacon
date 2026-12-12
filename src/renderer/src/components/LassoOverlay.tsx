@@ -10,6 +10,7 @@ import {
 } from 'react'
 import {
   compilePresetPrompt,
+  cursorForHandle,
   filterPresetsByQuery,
   findWindowAtPoint,
   isUsableSelection,
@@ -17,9 +18,11 @@ import {
   overflowPresets,
   pinnedBarPresets,
   placeActionBar,
+  resizeOrMoveRect,
   resolveCardDelivery,
   summarizePreset,
   type LassoDisplayFrame,
+  type LassoDragHandle,
   type LassoPreset,
   type LassoRect,
   type LassoReplyDelivery,
@@ -201,10 +204,62 @@ function deliveryHintLabel(delivery: LassoReplyDelivery): string {
   return 'Composer'
 }
 
+const cornerKnobStyle = (pos: 'nw' | 'ne' | 'sw' | 'se'): CSSProperties => ({
+  position: 'absolute',
+  ...(pos.includes('n') ? { top: -7 } : { bottom: -7 }),
+  ...(pos.includes('w') ? { left: -7 } : { right: -7 }),
+  width: 14,
+  height: 14,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  cursor: cursorForHandle(pos),
+  zIndex: 18
+})
+
+const cornerDotStyle: CSSProperties = {
+  width: 9,
+  height: 9,
+  borderRadius: 'var(--r-round)',
+  background: 'var(--c-raise)',
+  border: '2px solid var(--sang)',
+  boxSizing: 'border-box',
+  pointerEvents: 'none'
+}
+
+const edgeHandleStyle = (edge: 'n' | 's' | 'e' | 'w'): CSSProperties => {
+  if (edge === 'n' || edge === 's') {
+    return {
+      position: 'absolute',
+      left: 7,
+      right: 7,
+      ...(edge === 'n' ? { top: -5 } : { bottom: -5 }),
+      height: 10,
+      cursor: cursorForHandle(edge),
+      zIndex: 16
+    }
+  }
+  return {
+    position: 'absolute',
+    top: 7,
+    bottom: 7,
+    ...(edge === 'w' ? { left: -5 } : { right: -5 }),
+    width: 10,
+    cursor: cursorForHandle(edge),
+    zIndex: 16
+  }
+}
+
 export function LassoOverlay() {
   const [frame, setFrame] = useState<LassoDisplayFrame | null>(null)
   const [dragging, setDragging] = useState(false)
   const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null)
+  const [adjusting, setAdjusting] = useState<{
+    handle: LassoDragHandle
+    startRect: LassoRect
+    startX: number
+    startY: number
+  } | null>(null)
   const [rect, setRect] = useState<LassoRect | null>(null)
   const [selectedWindowLabel, setSelectedWindowLabel] = useState<string | undefined>(undefined)
   const [hoveredWindow, setHoveredWindow] = useState<LassoWindowTarget | null>(null)
@@ -338,7 +393,7 @@ export function LassoOverlay() {
     [frame, commitHandoff]
   )
 
-  // Global keyboard shortcuts inside the overlay: Esc cancels, ⌘C copies current box or hovered window.
+  // Global keyboard shortcuts inside the overlay: Esc cancels, ⌘C copies, Arrow keys nudge box.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
@@ -361,16 +416,69 @@ export function LassoOverlay() {
           e.preventDefault()
           void commitCopy(hoveredWindow.rect, hoveredWindow.app)
         }
+      } else if (
+        askMode === 'none' &&
+        !moreOpen &&
+        isUsableSelection(rect) &&
+        rect &&
+        (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+      ) {
+        e.preventDefault()
+        const step = e.shiftKey ? 10 : 1
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
+        setRect((cur) => (cur ? resizeOrMoveRect(cur, 'move', dx, dy, window.innerWidth, window.innerHeight) : cur))
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [askMode, moreOpen, rect, hoveredWindow, cancel, commitCopy])
 
+  const startAdjust = (handle: LassoDragHandle, e: ReactPointerEvent<HTMLDivElement>): void => {
+    if (e.button !== 0 || busy || !rect || !isUsableSelection(rect)) return
+    e.stopPropagation()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    setMoreOpen(false)
+    setError('')
+    if (handle !== 'move') setSelectedWindowLabel(undefined)
+    setAdjusting({
+      handle,
+      startRect: { ...rect },
+      startX: e.clientX,
+      startY: e.clientY
+    })
+  }
+
+  const onAdjustMove = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    if (!adjusting) return
+    e.stopPropagation()
+    setRect(
+      resizeOrMoveRect(
+        adjusting.startRect,
+        adjusting.handle,
+        e.clientX - adjusting.startX,
+        e.clientY - adjusting.startY,
+        window.innerWidth,
+        window.innerHeight
+      )
+    )
+  }
+
+  const onAdjustUp = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    if (!adjusting) return
+    e.stopPropagation()
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+    setAdjusting(null)
+  }
+
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
     if (e.button !== 0 || busy) return
-    // Never start dragging when clicking the floating bar or the window quick-copy pill.
-    if ((e.target as HTMLElement).closest('[data-lasso-bar="true"], [data-lasso-winpill="true"]')) return
+    // Never start a fresh drag when clicking the floating bar, window quick-copy pill, or resize/move handles.
+    if ((e.target as HTMLElement).closest('[data-lasso-bar="true"], [data-lasso-winpill="true"], [data-lasso-handle="true"]')) {
+      return
+    }
     e.currentTarget.setPointerCapture(e.pointerId)
     setAskMode('none')
     setAskText('')
@@ -383,6 +491,19 @@ export function LassoOverlay() {
   }
 
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    if (adjusting) {
+      setRect(
+        resizeOrMoveRect(
+          adjusting.startRect,
+          adjusting.handle,
+          e.clientX - adjusting.startX,
+          e.clientY - adjusting.startY,
+          window.innerWidth,
+          window.innerHeight
+        )
+      )
+      return
+    }
     if (dragging && anchor) {
       const dx = Math.abs(e.clientX - anchor.x)
       const dy = Math.abs(e.clientY - anchor.y)
@@ -548,14 +669,49 @@ export function LassoOverlay() {
               height: cutout.height,
               border: showingWindowHover ? '2px solid var(--sang)' : '1.5px solid var(--sang)',
               boxSizing: 'border-box',
-              pointerEvents: 'none'
+              pointerEvents: hasSelection && !dragging ? 'auto' : 'none',
+              cursor: adjusting ? cursorForHandle(adjusting.handle) : hasSelection && !dragging ? 'move' : 'crosshair'
             }}
+            data-lasso-handle={hasSelection && !dragging ? 'true' : undefined}
+            onPointerDown={hasSelection && !dragging ? (e) => startAdjust('move', e) : undefined}
+            onPointerMove={adjusting ? onAdjustMove : undefined}
+            onPointerUp={adjusting ? onAdjustUp : undefined}
           >
             {!showingWindowHover ? (
               <div style={sizeBadgeStyle}>
                 {selectedWindowLabel ? `${selectedWindowLabel} · ` : ''}
                 {cutout.width} × {cutout.height}
               </div>
+            ) : null}
+
+            {/* Interactive edge & corner resize handles once a box is locked */}
+            {hasSelection && !dragging ? (
+              <>
+                {(['n', 's', 'e', 'w'] as const).map((edge) => (
+                  <div
+                    key={edge}
+                    data-lasso-handle="true"
+                    data-lasso-edge={edge}
+                    style={edgeHandleStyle(edge)}
+                    onPointerDown={(e) => startAdjust(edge, e)}
+                    onPointerMove={onAdjustMove}
+                    onPointerUp={onAdjustUp}
+                  />
+                ))}
+                {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
+                  <div
+                    key={corner}
+                    data-lasso-handle="true"
+                    data-lasso-corner={corner}
+                    style={cornerKnobStyle(corner)}
+                    onPointerDown={(e) => startAdjust(corner, e)}
+                    onPointerMove={onAdjustMove}
+                    onPointerUp={onAdjustUp}
+                  >
+                    <div style={cornerDotStyle} />
+                  </div>
+                ))}
+              </>
             ) : null}
           </div>
         </>
@@ -605,7 +761,7 @@ export function LassoOverlay() {
         </div>
       ) : null}
 
-      {hasSelection && !dragging && barPos ? (
+      {hasSelection && !dragging && !adjusting && barPos ? (
         <div data-lasso-bar="true" style={barStyle(barPos.left, barPos.top)} role="toolbar" aria-label="Screen selection actions">
           {askMode !== 'none' ? (
             <>

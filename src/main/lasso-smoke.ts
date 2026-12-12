@@ -23,6 +23,7 @@ import {
   buildSkillRunGoal,
   clipWindowToDisplay,
   compilePresetPrompt,
+  cursorForHandle,
   defaultLassoPrefs,
   filterPresetsByQuery,
   findWindowAtPoint,
@@ -36,6 +37,7 @@ import {
   pinnedBarPresets,
   placeActionBar,
   placeQuickCaptureNear,
+  resizeOrMoveRect,
   resolveCardDelivery,
   summarizePreset
 } from '@shared/lasso'
@@ -58,6 +60,14 @@ check(clamped.width === 1440 && clamped.height === 900, 'rect clamps strictly wi
 
 check(!isUsableSelection({ x: 10, y: 10, width: 15, height: 40 }), 'sub-16px accidental clicks are rejected')
 check(!isUsableSelection(null), 'null selection is rejected')
+
+// 1b. Resizing edges/corners & moving a locked selection box
+const baseBox = { x: 100, y: 100, width: 200, height: 150 }
+assert.deepEqual(resizeOrMoveRect(baseBox, 'e', 50, 0, 1440, 900), { x: 100, y: 100, width: 250, height: 150 })
+assert.deepEqual(resizeOrMoveRect(baseBox, 'nw', -40, -30, 1440, 900), { x: 60, y: 70, width: 240, height: 180 })
+assert.deepEqual(resizeOrMoveRect(baseBox, 'w', 500, 0, 1440, 900), { x: 284, y: 100, width: 16, height: 150 })
+assert.deepEqual(resizeOrMoveRect(baseBox, 'move', -200, 900, 1440, 900), { x: 0, y: 750, width: 200, height: 150 })
+check(cursorForHandle('nw') === 'nwse-resize' && cursorForHandle('e') === 'ew-resize' && cursorForHandle('move') === 'move', 'resize edges/corners/move clamp cleanly and return matching cursors')
 
 // 2. Logical -> physical crop math (Retina 2x + scaled 1.5x + edge bounds)
 const retina = logicalToPhysicalCrop({ x: 100, y: 50, width: 200, height: 100 }, 1440, 900, 2880, 1800)
