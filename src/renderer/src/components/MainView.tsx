@@ -527,6 +527,7 @@ export function MainView() {
   const [handsFreeStartedAt, setHandsFreeStartedAt] = useState(0)
   const [micLevel, setMicLevel] = useState(0)
   const [voiceTranscript, setVoiceTranscript] = useState('')
+  const [focusBotId, setFocusBotId] = useState<string | null>(null)
   /** `Hold to talk`: while held, a pause does NOT end the turn — the utterance is stashed and
    *  goes on release. This is the control for the case the VAD gets wrong: thinking mid-sentence. */
   const [holding, setHolding] = useState(false)
@@ -2072,9 +2073,14 @@ export function MainView() {
         e.preventDefault()
         togglePane(paneForChord(e.key) as PanelPane)
       } else if (e.key === 'Escape' && !inEditable(e) && !paletteOpenRef.current && !sheetOpenRef.current && !searchOpenRef.current) {
-        // R3: Esc closes the dock — when no overlay is up to take the key first, and never from
-        // inside an input (the composer, the terminal's textarea, and the palette own their Esc).
-        if (canDock(viewRef.current) && panelRef.current.open) closePanel()
+        if (handsFreeRef.current.phase !== 'off') {
+          e.preventDefault()
+          void onHandsFreeToggle()
+        } else if (canDock(viewRef.current) && panelRef.current.open) {
+          // R3: Esc closes the dock — when no overlay is up to take the key first, and never from
+          // inside an input (the composer, the terminal's textarea, and the palette own their Esc).
+          closePanel()
+        }
       } else if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey && !inEditable(e)) {
         e.preventDefault()
         setPaletteOpen(false)
@@ -2083,7 +2089,7 @@ export function MainView() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [togglePane, closePanel, toggleFocusMode, goViewBack, goViewForward])
+  }, [togglePane, closePanel, toggleFocusMode, goViewBack, goViewForward, onHandsFreeToggle])
 
   const paletteCommands: PaletteCommand[] = [
     // Only the views this mode shows; the home goes by its name in this mode (Today or Mission).
@@ -2507,6 +2513,10 @@ export function MainView() {
                 void select(id)
                 setView('chat')
               }}
+              onOpenBot={(botId) => {
+                setFocusBotId(botId)
+                setView('bots')
+              }}
               voicePhase={handsFreePhase}
               micLevel={micLevel}
               onVoiceToggle={() => void onHandsFreeToggle()}
@@ -2521,6 +2531,7 @@ export function MainView() {
             <GymPanel />
           ) : view === 'bots' ? (
             <BotsPanel
+              initialSelectedId={focusBotId}
               onOpenSession={(id) => {
                 void select(id)
                 setView('chat')
