@@ -1,10 +1,11 @@
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import {
   addServerProblem,
   DEFAULT_TOKEN_HEADER,
   healthLabel,
   keyKnowledge,
   MAIN_KEY_NOTE,
+  oauthIssuerHostLabel,
   offersWrites,
   MCP_SERVERS_PATH,
   parseMcpServers,
@@ -14,6 +15,7 @@ import {
   urlServerProblem,
   writeFailure,
   type KeyKnowledge,
+  type McpOAuthPrepareOk,
   type McpServer,
   type UrlTransport
 } from '@shared/connectors'
@@ -23,6 +25,8 @@ import {
   filterConnectorCatalog,
   findInstalledForPreset,
   initialPresetDraft,
+  presetOAuthProblem,
+  presetOAuthServerBody,
   presetProblem,
   presetServerBody,
   type ConnectorCategory,
@@ -121,21 +125,107 @@ const HEALTH_COLOR: Record<McpServer['health'], string> = {
   unknown: 'var(--c-warn)'
 }
 
+/** Explicit sign-in host confirmation shown BEFORE Beacon opens the system browser. */
+function OAuthConfirmBanner({
+  pending,
+  waiting,
+  onContinue,
+  onCancel
+}: {
+  pending: McpOAuthPrepareOk
+  waiting: boolean
+  onContinue: () => void
+  onCancel: () => void
+}) {
+  const sameHost = pending.issuerHost === pending.authorizeHost
+  return (
+    <div
+      data-testid={`oauth-confirm-${pending.serverName}`}
+      style={{
+        marginTop: 8,
+        padding: '10px 12px',
+        borderRadius: 8,
+        border: '1px solid var(--c-arc)',
+        background: 'var(--c-inset)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 6
+      }}
+    >
+      <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--c-text)' }}>
+        {waiting ? `Waiting for sign-in at ${pending.issuerHost}…` : 'Confirm sign-in host'}
+      </div>
+      <div style={{ fontSize: 11.5, color: 'var(--c-text-dim)', lineHeight: 1.45 }}>
+        Sign in to <span style={{ fontFamily: MONO, color: 'var(--c-text)' }}>{pending.serverName}</span> at{' '}
+        <span style={{ fontFamily: MONO, color: 'var(--c-text)', fontWeight: 600 }}>{pending.issuerHost}</span>
+        {sameHost ? ' in your system browser?' : (
+          <>
+            {' '}
+            (opens <span style={{ fontFamily: MONO, color: 'var(--c-text)' }}>{pending.authorizeHost}</span> in your system browser)?
+          </>
+        )}
+      </div>
+      <div style={{ fontSize: 11, color: 'var(--c-text-faint)', lineHeight: 1.4 }}>
+        Beacon listens once on <span style={{ fontFamily: MONO }}>127.0.0.1</span> (up to 10 minutes), sends the authorization code straight to Prometheus, and never logs or stores tokens.
+      </div>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 2 }}>
+        {waiting ? null : (
+          <button style={accentBtn(false)} onClick={onContinue}>
+            Continue in browser
+          </button>
+        )}
+        <button style={btn()} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function ServerCard({
   s,
   onNote,
   note,
   reload,
-  canWrite
+  canWrite,
+  onNotice,
+  oauthOwner,
+  onOAuthClaim
 }: {
   s: McpServer
   onNote: (id: string, n: string) => void
   note?: string
   reload: () => void
   canWrite: boolean
+  onNotice: (words: string) => void
+  oauthOwner: string | null
+  onOAuthClaim: (owner: string | null) => void
 }) {
+  const ownerKey = `card:${s.id}`
   const [open, setOpen] = useState(false)
   const [confirmRemove, setConfirmRemove] = useState(false)
+  const [oauthPending, setOauthPending] = useState<McpOAuthPrepareOk | null>(null)
+  const [oauthBusy, setOauthBusy] = useState<'preparing' | 'waiting' | 'signing-out' | null>(null)
+  const mountedRef = useRef(true)
+  const oauthActiveRef = useRef(false)
+  oauthActiveRef.current = !!oauthPending || oauthBusy === 'preparing' || oauthBusy === 'waiting'
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (oauthActiveRef.current) {
+        void window.beacon?.mcpOAuth.cancel()
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (oauthOwner !== ownerKey && oauthPending) {
+      setOauthPending(null)
+    }
+  }, [oauthOwner, ownerKey, oauthPending])
+
   const write = async (method: 'PATCH' | 'DELETE', body?: unknown): Promise<void> => {
     onNote(s.id, '…')
     try {
@@ -149,10 +239,95 @@ function ServerCard({
       onNote(s.id, writeFailure(e instanceof Error ? e.message : String(e), body).words)
     }
   }
+
+  const prepareOAuth = async (): Promise<void> => {
+    if (oauthBusy) return
+    onOAuthClaim(ownerKey)
+    setOauthBusy('preparing')
+    onNote(s.id, 'Discovering OAuth sign-in details…')
+    try {
+      const res = await window.beacon?.mcpOAuth.prepare(s.id)
+      if (!mountedRef.current) {
+        if (res?.ok) void window.beacon?.mcpOAuth.cancel()
+        return
+      }
+      if (!res || !res.ok) {
+        onNote(s.id, res?.detail ?? 'Could not start browser sign-in.')
+        setOauthBusy(null)
+        return
+      }
+      setOauthPending(res)
+      setOauthBusy(null)
+      onNote(s.id, '')
+    } catch (e) {
+      if (!mountedRef.current) return
+      setOauthBusy(null)
+      onNote(s.id, writeFailure(e instanceof Error ? e.message : String(e)).words)
+    }
+  }
+
+  const confirmOAuth = async (): Promise<void> => {
+    if (!oauthPending || oauthBusy) return
+    const flowId = oauthPending.flowId
+    setOauthBusy('waiting')
+    try {
+      const res = await window.beacon?.mcpOAuth.confirm(flowId)
+      if (!mountedRef.current) return
+      setOauthPending(null)
+      setOauthBusy(null)
+      onOAuthClaim(null)
+      if (!res || !res.ok) {
+        onNote(s.id, res?.detail ?? 'Browser sign-in did not complete.')
+        return
+      }
+      onNotice(res.applies && res.applies !== 'live' ? `Signed in to ${s.name} (${res.applies}).` : `Signed in to ${s.name} via OAuth.`)
+      reload()
+    } catch (e) {
+      if (!mountedRef.current) return
+      setOauthPending(null)
+      setOauthBusy(null)
+      onOAuthClaim(null)
+      onNote(s.id, writeFailure(e instanceof Error ? e.message : String(e)).words)
+    }
+  }
+
+  const cancelOAuth = (): void => {
+    void window.beacon?.mcpOAuth.cancel()
+    setOauthPending(null)
+    setOauthBusy(null)
+    onOAuthClaim(null)
+    onNote(s.id, 'Sign-in canceled.')
+  }
+
+  const signOutOAuth = async (): Promise<void> => {
+    if (oauthBusy) return
+    setOauthBusy('signing-out')
+    onNote(s.id, 'Signing out…')
+    try {
+      const r = (await window.beacon?.daemon.write(
+        `${MCP_SERVERS_PATH}/${encodeURIComponent(s.id)}/oauth`,
+        undefined,
+        'DELETE'
+      )) as { error?: string; note?: string } | null
+      onNotice(r?.error ? `Sign-out failed: ${r.error}` : r?.note ?? `Signed out of ${s.name}.`)
+      reload()
+    } catch (e) {
+      if (!mountedRef.current) return
+      onNote(s.id, writeFailure(e instanceof Error ? e.message : String(e)).words)
+    } finally {
+      if (mountedRef.current) setOauthBusy(null)
+    }
+  }
+
   const locked = !!s.readOnly || !canWrite
+  const isRemote = s.transport !== 'stdio'
+  const oauthStatus = s.oauth?.status ?? 'none'
+  const issuerHost = oauthIssuerHostLabel(s.oauth?.issuer)
+  const oauthBusyFlag = oauthBusy !== null
+
   return (
     <div style={card} data-testid={`connector-installed-${s.id}`}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <span aria-hidden style={{ width: 8, height: 8, borderRadius: 4, background: HEALTH_COLOR[s.health], flexShrink: 0 }} />
         <ServiceBadge name={`${s.name} ${s.url ?? s.command ?? ''}`} size={14} />
         <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-text)' }}>{s.name}</span>
@@ -170,6 +345,24 @@ function ServerCard({
         <span style={{ flex: 1 }} />
         {locked ? null : (
           <>
+            {isRemote && oauthStatus !== 'connected' ? (
+              <button
+                style={oauthStatus === 'expired' ? accentBtn(oauthBusyFlag) : { ...btn(), cursor: oauthBusyFlag ? 'not-allowed' : 'pointer', color: oauthBusyFlag ? 'var(--c-text-faint)' : 'var(--c-text)' }}
+                disabled={oauthBusyFlag}
+                onClick={() => void prepareOAuth()}
+              >
+                {oauthBusy === 'preparing' ? 'Preparing…' : oauthStatus === 'expired' ? 'Reconnect' : 'Sign in'}
+              </button>
+            ) : null}
+            {isRemote && oauthStatus !== 'none' ? (
+              <button
+                style={{ ...btn(), cursor: oauthBusyFlag ? 'not-allowed' : 'pointer', color: oauthBusyFlag ? 'var(--c-text-faint)' : 'var(--c-text)' }}
+                disabled={oauthBusyFlag}
+                onClick={() => void signOutOAuth()}
+              >
+                {oauthBusy === 'signing-out' ? 'Signing out…' : 'Sign out'}
+              </button>
+            ) : null}
             <button style={btn()} onClick={() => void write('PATCH', { enabled: !s.enabled })}>
               {s.enabled ? 'Disable' : 'Enable'}
             </button>
@@ -191,9 +384,28 @@ function ServerCard({
       <div style={{ fontSize: 11, color: s.health === 'failed' ? 'var(--c-err)' : 'var(--c-text-dim)', margin: '4px 0 0 18px' }}>
         {healthLabel(s)}
       </div>
+      {oauthStatus === 'connected' ? (
+        <div style={{ fontSize: 11, color: 'var(--c-ok-text)', margin: '4px 0 0 18px' }}>
+          Signed in via OAuth{issuerHost ? ` · ${issuerHost}` : ''}{s.oauth?.hasRefreshToken ? ' · auto-refresh' : ''}. Tokens stay write-only in Prometheus.
+        </div>
+      ) : oauthStatus === 'expired' ? (
+        <div style={{ fontSize: 11, color: 'var(--c-warn-text)', margin: '4px 0 0 18px' }}>
+          OAuth session expired{issuerHost ? ` · ${issuerHost}` : ''} — sign in again to reconnect.
+        </div>
+      ) : null}
       {s.headerNames.length > 0 ? (
         <div style={{ fontSize: 11, color: 'var(--c-text-dim)', margin: '4px 0 0 18px' }}>
           Signs in with a token Prometheus keeps ({s.headerNames.join(', ')}). It is never shown here.
+        </div>
+      ) : null}
+      {oauthPending ? (
+        <div style={{ marginLeft: 18 }}>
+          <OAuthConfirmBanner
+            pending={oauthPending}
+            waiting={oauthBusy === 'waiting'}
+            onContinue={() => void confirmOAuth()}
+            onCancel={cancelOAuth}
+          />
         </div>
       ) : null}
       {s.tools.length > 0 ? (
@@ -248,41 +460,88 @@ function ServerCard({
 }
 
 /** Inline setup sheet for adding a curated connector from the gallery.
- *  Secrets (tokens + secret env vars) live only in local state, are sent once in POST,
- *  and are immediately wiped when the request settles or the sheet closes. */
+ *  Secrets (tokens) live only in local state, are sent once in POST, and are immediately wiped
+ *  when the request settles or the sheet closes. OAuth sign-in runs in main with explicit issuer
+ *  host confirmation before opening the system browser. */
 function PresetSetupSheet({
   preset,
   onClose,
   reload,
-  onNotice
+  onNotice,
+  oauthOwner,
+  onOAuthClaim
 }: {
   preset: ConnectorPreset
   onClose: () => void
   reload: () => void
   onNotice: (words: string) => void
+  oauthOwner: string | null
+  onOAuthClaim: (owner: string | null) => void
 }) {
+  const ownerKey = `preset:${preset.id}`
   const [draft, setDraft] = useState<PresetDraft>(() => initialPresetDraft(preset))
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
+  const [oauthPending, setOauthPending] = useState<McpOAuthPrepareOk | null>(null)
+  const [oauthStage, setOauthStage] = useState<'idle' | 'creating' | 'preparing' | 'waiting'>('idle')
+  const [createdName, setCreatedName] = useState<string | null>(null)
+  const [showTokenForm, setShowTokenForm] = useState(() => preset.authMode !== 'oauth-or-token')
+
+  const mountedRef = useRef(true)
+  const closedRef = useRef(false)
+  const oauthActiveRef = useRef(false)
+  oauthActiveRef.current = !!oauthPending || oauthStage === 'preparing' || oauthStage === 'waiting'
 
   useEffect(() => {
+    mountedRef.current = true
+    closedRef.current = false
+    return () => {
+      mountedRef.current = false
+      closedRef.current = true
+      if (oauthActiveRef.current) {
+        void window.beacon?.mcpOAuth.cancel()
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (oauthActiveRef.current) void window.beacon?.mcpOAuth.cancel()
+    closedRef.current = false
     setDraft(initialPresetDraft(preset))
     setNote('')
     setBusy(false)
+    setOauthPending(null)
+    setOauthStage('idle')
+    setCreatedName(null)
+    setShowTokenForm(preset.authMode !== 'oauth-or-token')
   }, [preset])
+
+  useEffect(() => {
+    if (oauthOwner !== ownerKey && oauthPending) {
+      setOauthPending(null)
+    }
+  }, [oauthOwner, ownerKey, oauthPending])
 
   const clearSecrets = (): void => {
     setDraft((prev) => ({ ...prev, token: '' }))
   }
 
   const close = (): void => {
+    closedRef.current = true
+    if (oauthActiveRef.current) {
+      void window.beacon?.mcpOAuth.cancel()
+      onOAuthClaim(null)
+    }
     clearSecrets()
+    setOauthPending(null)
+    setOauthStage('idle')
     setNote('')
     onClose()
+    if (createdName) reload()
   }
 
-  const submit = async (): Promise<void> => {
-    if (busy) return
+  const submitToken = async (): Promise<void> => {
+    if (busy || oauthStage !== 'idle') return
     const problem = presetProblem(preset, draft)
     if (problem) {
       setNote(problem)
@@ -317,8 +576,142 @@ function PresetSetupSheet({
     }
   }
 
+  const startOAuth = async (): Promise<void> => {
+    if (busy || oauthStage !== 'idle') return
+    const problem = presetOAuthProblem(preset, draft)
+    if (problem) {
+      setNote(problem)
+      return
+    }
+    const name = draft.name.trim()
+    clearSecrets()
+    onOAuthClaim(ownerKey)
+    let addedHere = createdName === name
+
+    if (!addedHere) {
+      setOauthStage('creating')
+      setNote(`Adding ${preset.name} to Prometheus…`)
+      const body = presetOAuthServerBody(preset, draft)
+      try {
+        const r = (await window.beacon?.daemon.write(MCP_SERVERS_PATH, body, 'POST')) as { error?: string; applies?: string } | null
+        if (!mountedRef.current || closedRef.current) return
+        if (r?.error) {
+          setOauthStage('idle')
+          setNote(writeFailure(`HTTP 200: POST ${MCP_SERVERS_PATH} — ${r.error}`, body).words)
+          return
+        }
+        setCreatedName(name)
+        addedHere = true
+      } catch (e) {
+        if (!mountedRef.current || closedRef.current) return
+        setOauthStage('idle')
+        const f = writeFailure(e instanceof Error ? e.message : String(e), body)
+        if (f.kind === 'no-answer') {
+          onNotice(f.words)
+          onClose()
+          reload()
+          return
+        }
+        setNote(f.words)
+        return
+      }
+    }
+
+    if (!mountedRef.current || closedRef.current) return
+    setOauthStage('preparing')
+    setNote(`Discovering OAuth sign-in details for ${preset.name}…`)
+    try {
+      const prep = await window.beacon?.mcpOAuth.prepare(name)
+      if (!mountedRef.current || closedRef.current) {
+        if (prep?.ok) void window.beacon?.mcpOAuth.cancel()
+        return
+      }
+      if (!prep || !prep.ok) {
+        setOauthStage('idle')
+        const msg = prep?.detail ?? 'Could not start OAuth sign-in.'
+        if (addedHere) {
+          onNotice(msg)
+          reload()
+        } else {
+          setNote(msg)
+        }
+        return
+      }
+      setOauthPending(prep)
+      setOauthStage('idle')
+      setNote('')
+    } catch (e) {
+      if (!mountedRef.current || closedRef.current) return
+      setOauthStage('idle')
+      const msg = writeFailure(e instanceof Error ? e.message : String(e)).words
+      if (addedHere) {
+        onNotice(msg)
+        reload()
+      } else {
+        setNote(msg)
+      }
+    }
+  }
+
+  const confirmOAuth = async (): Promise<void> => {
+    if (!oauthPending || oauthStage !== 'idle') return
+    const flowId = oauthPending.flowId
+    setOauthStage('waiting')
+    try {
+      const res = await window.beacon?.mcpOAuth.confirm(flowId)
+      if (!mountedRef.current || closedRef.current) return
+      setOauthPending(null)
+      setOauthStage('idle')
+      onOAuthClaim(null)
+      if (!res || !res.ok) {
+        const msg = res?.detail ?? 'Browser sign-in did not complete.'
+        if (createdName) {
+          onNotice(msg)
+          reload()
+        } else {
+          setNote(msg)
+        }
+        return
+      }
+      onNotice(`Signed in to ${preset.name} via OAuth.`)
+      onClose()
+      reload()
+    } catch (e) {
+      if (!mountedRef.current || closedRef.current) return
+      setOauthPending(null)
+      setOauthStage('idle')
+      onOAuthClaim(null)
+      const msg = writeFailure(e instanceof Error ? e.message : String(e)).words
+      if (createdName) {
+        onNotice(msg)
+        reload()
+      } else {
+        setNote(msg)
+      }
+    }
+  }
+
+  const cancelOAuth = (): void => {
+    void window.beacon?.mcpOAuth.cancel()
+    setOauthPending(null)
+    setOauthStage('idle')
+    onOAuthClaim(null)
+    const msg = createdName
+      ? 'Sign-in canceled. The server entry is saved — you can click Sign in on its card any time.'
+      : 'Sign-in canceled.'
+    if (createdName) {
+      onNotice(msg)
+      reload()
+    } else {
+      setNote(msg)
+    }
+  }
+
   const hint: CSSProperties = { fontSize: 11, color: 'var(--c-text-dim)', lineHeight: 1.45 }
   const fieldLabel: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, color: 'var(--c-text-dim)' }
+  const isOAuthOnly = preset.authMode === 'oauth-only'
+  const isOAuthOrToken = preset.authMode === 'oauth-or-token'
+  const oauthDisabled = busy || oauthStage !== 'idle' || !!oauthPending
 
   return (
     <div
@@ -363,7 +756,7 @@ function PresetSetupSheet({
                 color: 'var(--c-text-dim)'
               }}
             >
-              remote · {preset.transport}
+              {isOAuthOnly ? `remote · ${preset.transport} · oauth only` : `remote · ${preset.transport}`}
             </span>
           </div>
           <div style={{ fontSize: 12, color: 'var(--c-text-dim)', marginTop: 2 }}>{preset.tagline}</div>
@@ -385,8 +778,9 @@ function PresetSetupSheet({
         <label style={fieldLabel}>
           <span>Server name</span>
           <input
-            style={input}
+            style={{ ...input, color: createdName ? 'var(--c-text-faint)' : 'var(--c-text)', cursor: createdName ? 'not-allowed' : 'text' }}
             value={draft.name}
+            disabled={!!createdName}
             onChange={(e) => setDraft((p) => ({ ...p, name: e.target.value }))}
             aria-label="Preset server name"
             spellCheck={false}
@@ -397,8 +791,9 @@ function PresetSetupSheet({
           <span>Endpoint URL</span>
           {preset.urlEditable ? (
             <input
-              style={{ ...input, fontFamily: MONO }}
+              style={{ ...input, fontFamily: MONO, color: createdName ? 'var(--c-text-faint)' : 'var(--c-text)', cursor: createdName ? 'not-allowed' : 'text' }}
               value={draft.url}
+              disabled={!!createdName}
               onChange={(e) => setDraft((p) => ({ ...p, url: e.target.value }))}
               aria-label="Preset server address"
               spellCheck={false}
@@ -419,41 +814,81 @@ function PresetSetupSheet({
         </label>
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-        <label style={fieldLabel}>
-          <span>
-            {preset.headerName && preset.headerName !== DEFAULT_TOKEN_HEADER ? `${preset.headerName}` : 'API key / Bearer token'}
-            {preset.tokenRequired ? '' : ' (optional)'}
-          </span>
-          <input
-            style={input}
-            type="password"
-            placeholder={preset.tokenPlaceholder ?? 'Paste token'}
-            value={draft.token}
-            onChange={(e) => setDraft((p) => ({ ...p, token: e.target.value }))}
-            aria-label="Preset token"
-            autoComplete="new-password"
-            spellCheck={false}
-          />
-        </label>
-        {preset.tokenHint ? <div style={hint}>{preset.tokenHint}</div> : null}
-        <div style={hint}>
-          Sent once to Prometheus ({preset.headerName ?? DEFAULT_TOKEN_HEADER}) and kept write-only in Prometheus’s store; Beacon never stores or echoes it.
-          {preset.oauthCapable ? ' Browser OAuth 2.1 sign-in is coming next.' : ''}
+      {preset.oauthCapable ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {preset.tokenHint ? <div style={hint}>{preset.tokenHint}</div> : null}
+          {oauthPending ? (
+            <OAuthConfirmBanner
+              pending={oauthPending}
+              waiting={oauthStage === 'waiting'}
+              onContinue={() => void confirmOAuth()}
+              onCancel={cancelOAuth}
+            />
+          ) : (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button style={accentBtn(oauthDisabled)} disabled={oauthDisabled} onClick={() => void startOAuth()}>
+                {oauthStage === 'creating'
+                  ? 'Adding server…'
+                  : oauthStage === 'preparing'
+                    ? 'Preparing sign-in…'
+                    : `Sign in to ${preset.name}`}
+              </button>
+              {isOAuthOrToken ? (
+                <button
+                  style={{ ...btn(), color: 'var(--c-text-dim)' }}
+                  onClick={() => setShowTokenForm((v) => !v)}
+                >
+                  {showTokenForm ? 'Hide token option' : 'Or paste an API token'}
+                </button>
+              ) : null}
+              {isOAuthOnly ? (
+                <button style={{ ...btn(), color: 'var(--c-text-dim)' }} onClick={close}>
+                  Cancel
+                </button>
+              ) : null}
+            </div>
+          )}
         </div>
-      </div>
+      ) : null}
 
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <button style={accentBtn(busy)} disabled={busy} onClick={() => void submit()}>
-          {busy ? 'Connecting…' : `Connect ${preset.name}`}
-        </button>
-        <button style={{ ...btn(), color: 'var(--c-text-dim)' }} onClick={close}>
-          Cancel
-        </button>
-        <span style={{ fontSize: 11, color: 'var(--c-text-faint)' }}>
-          After connecting, you can restrict individual tools via the per-tool checkboxes.
-        </span>
-      </div>
+      {!isOAuthOnly && showTokenForm ? (
+        <>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <label style={fieldLabel}>
+              <span>
+                {preset.headerName && preset.headerName !== DEFAULT_TOKEN_HEADER ? `${preset.headerName}` : 'API key / Bearer token'}
+                {preset.tokenRequired ? '' : ' (optional)'}
+              </span>
+              <input
+                style={input}
+                type="password"
+                placeholder={preset.tokenPlaceholder ?? 'Paste token'}
+                value={draft.token}
+                onChange={(e) => setDraft((p) => ({ ...p, token: e.target.value }))}
+                aria-label="Preset token"
+                autoComplete="new-password"
+                spellCheck={false}
+              />
+            </label>
+            {!preset.oauthCapable && preset.tokenHint ? <div style={hint}>{preset.tokenHint}</div> : null}
+            <div style={hint}>
+              Sent once to Prometheus ({preset.headerName ?? DEFAULT_TOKEN_HEADER}) and kept write-only in Prometheus’s store; Beacon never stores or echoes it.
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <button style={isOAuthOrToken ? { ...btn(), cursor: busy ? 'not-allowed' : 'pointer', color: busy ? 'var(--c-text-faint)' : 'var(--c-text)' } : accentBtn(busy)} disabled={busy} onClick={() => void submitToken()}>
+              {busy ? 'Connecting…' : isOAuthOrToken ? `Connect with token` : `Connect ${preset.name}`}
+            </button>
+            <button style={{ ...btn(), color: 'var(--c-text-dim)' }} onClick={close}>
+              Cancel
+            </button>
+            <span style={{ fontSize: 11, color: 'var(--c-text-faint)' }}>
+              After connecting, you can restrict individual tools via the per-tool checkboxes.
+            </span>
+          </div>
+        </>
+      ) : null}
 
       <div style={{ fontSize: 11, color: 'var(--c-text-dim)', lineHeight: 1.4 }} role="status">
         {note}
@@ -639,6 +1074,7 @@ export function ConnectorsTab({ initial, reload }: { initial: unknown; reload: (
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<ConnectorCategory | 'all'>('all')
   const [selectedPreset, setSelectedPreset] = useState<ConnectorPreset | null>(null)
+  const [oauthOwner, setOauthOwner] = useState<string | null>(null)
 
   const [key, setKey] = useState<KeyKnowledge>(() => (Date.now() - lastKey.at < KEY_REMEMBER_MS ? lastKey.value : 'asking'))
   const [notice, setNotice] = useState(() => {
@@ -743,7 +1179,17 @@ export function ConnectorsTab({ initial, reload }: { initial: unknown; reload: (
             </div>
           ) : null}
           {servers.map((s) => (
-            <ServerCard key={s.id} s={s} onNote={onNote} note={notes[s.id]} reload={reload} canWrite={canWrite} />
+            <ServerCard
+              key={s.id}
+              s={s}
+              onNote={onNote}
+              note={notes[s.id]}
+              reload={reload}
+              canWrite={canWrite}
+              onNotice={publishNotice}
+              oauthOwner={oauthOwner}
+              onOAuthClaim={setOauthOwner}
+            />
           ))}
         </section>
       ) : null}
@@ -785,6 +1231,8 @@ export function ConnectorsTab({ initial, reload }: { initial: unknown; reload: (
               onClose={() => setSelectedPreset(null)}
               reload={reload}
               onNotice={publishNotice}
+              oauthOwner={oauthOwner}
+              onOAuthClaim={setOauthOwner}
             />
           ) : null}
 
@@ -857,7 +1305,11 @@ export function ConnectorsTab({ initial, reload }: { initial: unknown; reload: (
                                 color: 'var(--c-text-faint)'
                               }}
                             >
-                              {preset.oauthCapable ? 'remote · oauth soon' : 'remote'}
+                              {preset.authMode === 'oauth-only'
+                                ? 'remote · oauth'
+                                : preset.authMode === 'oauth-or-token'
+                                  ? 'remote · oauth / token'
+                                  : 'remote'}
                             </span>
                           </div>
                           <div style={{ fontSize: 11.5, color: 'var(--c-text-dim)', lineHeight: 1.4, marginTop: 3 }}>

@@ -10,6 +10,8 @@
 
 import {
   DEFAULT_TOKEN_HEADER,
+  isLoopbackHost,
+  MCP_SERVER_NAME_RE,
   urlServerBody,
   urlServerProblem,
   type McpServer,
@@ -18,6 +20,7 @@ import {
 import type { ServiceIconId } from './service-icons'
 
 export type ConnectorCategory = 'productivity' | 'developer' | 'data' | 'design'
+export type ConnectorAuthMode = 'oauth-only' | 'oauth-or-token' | 'token-only' | 'optional-token'
 
 export interface ConnectorCategoryMeta {
   id: ConnectorCategory
@@ -59,12 +62,15 @@ export interface ConnectorPreset {
   /** Official endpoint URL for the remote MCP server. Editable when `urlEditable` is true. */
   url: string
   urlEditable?: boolean
+  /** When true, plain `http://` is permitted ONLY for loopback hosts (127.0.0.1, localhost, ::1). */
+  loopbackOnlyHttp?: boolean
   transport: UrlTransport
+  authMode: ConnectorAuthMode
   headerName?: string
   tokenRequired: boolean
   tokenPlaceholder?: string
   tokenHint?: string
-  /** True when the remote server supports MCP OAuth 2.1 (ready for 1-click browser sign-in). */
+  /** True when the remote server supports MCP OAuth 2.1 browser sign-in. */
   oauthCapable?: boolean
   docsUrl: string
   keywords: readonly string[]
@@ -81,9 +87,9 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = [
     kind: 'url',
     url: 'https://mcp.notion.com/mcp',
     transport: 'streamable-http',
-    tokenRequired: true,
-    tokenPlaceholder: 'ntn_…',
-    tokenHint: 'Create an internal integration token in Notion Settings → Connections.',
+    authMode: 'oauth-only',
+    tokenRequired: false,
+    tokenHint: 'Notion’s hosted MCP server uses browser OAuth 2.1 sign-in.',
     oauthCapable: true,
     docsUrl: 'https://developers.notion.com/docs/mcp',
     keywords: ['notion', 'notes', 'wiki', 'docs', 'databases', 'workspace']
@@ -97,9 +103,10 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = [
     kind: 'url',
     url: 'https://mcp.linear.app/mcp',
     transport: 'streamable-http',
+    authMode: 'oauth-or-token',
     tokenRequired: true,
     tokenPlaceholder: 'lin_api_…',
-    tokenHint: 'Generate a personal API key in Linear Settings → Account → Security & Access.',
+    tokenHint: 'Sign in with Linear OAuth, or paste a personal API key from Linear Settings → Account → Security & Access.',
     oauthCapable: true,
     docsUrl: 'https://linear.app/docs/mcp',
     keywords: ['linear', 'issues', 'tasks', 'projects', 'tickets', 'sprints']
@@ -113,9 +120,9 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = [
     kind: 'url',
     url: 'https://mcp.atlassian.com/v1/mcp',
     transport: 'streamable-http',
-    tokenRequired: true,
-    tokenPlaceholder: 'Atlassian bearer token',
-    tokenHint: 'Uses Atlassian remote MCP authentication.',
+    authMode: 'oauth-only',
+    tokenRequired: false,
+    tokenHint: 'Atlassian’s hosted MCP server uses browser OAuth 2.1 sign-in.',
     oauthCapable: true,
     docsUrl: 'https://support.atlassian.com/atlassian-rovo-mcp-server/',
     keywords: ['jira', 'confluence', 'atlassian', 'tickets', 'wiki', 'tasks']
@@ -129,10 +136,12 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = [
     kind: 'url',
     url: 'http://127.0.0.1:8123/mcp_server/sse',
     urlEditable: true,
+    loopbackOnlyHttp: true,
     transport: 'sse',
+    authMode: 'token-only',
     tokenRequired: true,
     tokenPlaceholder: 'Long-Lived Access Token',
-    tokenHint: 'Enable the Model Context Protocol Server integration in Home Assistant and paste a Long-Lived Access Token. If Home Assistant runs on another machine, use https or your tailnet address.',
+    tokenHint: 'Enable the Model Context Protocol Server integration in Home Assistant and paste a Long-Lived Access Token. Plain http:// is only allowed on loopback; if Home Assistant runs on another machine, use https:// (for example via a reverse proxy or HTTPS on your tailnet).',
     docsUrl: 'https://www.home-assistant.io/integrations/mcp_server/',
     keywords: ['home', 'assistant', 'smart home', 'lights', 'iot', 'automation']
   },
@@ -147,9 +156,10 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = [
     kind: 'url',
     url: 'https://api.githubcopilot.com/mcp/',
     transport: 'streamable-http',
+    authMode: 'oauth-or-token',
     tokenRequired: true,
     tokenPlaceholder: 'github_pat_… or ghp_…',
-    tokenHint: 'Use a fine-grained Personal Access Token scoped to only the repositories you want the agent to reach.',
+    tokenHint: 'Sign in with GitHub OAuth, or use a fine-grained Personal Access Token scoped to only the repositories you want the agent to reach.',
     oauthCapable: true,
     docsUrl: 'https://github.com/github/github-mcp-server',
     keywords: ['github', 'git', 'pr', 'pull requests', 'issues', 'code', 'repos']
@@ -163,6 +173,7 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = [
     kind: 'url',
     url: 'https://mcp.context7.com/mcp',
     transport: 'streamable-http',
+    authMode: 'optional-token',
     tokenRequired: false,
     tokenPlaceholder: 'Optional API key (works without one)',
     tokenHint: 'Optional key for higher rate limits; leave blank to connect immediately.',
@@ -178,9 +189,10 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = [
     kind: 'url',
     url: 'https://bindings.mcp.cloudflare.com/mcp',
     transport: 'streamable-http',
+    authMode: 'oauth-or-token',
     tokenRequired: true,
     tokenPlaceholder: 'Cloudflare API token',
-    tokenHint: 'Scoped API token from Cloudflare Dashboard → Profile → API Tokens.',
+    tokenHint: 'Sign in with Cloudflare OAuth, or paste a scoped API token from Cloudflare Dashboard → Profile → API Tokens.',
     oauthCapable: true,
     docsUrl: 'https://github.com/cloudflare/mcp-server-cloudflare',
     keywords: ['cloudflare', 'workers', 'pages', 'dns', 'cloud', 'deploy']
@@ -194,8 +206,9 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = [
     kind: 'url',
     url: 'https://mcp.vercel.com',
     transport: 'streamable-http',
-    tokenRequired: true,
-    tokenPlaceholder: 'Vercel access token',
+    authMode: 'oauth-only',
+    tokenRequired: false,
+    tokenHint: 'Vercel’s hosted MCP server uses browser OAuth 2.1 sign-in.',
     oauthCapable: true,
     docsUrl: 'https://vercel.com/docs/mcp/vercel-mcp',
     keywords: ['vercel', 'deploy', 'hosting', 'logs', 'cloud']
@@ -209,9 +222,9 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = [
     kind: 'url',
     url: 'https://mcp.sentry.dev/mcp',
     transport: 'streamable-http',
-    tokenRequired: true,
-    tokenPlaceholder: 'sntryu_…',
-    tokenHint: 'User Auth Token from Sentry Settings → Developer Settings.',
+    authMode: 'oauth-only',
+    tokenRequired: false,
+    tokenHint: 'Sentry’s hosted MCP server uses browser OAuth 2.1 sign-in.',
     oauthCapable: true,
     docsUrl: 'https://docs.sentry.io/product/sentry-mcp/',
     keywords: ['sentry', 'errors', 'bugs', 'monitoring', 'traces', 'logs']
@@ -227,9 +240,10 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = [
     kind: 'url',
     url: 'https://mcp.supabase.com/mcp',
     transport: 'streamable-http',
+    authMode: 'oauth-or-token',
     tokenRequired: true,
     tokenPlaceholder: 'sbp_…',
-    tokenHint: 'Personal access token from Supabase Account → Access Tokens.',
+    tokenHint: 'Sign in with Supabase OAuth, or paste a personal access token from Supabase Account → Access Tokens.',
     oauthCapable: true,
     docsUrl: 'https://supabase.com/docs/guides/getting-started/mcp',
     keywords: ['supabase', 'postgres', 'database', 'auth', 'cloud']
@@ -243,6 +257,7 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = [
     kind: 'url',
     url: 'https://mcp.exa.ai/mcp',
     transport: 'streamable-http',
+    authMode: 'optional-token',
     headerName: 'x-api-key',
     tokenRequired: false,
     tokenPlaceholder: 'Optional Exa API key',
@@ -261,9 +276,9 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = [
     kind: 'url',
     url: 'https://mcp.figma.com/mcp',
     transport: 'streamable-http',
-    tokenRequired: true,
-    tokenPlaceholder: 'figd_…',
-    tokenHint: 'Personal access token from Figma Settings → Security.',
+    authMode: 'oauth-only',
+    tokenRequired: false,
+    tokenHint: 'Figma’s remote MCP server uses browser OAuth 2.1 sign-in.',
     oauthCapable: true,
     docsUrl: 'https://help.figma.com/hc/en-us/articles/32132100833559-Guide-to-the-Dev-Mode-MCP-Server',
     keywords: ['figma', 'design', 'ui', 'tokens', 'frames', 'components']
@@ -277,9 +292,10 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = [
     kind: 'url',
     url: 'https://mcp.stripe.com',
     transport: 'streamable-http',
+    authMode: 'oauth-or-token',
     tokenRequired: true,
     tokenPlaceholder: 'rk_test_… or rk_live_…',
-    tokenHint: 'Strongly prefer a Restricted API Key (rk_…) with read-only permissions.',
+    tokenHint: 'Sign in with Stripe OAuth, or use a Restricted API Key (rk_…) with read-only permissions.',
     oauthCapable: true,
     docsUrl: 'https://docs.stripe.com/mcp',
     keywords: ['stripe', 'payments', 'billing', 'invoices', 'commerce']
@@ -335,25 +351,46 @@ export function findInstalledForPreset(preset: ConnectorPreset, servers: readonl
   })
 }
 
-const SERVER_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/
-
-/** Validate a preset setup submission before any write. Returns '' when valid, else a clear message. */
-export function presetProblem(preset: ConnectorPreset, draft: PresetDraft): string {
+function presetBaseProblem(preset: ConnectorPreset, draft: PresetDraft, token: string): string {
   const name = draft.name.trim()
   if (!name) return 'Give the connector a server name.'
-  if (!SERVER_NAME_RE.test(name)) return 'Server names may only use letters, digits, hyphens, and underscores (up to 64 characters).'
+  if (!MCP_SERVER_NAME_RE.test(name)) return 'Server names may only use letters, digits, hyphens, and underscores (up to 64 characters).'
 
   const url = (preset.urlEditable ? draft.url : preset.url).trim()
-  if (preset.tokenRequired && !draft.token.trim()) {
-    return `Paste a token for ${preset.name} before connecting.`
+  if (preset.loopbackOnlyHttp) {
+    try {
+      const u = new URL(url)
+      if (u.protocol === 'http:' && !isLoopbackHost(u.hostname)) {
+        return `Use https:// for ${preset.name} on another machine. Plain http:// is only allowed for loopback (127.0.0.1 or localhost).`
+      }
+    } catch {
+      /* urlServerProblem below reports the malformed address */
+    }
   }
   return urlServerProblem({
     name,
     url,
     transport: preset.transport,
-    token: draft.token,
+    token,
     headerName: preset.headerName ?? DEFAULT_TOKEN_HEADER
   })
+}
+
+/** Validate a preset token/direct setup submission before any write. Returns '' when valid, else a clear message. */
+export function presetProblem(preset: ConnectorPreset, draft: PresetDraft): string {
+  if (preset.authMode === 'oauth-only') {
+    return presetBaseProblem(preset, draft, '')
+  }
+  if (preset.tokenRequired && !draft.token.trim()) {
+    return `Paste a token for ${preset.name} before connecting.`
+  }
+  return presetBaseProblem(preset, draft, draft.token)
+}
+
+/** Validate a preset before starting browser OAuth sign-in (name + URL only; no static token required). */
+export function presetOAuthProblem(preset: ConnectorPreset, draft: PresetDraft): string {
+  if (!preset.oauthCapable) return `${preset.name} does not support browser OAuth sign-in.`
+  return presetBaseProblem(preset, draft, '')
 }
 
 /** Build the exact `POST /api/mcp/servers` body for a remote preset. Secrets go strictly in `headers`. */
@@ -364,7 +401,20 @@ export function presetServerBody(preset: ConnectorPreset, draft: PresetDraft): R
     name,
     url,
     transport: preset.transport,
-    token: draft.token,
+    token: preset.authMode === 'oauth-only' ? '' : draft.token,
+    headerName: preset.headerName ?? DEFAULT_TOKEN_HEADER
+  })
+}
+
+/** Build the URL-only `POST /api/mcp/servers` body before launching browser OAuth sign-in (never carries a token). */
+export function presetOAuthServerBody(preset: ConnectorPreset, draft: PresetDraft): Record<string, unknown> {
+  const name = draft.name.trim()
+  const url = (preset.urlEditable ? draft.url : preset.url).trim()
+  return urlServerBody({
+    name,
+    url,
+    transport: preset.transport,
+    token: '',
     headerName: preset.headerName ?? DEFAULT_TOKEN_HEADER
   })
 }

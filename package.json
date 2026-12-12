@@ -173,6 +173,7 @@
     "smoke:screenshot": "ELECTRON_RUN_AS_NODE=1 electron out/main/screenshot-smoke.js",
     "smoke:deeplink": "ELECTRON_RUN_AS_NODE=1 electron out/main/deeplink-smoke.js",
     "smoke:connectors": "ELECTRON_RUN_AS_NODE=1 electron out/main/connectors-smoke.js",
+    "smoke:mcp-oauth": "ELECTRON_RUN_AS_NODE=1 electron out/main/mcp-oauth-smoke.js",
     "smoke:unlisted-session": "ELECTRON_RUN_AS_NODE=1 electron out/main/unlisted-session-smoke.js",
     "smoke:purge": "ELECTRON_RUN_AS_NODE=1 electron out/main/purge-smoke.js",
     "smoke:socket-log": "ELECTRON_RUN_AS_NODE=1 electron out/main/socket-log-smoke.js",
