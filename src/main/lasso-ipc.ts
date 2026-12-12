@@ -33,6 +33,7 @@ import {
   type LassoCopyReplyResult,
   type LassoDestination,
   type LassoDisplayFrame,
+  type LassoGuardCheckResult,
   type LassoHandoff,
   type LassoPrefs,
   type LassoPrefsSnapshot,
@@ -77,6 +78,7 @@ export interface LassoController {
   start: (opts?: LassoStartOptions) => Promise<{ ok: boolean; error?: string }>
   getPrefs: () => LassoPrefsSnapshot
   setPinTrayIcon: (pinned: boolean) => LassoPrefsSnapshot
+  checkHostedCaptureAllowed: () => Promise<LassoGuardCheckResult>
   refreshShortcut: () => boolean
   dispose: () => void
 }
@@ -168,8 +170,17 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
   let overlayWindow: BrowserWindow | null = null
   let active: ActiveLassoSession | null = null
   let busy = false
+  let committing = false
   let registeredAccel = ''
   let prefs: LassoPrefs = parseLassoPrefs(deps.getSetting(LASSO_SETTINGS_KEY))
+
+  async function checkHostedCaptureAllowed(): Promise<LassoGuardCheckResult> {
+    const destination = deps.getActiveDestination
+      ? await deps.getActiveDestination().catch(() => classifyLassoDestination(null))
+      : classifyLassoDestination(null)
+    const blocked = lassoHostedBlockedReason(destination, prefs.allowHostedCaptures)
+    return blocked ? { allowed: false, destination, error: blocked } : { allowed: true, destination }
+  }
 
   function isLassoSender(sender: WebContents): boolean {
     return overlayWindow !== null && !overlayWindow.isDestroyed() && sender.id === overlayWindow.webContents.id
@@ -374,6 +385,7 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
 
   handleFromShell(IPC.LASSO_COMMIT, async (e, req: LassoCommitRequest): Promise<LassoCommitResult> => {
     if (!isLassoSender(e.sender)) return { ok: false, error: 'only the Screen Lasso overlay can commit a selection' }
+    if (committing) return { ok: false, error: 'capture commit already in progress' }
     const session = active
     if (!session || !req || req.frameId !== session.frameId) {
       clearSessionAndClose()
@@ -383,105 +395,112 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
       return { ok: false, error: 'selection too small' }
     }
 
-    if (req.action === 'record') {
+    committing = true
+    try {
+      if (req.action === 'record') {
+        const displayBounds = { ...session.display.bounds }
+        clearSessionAndClose()
+        if (!deps.startSkillRecording) {
+          return { ok: false, error: 'skill recording is not available' }
+        }
+        const res = await deps.startSkillRecording(displayBounds, req.rect)
+        return res.ok ? { ok: true } : { ok: false, error: res.error ?? 'could not start recording' }
+      }
+
+      // Hosted-model hard gate: BEFORE cropping or dismissing the overlay, verify the connected
+      // daemon's active model (fail-closed on probe errors) when this action would send a
+      // screenshot to a model (handoff). Copy and Save stay local and never send pixels.
+      let handoffDestination: LassoDestination | undefined
+      if (req.action === 'handoff') {
+        const guard = await checkHostedCaptureAllowed()
+        // Re-check session after await so Esc / cancel during probe aborts cleanly (no silent send).
+        if (active !== session) {
+          return { ok: false, error: 'capture session expired' }
+        }
+        handoffDestination = guard.destination
+        if (!guard.allowed) {
+          return { ok: false, error: guard.error ?? 'screen captures to hosted models are blocked' }
+        }
+      }
+
+      const cropBox = logicalToPhysicalCrop(
+        req.rect,
+        session.display.bounds.width,
+        session.display.bounds.height,
+        session.imageWidth,
+        session.imageHeight
+      )
+      if (cropBox.width < 2 || cropBox.height < 2) {
+        return { ok: false, error: 'selection crop is empty' }
+      }
+
+      const cropped = session.image.crop(cropBox)
       const displayBounds = { ...session.display.bounds }
+      const workArea = { ...session.display.workArea }
+      // Dismiss overlay and release full-display NativeImage immediately.
       clearSessionAndClose()
-      if (!deps.startSkillRecording) {
-        return { ok: false, error: 'skill recording is not available' }
+
+      if (req.action === 'copy') {
+        const png = cropped.toPNG()
+        await clipboard.write([
+          new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })
+        ])
+        if (prefs.notifyOnCopy) {
+          const label = typeof req.windowLabel === 'string' && req.windowLabel.trim() ? req.windowLabel.trim().slice(0, 48) : ''
+          showLassoNotice(label ? `Copied ${label}` : 'Screenshot copied', 'Ready to paste (⌘V)')
+        }
+        return { ok: true }
       }
-      const res = await deps.startSkillRecording(displayBounds, req.rect)
-      return res.ok ? { ok: true } : { ok: false, error: res.error ?? 'could not start recording' }
-    }
 
-    // Hosted-model hard gate: BEFORE cropping or dismissing the overlay, verify the connected
-    // daemon's active model when this action would send a screenshot to a model (handoff).
-    // Copy and Save stay local and never send pixels to any model.
-    let handoffDestination: LassoDestination | undefined
-    if (req.action === 'handoff') {
-      handoffDestination = deps.getActiveDestination
-        ? await deps.getActiveDestination().catch(() => session.destination)
-        : session.destination
-      const blocked = lassoHostedBlockedReason(handoffDestination, prefs.allowHostedCaptures)
-      if (blocked) {
-        return { ok: false, error: blocked }
+      if (req.action === 'save') {
+        const defaultName = screenshotFilename(Date.now(), 'image/png')
+        const { canceled, filePath } = await dialog.showSaveDialog({
+          title: 'Save Screen Selection',
+          defaultPath: join(homedir(), 'Desktop', defaultName),
+          filters: [{ name: 'PNG Image', extensions: ['png'] }]
+        })
+        if (canceled || !filePath) return { ok: true }
+        await writeFile(filePath, cropped.toPNG(), { mode: 0o600 })
+        return { ok: true, savedPath: filePath }
       }
-    }
 
-    const cropBox = logicalToPhysicalCrop(
-      req.rect,
-      session.display.bounds.width,
-      session.display.bounds.height,
-      session.imageWidth,
-      session.imageHeight
-    )
-    if (cropBox.width < 2 || cropBox.height < 2) {
-      return { ok: false, error: 'selection crop is empty' }
-    }
+      // Handoff to QuickCapture (visible near the selection, or background silent-copy).
+      const wire = fitToWire(cropped)
+      if (!wire.ok) return { ok: false, error: wire.error }
+      const handoffMode: 'chat' | 'act' = req.mode === 'act' ? 'act' : 'chat'
+      // Hard invariant: Box-to-Act NEVER auto-executes from a box drag. The operator always
+      // reviews Goal + Text + Target App and then approves each action through SecurityGate.
+      const autoSend = handoffMode === 'act' ? false : req.autoSend === true
+      const delivery: LassoReplyDelivery =
+        handoffMode === 'act' || !autoSend
+          ? 'quick-capture'
+          : isAllowedLassoDelivery(req.delivery)
+            ? req.delivery
+            : prefs.defaultDelivery
 
-    const cropped = session.image.crop(cropBox)
-    const displayBounds = { ...session.display.bounds }
-    const workArea = { ...session.display.workArea }
-    // Dismiss overlay and release full-display NativeImage immediately.
-    clearSessionAndClose()
-
-    if (req.action === 'copy') {
-      const png = cropped.toPNG()
-      await clipboard.write([
-        new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })
-      ])
-      if (prefs.notifyOnCopy) {
-        const label = typeof req.windowLabel === 'string' && req.windowLabel.trim() ? req.windowLabel.trim().slice(0, 48) : ''
-        showLassoNotice(label ? `Copied ${label}` : 'Screenshot copied', 'Ready to paste (⌘V)')
+      const handoff: LassoHandoff = {
+        id: randomUUID(),
+        base64: wire.base64,
+        mimeType: wire.mimeType,
+        width: wire.width,
+        height: wire.height,
+        filename: screenshotFilename(Date.now(), wire.mimeType),
+        prompt: formatLassoPrompt(req.prompt),
+        autoSend,
+        label: (req.label || (handoffMode === 'act' ? 'Act' : 'Ask')).slice(0, 32),
+        mode: handoffMode,
+        region: { ...req.rect },
+        skillName: typeof req.skillName === 'string' && req.skillName.trim() ? req.skillName.trim().slice(0, 80) : undefined,
+        delivery,
+        notifyOnCopy: prefs.notifyOnCopy,
+        destination: handoffDestination ?? session.destination
       }
+      const pos = placeQuickCaptureNear(displayBounds, req.rect, QUICK_CAPTURE_W, QUICK_CAPTURE_H, workArea)
+      deps.deliverToQuickCapture(handoff, pos)
       return { ok: true }
+    } finally {
+      committing = false
     }
-
-    if (req.action === 'save') {
-      const defaultName = screenshotFilename(Date.now(), 'image/png')
-      const { canceled, filePath } = await dialog.showSaveDialog({
-        title: 'Save Screen Selection',
-        defaultPath: join(homedir(), 'Desktop', defaultName),
-        filters: [{ name: 'PNG Image', extensions: ['png'] }]
-      })
-      if (canceled || !filePath) return { ok: true }
-      await writeFile(filePath, cropped.toPNG(), { mode: 0o600 })
-      return { ok: true, savedPath: filePath }
-    }
-
-    // Handoff to QuickCapture (visible near the selection, or background silent-copy).
-    const wire = fitToWire(cropped)
-    if (!wire.ok) return { ok: false, error: wire.error }
-    const handoffMode: 'chat' | 'act' = req.mode === 'act' ? 'act' : 'chat'
-    // Hard invariant: Box-to-Act NEVER auto-executes from a box drag. The operator always
-    // reviews Goal + Text + Target App and then approves each action through SecurityGate.
-    const autoSend = handoffMode === 'act' ? false : req.autoSend === true
-    const delivery: LassoReplyDelivery =
-      handoffMode === 'act' || !autoSend
-        ? 'quick-capture'
-        : isAllowedLassoDelivery(req.delivery)
-          ? req.delivery
-          : prefs.defaultDelivery
-
-    const handoff: LassoHandoff = {
-      id: randomUUID(),
-      base64: wire.base64,
-      mimeType: wire.mimeType,
-      width: wire.width,
-      height: wire.height,
-      filename: screenshotFilename(Date.now(), wire.mimeType),
-      prompt: formatLassoPrompt(req.prompt),
-      autoSend,
-      label: (req.label || (handoffMode === 'act' ? 'Act' : 'Ask')).slice(0, 32),
-      mode: handoffMode,
-      region: { ...req.rect },
-      skillName: typeof req.skillName === 'string' && req.skillName.trim() ? req.skillName.trim().slice(0, 80) : undefined,
-      delivery,
-      notifyOnCopy: prefs.notifyOnCopy,
-      destination: handoffDestination ?? session.destination
-    }
-    const pos = placeQuickCaptureNear(displayBounds, req.rect, QUICK_CAPTURE_W, QUICK_CAPTURE_H, workArea)
-    deps.deliverToQuickCapture(handoff, pos)
-    return { ok: true }
   })
 
   handleFromShell(IPC.LASSO_PREFS_GET, (): LassoPrefsSnapshot => snapshot())
@@ -494,7 +513,9 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
     return snapshot()
   })
 
-  handleFromShell(IPC.LASSO_COPY_REPLY, (_e, req: LassoCopyReplyRequest): LassoCopyReplyResult => {
+  handleFromShell(IPC.LASSO_GUARD_CHECK, async (): Promise<LassoGuardCheckResult> => checkHostedCaptureAllowed())
+
+  handleFromShell(IPC.LASSO_COPY_REPLY, async (_e, req: LassoCopyReplyRequest): Promise<LassoCopyReplyResult> => {
     if (!req || typeof req !== 'object') return { ok: false, error: 'invalid request' }
     const label = typeof req.label === 'string' && req.label.trim() ? req.label.trim().slice(0, 40) : 'Screen Lasso'
     const sessionId = typeof req.sessionId === 'string' && req.sessionId.trim() ? req.sessionId.trim() : undefined
@@ -508,7 +529,7 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
 
     const text = typeof req.text === 'string' ? req.text.trim() : ''
     if (!text) return { ok: false, error: 'empty reply' }
-    clipboard.writeText(text)
+    await clipboard.writeText(text)
     if (req.notify !== false && prefs.notifyOnCopy) {
       const preview = text.replace(/\s+/g, ' ').slice(0, 96)
       const suffix = text.length > 96 ? '…' : ''
@@ -520,6 +541,7 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
   return {
     start,
     getPrefs: snapshot,
+    checkHostedCaptureAllowed,
     setPinTrayIcon: (pinned: boolean): LassoPrefsSnapshot => {
       prefs = parseLassoPrefs({ ...prefs, pinTrayIcon: pinned })
       deps.setSetting(LASSO_SETTINGS_KEY, prefs)

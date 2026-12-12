@@ -193,7 +193,7 @@ import { installContextMenu } from './context-menu'
 import { registerLassoHandlers, type LassoController } from './lasso-ipc'
 import { registerSkillRecordHandlers, type SkillRecorder } from './skill-record-ipc'
 import { isLoopbackApiBase } from '@shared/skill-record'
-import { classifyLassoDestination, type LassoDestination, type LassoHandoff } from '@shared/lasso'
+import { classifyLassoDestination, lassoHostedBlockedReason, type LassoDestination, type LassoHandoff } from '@shared/lasso'
 import { badgeCount, displayedBadgeCount } from '@shared/badge'
 import { applyPins, askHelloOverTls, installPinning, isConnectionMismatch, onPinMismatch, pinnedFetch } from './tls-pin'
 import { pinnedEdit } from '@shared/pinned-edit'
@@ -2913,6 +2913,54 @@ app.whenReady().then(() => {
     return h
   })
 
+  const resolveActiveModelDestination = async (): Promise<LassoDestination> => {
+    if (!connection) return classifyLassoDestination(null)
+    try {
+      const res = (await connection.getDaemon('/api/model')) as {
+        running?: { provider?: unknown; model?: unknown; kind?: unknown }
+      } | null
+      if (res?.running && typeof res.running === 'object') {
+        return classifyLassoDestination(res.running)
+      }
+    } catch {
+      // Older daemons (< #737) may not expose /api/model; fall back to /api/status.
+    }
+    try {
+      const st = (await connection.getDaemon('/api/status')) as {
+        provider?: unknown
+        model?: unknown
+        kind?: unknown
+      } | null
+      if (st && typeof st === 'object') {
+        return classifyLassoDestination(st)
+      }
+    } catch {
+      // Fail closed when active model cannot be verified.
+    }
+    return classifyLassoDestination(null)
+  }
+
+  const checkVideoHostedGuard = async (): Promise<{ allowed: boolean; error?: string }> => {
+    const allowHosted = lassoController?.getPrefs().prefs.allowHostedCaptures === true
+    let dest: LassoDestination | null = null
+    if (connection) {
+      try {
+        const cfg = (await connection.getDaemon('/api/config')) as {
+          learning?: { video_ingest?: { vision_model?: { provider?: unknown; model?: unknown; kind?: unknown } } }
+        } | null
+        const vm = cfg?.learning?.video_ingest?.vision_model
+        if (vm && typeof vm === 'object' && (vm.provider || vm.model)) {
+          dest = classifyLassoDestination(vm)
+        }
+      } catch {
+        // Fall through to active model check (which itself fails closed).
+      }
+    }
+    const resolved = dest ?? (await resolveActiveModelDestination())
+    const blocked = lassoHostedBlockedReason(resolved, allowHosted)
+    return blocked ? { allowed: false, error: blocked } : { allowed: true }
+  }
+
   skillRecorder = registerSkillRecordHandlers({
     writeDaemon: async (path, body) => {
       const conn = connection
@@ -2935,6 +2983,7 @@ app.whenReady().then(() => {
         revealRecordingOnStop: p?.revealRecordingOnStop !== false
       }
     },
+    checkVideoHostedGuard,
     broadcast,
     onStateChanged: () => {
       updateTray()
@@ -2978,32 +3027,7 @@ app.whenReady().then(() => {
       updateTray()
       syncLassoTray()
     },
-    getActiveDestination: async (): Promise<LassoDestination> => {
-      if (!connection) return classifyLassoDestination(null)
-      try {
-        const res = (await connection.getDaemon('/api/model')) as {
-          running?: { provider?: unknown; model?: unknown; kind?: unknown }
-        } | null
-        if (res?.running && typeof res.running === 'object') {
-          return classifyLassoDestination(res.running)
-        }
-      } catch {
-        // Older daemons (< #737) may not expose /api/model; fall back to /api/status.
-      }
-      try {
-        const st = (await connection.getDaemon('/api/status')) as {
-          provider?: unknown
-          model?: unknown
-          kind?: unknown
-        } | null
-        if (st && typeof st === 'object') {
-          return classifyLassoDestination(st)
-        }
-      } catch {
-        // Fail closed when active model cannot be verified.
-      }
-      return classifyLassoDestination(null)
-    }
+    getActiveDestination: resolveActiveModelDestination
   })
 
   createTray()

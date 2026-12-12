@@ -106,6 +106,7 @@ export const IPC = {
   LASSO_PREFS_GET: 'lasso:prefs:get', // renderer -> main: canonical LassoPrefs + live shortcut status
   LASSO_PREFS_SET: 'lasso:prefs:set', // renderer -> main: persist LassoPrefs + refresh global shortcut live
   LASSO_COPY_REPLY: 'lasso:copy-reply', // #capture -> main: write finished Lasso reply to clipboard & notify
+  LASSO_GUARD_CHECK: 'lasso:guard-check', // #capture -> main: live fail-closed hosted-model check before upload
   // Skill Recording (Phase 2, @shared/skill-record): region screen recording or video import
   // routed through Prometheus POST /api/learning/video-ingest → drafts in SkillsPanel.
   SKILL_RECORD_STATE: 'skill-record:state', // renderer -> main: current recording/ingest state
@@ -1256,6 +1257,7 @@ export interface BeaconBridge {
     getPrefs(): Promise<import('./lasso').LassoPrefsSnapshot>
     setPrefs(prefs: import('./lasso').LassoPrefs): Promise<import('./lasso').LassoPrefsSnapshot>
     copyReply(req: import('./lasso').LassoCopyReplyRequest): Promise<import('./lasso').LassoCopyReplyResult>
+    checkHostedGuard(): Promise<import('./lasso').LassoGuardCheckResult>
   }
   /** Skill Recording (Phase 2, @shared/skill-record): region video recording & video import. */
   skillRecord: {

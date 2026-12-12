@@ -249,6 +249,11 @@ check(ipcSrc.includes('IPC.LASSO_COPY_REPLY'), 'main registers shell-gated LASSO
 check(ipcSrc.includes('mode: 0o600'), 'saved PNG files use 0600 permissions')
 check(ipcSrc.includes("handoffMode === 'act' ? false"), 'Box-to-Act NEVER auto-sends from a box drag')
 check(ipcSrc.includes('lassoHostedBlockedReason(') && ipcSrc.includes('getActiveDestination'), 'lasso-ipc enforces hosted-model hard gate in main before handoff')
+check(ipcSrc.includes('if (committing)') && ipcSrc.includes('if (active !== session)'), 'lasso-ipc guards against double-commit and cancel-during-probe race')
+check(ipcSrc.includes('.catch(() => classifyLassoDestination(null))'), 'lasso-ipc fails closed on active destination probe errors')
+check(ipcSrc.includes('IPC.LASSO_GUARD_CHECK') && ipcSrc.includes('await clipboard.writeText(text)'), 'lasso-ipc exposes LASSO_GUARD_CHECK and awaits async clipboard.writeText')
+check(!isUsableSelection({ x: Number.NaN, y: 0, width: 100, height: 100 }), 'isUsableSelection rejects NaN coordinates')
+check(!isUsableSelection({ x: 0, y: 0, width: Number.POSITIVE_INFINITY, height: 100 }), 'isUsableSelection rejects Infinity dimensions')
 
 const chromeSrc = readFileSync(resolve('src/renderer/src/components/AppChrome.tsx'), 'utf8')
 check(chromeSrc.includes('app-chrome-lasso') && chromeSrc.includes('lasso.start()'), 'AppChrome top title bar exposes the Screen Lasso button')
@@ -272,5 +277,6 @@ check(qcSrc.includes('computerTaskStartBody('), 'QuickCapture Act path builds ta
 check(qcSrc.includes('startFormError('), 'QuickCapture Act path validates goal via @shared/computer-door')
 check(qcSrc.includes('pickerRows(') && qcSrc.includes('isNeedsApp('), 'QuickCapture Act path uses computer-door picker & needs_app flow')
 check(qcSrc.includes('b.lasso') && qcSrc.includes('copyReply('), 'QuickCapture delivers silent-copy replies via main clipboard IPC')
+check(qcSrc.includes('checkHostedGuard(') && qcSrc.includes('targetReadyPromiseRef'), 'QuickCapture re-verifies hosted-model guard before upload and serializes cold-start target load')
 
 console.log('lasso-smoke: PASS')

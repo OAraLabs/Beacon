@@ -190,6 +190,8 @@ export function QuickCapture() {
   const sendingRef = useRef(sending)
   const seenHandoffIds = useRef<Set<string>>(new Set())
   const replyTextRef = useRef('')
+  const stagedFromLassoRef = useRef(false)
+  const targetReadyPromiseRef = useRef<Promise<void>>(Promise.resolve())
   const activeAutoCopyRef = useRef<{ label: string; delivery: LassoReplyDelivery; notifyOnCopy: boolean } | null>(null)
   useEffect(() => {
     targetRef.current = target
@@ -206,9 +208,15 @@ export function QuickCapture() {
       void b.sessions.list().then(setSessions).catch(() => undefined)
       inputRef.current?.focus()
     }
-    void b.settings
+    targetReadyPromiseRef.current = b.settings
       .get(CAPTURE_TARGET_KEY)
-      .then((v) => setTarget(storedCaptureTarget(v)))
+      .then((v) => {
+        // Never overwrite target if a send already started on a resolved target.
+        if (sendingRef.current) return
+        const stored = storedCaptureTarget(v)
+        targetRef.current = stored
+        setTarget(stored)
+      })
       .catch(() => undefined)
     load()
     window.addEventListener('focus', load)
@@ -338,7 +346,7 @@ export function QuickCapture() {
       })
   }
 
-  const sendPayload = async (rawText: string, staged: PendingFile[]): Promise<void> => {
+  const sendPayload = async (rawText: string, staged: PendingFile[], fromLasso = stagedFromLassoRef.current): Promise<void> => {
     if (!captureCanSend(rawText, staged.length, sendingRef.current)) return
     const b = window.beacon
     if (!b) return
@@ -348,6 +356,28 @@ export function QuickCapture() {
     setNote('')
     setCopiedReply(false)
     try {
+      // Wait for initial stored target load before reading targetRef on cold-start auto-send.
+      await targetReadyPromiseRef.current
+
+      // Re-verify hosted-model guard right before uploading a Lasso-staged screenshot so
+      // switching Prometheus profiles or disabling allowHostedCaptures cannot bypass the guard.
+      if (staged.length > 0 && fromLasso) {
+        const guard = await b.lasso.checkHostedGuard().catch(() => null)
+        if (guard?.destination) setLassoDest(guard.destination)
+        if (!guard || !guard.allowed) {
+          const msg =
+            guard?.error ??
+            'Sending screen captures to hosted models is disabled. Enable it in Settings → Screen Lasso.'
+          setNote(msg)
+          const pending = activeAutoCopyRef.current
+          if (pending?.delivery === 'silent-copy') {
+            activeAutoCopyRef.current = null
+            void b.lasso.copyReply({ text: '', label: pending.label, notify: pending.notifyOnCopy, error: msg }).catch(() => undefined)
+          }
+          return
+        }
+      }
+
       let sessionId = targetRef.current
       if (sessionId === CAPTURE_NEW_TARGET) {
         // Declares its gateway, as the main window's New chat does (@shared/session-sources).
@@ -374,6 +404,8 @@ export function QuickCapture() {
       setDraft('')
       setFiles([])
       setPicker(null)
+      stagedFromLassoRef.current = false
+      if (!fromLasso) setLassoDest(null)
       void b.settings.set(CAPTURE_TARGET_KEY, sessionId).catch(() => undefined)
       try {
         if (staged.length > 0) await sendUploads((req) => b.chat.upload(req), sessionId, staged, text)
@@ -383,6 +415,7 @@ export function QuickCapture() {
           if (res.status === 'not-connected') throw new Error('not connected')
           if (res.error) throw new Error(res.error)
         }
+        if (fromLasso) setLassoDest(null)
       } catch (err) {
         // Put back what did NOT go: files already sent are not offered again (a retry would send
         // them twice), and whatever was typed or attached while this was going out is kept.
@@ -390,6 +423,7 @@ export function QuickCapture() {
         setStreaming(false)
         setDraft((cur) => restoreAfterFailedSend(text, staged, sent, { draft: cur, files: [] }).draft)
         setFiles((cur) => restoreAfterFailedSend(text, staged, sent, { draft: '', files: cur }).files)
+        if (fromLasso && sent < staged.length) stagedFromLassoRef.current = true
         const why = err instanceof Error ? err.message : String(err)
         const msg = sent > 0 ? `${sent} of ${staged.length} files went, then: ${why}. The rest are back in the box.` : `Not sent: ${why}`
         setNote(msg)
@@ -417,6 +451,7 @@ export function QuickCapture() {
       if (!h || seenHandoffIds.current.has(h.id)) return
       seenHandoffIds.current.add(h.id)
       const shot = stagedScreenshot(h.base64, h.mimeType, h.filename)
+      stagedFromLassoRef.current = true
       setPicker(null)
       setNote('')
       setCopiedReply(false)
@@ -447,7 +482,7 @@ export function QuickCapture() {
             : null
         setDraft(h.prompt)
         setFiles([shot])
-        void sendPayload(h.prompt, [shot])
+        void sendPayload(h.prompt, [shot], true)
       } else {
         activeAutoCopyRef.current = null
         replyTextRef.current = ''
@@ -459,7 +494,8 @@ export function QuickCapture() {
       }
     }
     const off = b.capture.onHandoff(applyHandoff)
-    void b.capture.pendingHandoff().then(applyHandoff).catch(() => undefined)
+    // Wait for initial target session load before draining cold-start pending handoff.
+    void targetReadyPromiseRef.current.then(() => b.capture.pendingHandoff()).then(applyHandoff).catch(() => undefined)
     return off
   }, [])
 
@@ -475,6 +511,18 @@ export function QuickCapture() {
     setNote('')
     setActRefusal(null)
     try {
+      await targetReadyPromiseRef.current
+      if (files.length > 0 && stagedFromLassoRef.current) {
+        const guard = await b.lasso.checkHostedGuard().catch(() => null)
+        if (guard?.destination) setLassoDest(guard.destination)
+        if (!guard || !guard.allowed) {
+          setNote(
+            guard?.error ??
+              'Sending screen captures to hosted models is disabled. Enable it in Settings → Screen Lasso.'
+          )
+          return
+        }
+      }
       let sessionId = targetRef.current
       if (sessionId === CAPTURE_NEW_TARGET) {
         const res = (await b.daemon.write('/api/sessions', { gateway: BEACON_GATEWAY }, 'POST').catch(() => null)) as {
@@ -497,6 +545,8 @@ export function QuickCapture() {
       }
       const res = await b.computer.startTask(computerTaskStartBody(actForm, sessionId))
       if (res.ok) {
+        stagedFromLassoRef.current = false
+        setLassoDest(null)
         setFiles([])
         setActMode(false)
         setActForm(EMPTY_START_FORM)
@@ -672,7 +722,16 @@ export function QuickCapture() {
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.name}</span>
               <button
                 aria-label={`Remove ${f.name}`}
-                onClick={() => setFiles((prev) => prev.filter((_, j) => j !== i))}
+                onClick={() =>
+                  setFiles((prev) => {
+                    const next = prev.filter((_, j) => j !== i)
+                    if (next.length === 0) {
+                      stagedFromLassoRef.current = false
+                      setLassoDest(null)
+                    }
+                    return next
+                  })
+                }
                 style={{ background: 'transparent', border: 'none', color: 'var(--c-text-dim)', cursor: 'pointer', padding: 0, font: 'inherit', lineHeight: 1 }}
               >
                 ×

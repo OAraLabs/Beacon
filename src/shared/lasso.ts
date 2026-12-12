@@ -285,6 +285,12 @@ export interface LassoCopyReplyResult {
   error?: string
 }
 
+export interface LassoGuardCheckResult {
+  allowed: boolean
+  destination: LassoDestination
+  error?: string
+}
+
 /** Concise default presets (3 pinned + 1 in deck overflow, plus Act/Record/Copy on the bar). */
 export const DEFAULT_LASSO_PRESETS: readonly LassoPreset[] = [
   {
@@ -693,7 +699,16 @@ export function normalizeRect(x1: number, y1: number, x2: number, y2: number, ma
 }
 
 export function isUsableSelection(rect: LassoRect | null): boolean {
-  return rect !== null && rect.width >= LASSO_MIN_SIDE_PX && rect.height >= LASSO_MIN_SIDE_PX
+  if (!rect) return false
+  if (
+    !Number.isFinite(rect.x) ||
+    !Number.isFinite(rect.y) ||
+    !Number.isFinite(rect.width) ||
+    !Number.isFinite(rect.height)
+  ) {
+    return false
+  }
+  return rect.width >= LASSO_MIN_SIDE_PX && rect.height >= LASSO_MIN_SIDE_PX
 }
 
 export type LassoDragHandle = 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se' | 'move'

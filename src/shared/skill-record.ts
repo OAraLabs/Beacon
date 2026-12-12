@@ -4,6 +4,8 @@
 import type { LassoBounds, LassoRect } from './lasso'
 
 export const SKILL_RECORD_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
+/** Client-side cap matching Prometheus /api/learning/video-ingest/upload (150 MiB). */
+export const SKILL_RECORD_UPLOAD_MAX_BYTES = 150 * 1024 * 1024
 export const RECORD_PILL_W = 312
 export const RECORD_PILL_H = 44
 export const SKILL_RECORD_COUNTDOWN_START = 3

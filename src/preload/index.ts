@@ -308,7 +308,8 @@ const api: BeaconBridge = {
     openSettings: () => ipcRenderer.send(IPC.LASSO_OPEN_SETTINGS),
     getPrefs: () => ipcRenderer.invoke(IPC.LASSO_PREFS_GET),
     setPrefs: (prefs) => ipcRenderer.invoke(IPC.LASSO_PREFS_SET, prefs),
-    copyReply: (req) => ipcRenderer.invoke(IPC.LASSO_COPY_REPLY, req)
+    copyReply: (req) => ipcRenderer.invoke(IPC.LASSO_COPY_REPLY, req),
+    checkHostedGuard: () => ipcRenderer.invoke(IPC.LASSO_GUARD_CHECK)
   },
   skillRecord: {
     state: () => ipcRenderer.invoke(IPC.SKILL_RECORD_STATE),

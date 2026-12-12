@@ -115,8 +115,13 @@ check(ipcSrc.includes('0o700') && ipcSrc.includes('0o600'), 'recordings director
 check(ipcSrc.includes('CACHEDIR.TAG') && ipcSrc.includes('.nobackup') && ipcSrc.includes('.no-upload'), 'writes backup-exclusion and no-upload markers')
 check(ipcSrc.includes('adoptShellWindow(win)') && ipcSrc.includes("setWindowOpenHandler(() => ({ action: 'deny' }))"), 'floating recording pill window is adopted and denies window.open')
 check(ipcSrc.includes('sandbox: true') && ipcSrc.includes('contextIsolation: true') && ipcSrc.includes('nodeIntegration: false'), 'floating recording pill runs sandboxed with contextIsolation')
-check(ipcSrc.includes('isConfinedRecordingPath(') && ipcSrc.includes('shell.showItemInFolder('), 'reveals saved recordings strictly inside RECORDINGS_ROOT')
+check(ipcSrc.includes('isConfinedRecordingPath(') && ipcSrc.includes('resolveConfinedRecordingPath(') && ipcSrc.includes('lstat(') && ipcSrc.includes('realpath('), 'reveals saved recordings strictly inside RECORDINGS_ROOT with symlink & cross-platform dirname checks')
+check(ipcSrc.includes('SKILL_RECORD_UPLOAD_MAX_BYTES') && ipcSrc.includes('checkVideoHostedGuard'), 'skill-record-ipc enforces client-side 150 MiB upload ceiling before readFile and checks hosted-model guard')
+check(ipcSrc.includes('if (stopping)') && ipcSrc.includes('unlinkSync(pendingFile)'), 'skill-record-ipc prevents double-stop clobbering and cleans up unfinalized recordings on quit')
 check(ipcSrc.includes('uploadDaemonVideo') && ipcSrc.includes('onDaemonSignal'), 'skill-record-ipc wires remote multipart upload fallback and live WS signal listener')
+
+const restSrc = readFileSync(resolve('src/main/connection/rest.ts'), 'utf8')
+check(restSrc.includes('bytes.byteLength > SKILL_RECORD_UPLOAD_MAX_BYTES'), 'RestClient.uploadVideoIngest enforces client-side 150 MiB ceiling')
 
 const mainSrc = readFileSync(resolve('src/main/index.ts'), 'utf8')
 check(mainSrc.includes('skillRecorder?.onDaemonSignal(') && mainSrc.includes('uploadVideoIngest('), 'main index wires gatewayEvent -> skillRecorder.onDaemonSignal and uploadVideoIngest')

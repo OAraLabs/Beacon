@@ -1,8 +1,9 @@
 import { BrowserWindow, Notification, dialog, screen, shell } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { chmod, mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises'
+import { unlinkSync } from 'node:fs'
+import { chmod, lstat, mkdir, readFile, readdir, realpath, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, join, resolve as resolvePath } from 'node:path'
+import { basename, dirname, join, resolve as resolvePath } from 'node:path'
 import { IPC } from '@shared/ipc'
 import type { LassoBounds, LassoRect } from '@shared/lasso'
 import {
@@ -12,6 +13,7 @@ import {
   RECORD_PILL_H,
   RECORD_PILL_W,
   SKILL_RECORD_MAX_AGE_MS,
+  SKILL_RECORD_UPLOAD_MAX_BYTES,
   buildScreencaptureRegionArgs,
   extractSkillRecordSignal,
   formatIngestStatusMessage,
@@ -35,6 +37,8 @@ export interface SkillRecordDeps {
   isLocalDaemon?: () => boolean
   /** Read current Lasso recording preferences (mic narration & reveal-on-stop). */
   getRecordPrefs?: () => { recordMicAudio: boolean; revealRecordingOnStop: boolean }
+  /** Fail-closed hosted-model guard before sending local screen recordings to Prometheus video-ingest. */
+  checkVideoHostedGuard?: () => Promise<{ allowed: boolean; error?: string }>
   /** Broadcast state updates to every open Beacon window. */
   broadcast: (channel: string, payload: unknown) => void
   /** Refresh tray menu / badge when recording starts or stops. */
@@ -86,13 +90,28 @@ async function pruneOldRecordings(nowMs: number): Promise<void> {
   }
 }
 
-/** Confine reveal requests strictly to a real video file directly inside RECORDINGS_ROOT. */
+/** Confine reveal requests strictly to a real .mov file directly inside RECORDINGS_ROOT (no subdirs/symlinks). */
 function isConfinedRecordingPath(rawPath: string): string | null {
   const root = resolvePath(RECORDINGS_ROOT)
   const resolved = resolvePath(rawPath)
-  if (!resolved.startsWith(root + '/')) return null
+  if (dirname(resolved) !== root) return null
   if (!resolved.toLowerCase().endsWith('.mov')) return null
   return resolved
+}
+
+async function resolveConfinedRecordingPath(rawPath: string): Promise<string | null> {
+  const lexical = isConfinedRecordingPath(rawPath)
+  if (!lexical) return null
+  const lst = await lstat(lexical).catch(() => null)
+  if (!lst || lst.isSymbolicLink() || !lst.isFile()) return null
+  const [realRoot, realCandidate] = await Promise.all([
+    realpath(RECORDINGS_ROOT).catch(() => null),
+    realpath(lexical).catch(() => null)
+  ])
+  if (!realRoot || !realCandidate) return null
+  if (dirname(realCandidate) !== realRoot) return null
+  if (!realCandidate.toLowerCase().endsWith('.mov')) return null
+  return realCandidate
 }
 
 function showRecordNotice(title: string, body: string, onClick?: () => void): void {
@@ -191,17 +210,63 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
     source: string,
     opts?: { savedLocalFile?: string; isLocalFile?: boolean }
   ): Promise<SkillRecordActionResult> {
+    const fileLabel = opts?.savedLocalFile ? basename(opts.savedLocalFile) : basename(source)
+
+    // Hosted-model guard for local recordings / imported videos: never send screen pixels
+    // to a hosted vision model unless "Send screen captures to hosted models" is explicitly enabled.
+    if (opts?.isLocalFile === true && typeof deps.checkVideoHostedGuard === 'function') {
+      const guard = await deps.checkVideoHostedGuard().catch(() => ({
+        allowed: false,
+        error: 'Could not verify whether Prometheus video-ingest uses a local or hosted vision model.'
+      }))
+      if (!guard.allowed) {
+        const detail = opts.savedLocalFile
+          ? `Saved locally. ${guard.error ?? 'Sending screen recordings to hosted models is disabled in Settings → Screen Lasso.'}`
+          : guard.error ?? 'Sending screen recordings to hosted models is disabled in Settings → Screen Lasso.'
+        emit({ status: 'error', source, detail })
+        if (opts.savedLocalFile) {
+          const localCopy = opts.savedLocalFile
+          showRecordNotice('Recording saved locally (not sent)', `${fileLabel} · ${detail}`, () => {
+            shell.showItemInFolder(localCopy)
+          })
+        }
+        return { ok: false, error: detail, state }
+      }
+    }
+
     const isRemoteUpload =
       opts?.isLocalFile === true &&
       deps.isLocalDaemon?.() === false &&
       typeof deps.uploadDaemonVideo === 'function'
+
+    // Enforce client-side upload size ceiling BEFORE reading the file into main-process RAM.
+    if (isRemoteUpload) {
+      const st = await stat(source).catch(() => null)
+      if (!st || !st.isFile()) {
+        const detail = 'Recording file is missing or unreadable.'
+        emit({ status: 'error', source, detail })
+        return { ok: false, error: detail, state }
+      }
+      if (st.size > SKILL_RECORD_UPLOAD_MAX_BYTES) {
+        const sizeMb = (st.size / (1024 * 1024)).toFixed(1)
+        const capMb = Math.round(SKILL_RECORD_UPLOAD_MAX_BYTES / (1024 * 1024))
+        const detail = `Video file is too large to upload (${sizeMb} MiB; max ${capMb} MiB). Keep recordings shorter or import on the Prometheus host.`
+        emit({ status: 'error', source, detail })
+        if (opts?.savedLocalFile) {
+          const localCopy = opts.savedLocalFile
+          showRecordNotice('Recording saved locally (too large to upload)', `${fileLabel} · ${detail}`, () => {
+            shell.showItemInFolder(localCopy)
+          })
+        }
+        return { ok: false, error: detail, state }
+      }
+    }
 
     emit({
       status: 'submitting',
       source,
       detail: isRemoteUpload ? 'Uploading recording to remote Prometheus…' : 'Sending recording to Prometheus…'
     })
-    const fileLabel = opts?.savedLocalFile ? basename(opts.savedLocalFile) : basename(source)
     try {
       const resp = isRemoteUpload
         ? await deps.uploadDaemonVideo!(await readFile(source), basename(source), mimeForVideoPath(source))
@@ -289,6 +354,9 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
   }
 
   async function stop(): Promise<SkillRecordActionResult> {
+    if (stopping) {
+      return { ok: false, error: 'Recording is already stopping.', state }
+    }
     const proc = child
     const filePath = activeFilePath
     closePillWindow()
@@ -300,46 +368,50 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
     child = null
     activeFilePath = null
 
-    await new Promise<void>((resolve) => {
-      let settled = false
-      const done = (): void => {
-        if (settled) return
-        settled = true
-        clearTimeout(killTimer)
-        resolve()
-      }
-      proc.once('exit', done)
-      const killTimer = setTimeout(() => {
-        try {
-          proc.kill('SIGTERM')
-        } catch {
-          // ignore
+    try {
+      await new Promise<void>((resolve) => {
+        let settled = false
+        const done = (): void => {
+          if (settled) return
+          settled = true
+          clearTimeout(killTimer)
+          resolve()
         }
-        done()
-      }, 4000)
-      try {
-        proc.kill('SIGINT')
-      } catch {
-        done()
-      }
-    })
+        proc.once('exit', done)
+        const killTimer = setTimeout(() => {
+          try {
+            proc.kill('SIGTERM')
+          } catch {
+            // ignore
+          }
+          done()
+        }, 4000)
+        try {
+          proc.kill('SIGINT')
+        } catch {
+          done()
+        }
+      })
 
-    // Ensure the finalized recording file is strictly owner-readable (0600) and non-empty.
-    const st = await stat(filePath).catch(() => null)
-    if (!st || st.size === 0) {
-      await unlink(filePath).catch(() => undefined)
-      const error = 'Recording file was empty — verify macOS Screen Recording permission for Beacon.'
-      emit({ status: 'error', detail: error })
-      showRecordNotice('Screen recording failed', error)
-      return { ok: false, error, state }
+      // Ensure the finalized recording file is strictly owner-readable (0600) and non-empty.
+      const st = await stat(filePath).catch(() => null)
+      if (!st || st.size === 0) {
+        await unlink(filePath).catch(() => undefined)
+        const error = 'Recording file was empty — verify macOS Screen Recording permission for Beacon.'
+        emit({ status: 'error', detail: error })
+        showRecordNotice('Screen recording failed', error)
+        return { ok: false, error, state }
+      }
+      await chmod(filePath, 0o600).catch(() => undefined)
+      lastSavedFilePath = filePath
+      // Reveal the saved .mov artifact in Finder / file manager when enabled (default on).
+      if (deps.getRecordPrefs?.().revealRecordingOnStop !== false) {
+        shell.showItemInFolder(filePath)
+      }
+      return await submitToPrometheus(filePath, { savedLocalFile: filePath, isLocalFile: true })
+    } finally {
+      stopping = false
     }
-    await chmod(filePath, 0o600).catch(() => undefined)
-    lastSavedFilePath = filePath
-    // Reveal the saved .mov artifact in Finder / file manager when enabled (default on).
-    if (deps.getRecordPrefs?.().revealRecordingOnStop !== false) {
-      shell.showItemInFolder(filePath)
-    }
-    return submitToPrometheus(filePath, { savedLocalFile: filePath, isLocalFile: true })
   }
 
   async function cancel(): Promise<SkillRecordActionResult> {
@@ -349,18 +421,33 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
     stopping = true
     child = null
     activeFilePath = null
-    if (proc) {
-      try {
-        proc.kill('SIGTERM')
-      } catch {
-        // ignore
+    try {
+      if (proc) {
+        await new Promise<void>((resolve) => {
+          let settled = false
+          const done = (): void => {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            resolve()
+          }
+          proc.once('exit', done)
+          const timer = setTimeout(done, 1500)
+          try {
+            proc.kill('SIGTERM')
+          } catch {
+            done()
+          }
+        })
       }
+      if (filePath) {
+        await unlink(filePath).catch(() => undefined)
+      }
+      emit(idleSkillRecordState())
+      return { ok: true, state }
+    } finally {
+      stopping = false
     }
-    if (filePath) {
-      await unlink(filePath).catch(() => undefined)
-    }
-    emit(idleSkillRecordState())
-    return { ok: true, state }
   }
 
   async function pickVideo(): Promise<SkillRecordActionResult> {
@@ -403,11 +490,17 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
   async function revealRecording(rawPath?: unknown): Promise<{ ok: boolean; error?: string }> {
     const candidate = typeof rawPath === 'string' && rawPath.trim() ? rawPath.trim() : lastSavedFilePath
     if (!candidate) return openFolder()
-    const confined = isConfinedRecordingPath(candidate)
-    if (!confined) return { ok: false, error: 'path is outside local skill recordings folder' }
-    const st = await stat(confined).catch(() => null)
-    if (!st || !st.isFile()) return openFolder()
-    shell.showItemInFolder(confined)
+    if (!isConfinedRecordingPath(candidate)) {
+      return { ok: false, error: 'path is outside local skill recordings folder' }
+    }
+    const realTarget = await resolveConfinedRecordingPath(candidate)
+    if (!realTarget) {
+      // Distinguish symlink/outside-root refusal vs missing file (openFolder fallback).
+      const lst = await lstat(candidate).catch(() => null)
+      if (lst?.isSymbolicLink()) return { ok: false, error: 'path is outside local skill recordings folder' }
+      return openFolder()
+    }
+    shell.showItemInFolder(realTarget)
     return { ok: true }
   }
 
@@ -454,6 +547,8 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
     onDaemonSignal,
     dispose: () => {
       closePillWindow()
+      const pendingFile = activeFilePath
+      activeFilePath = null
       if (child) {
         stopping = true
         try {
@@ -462,6 +557,13 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
           // ignore
         }
         child = null
+      }
+      if (pendingFile) {
+        try {
+          unlinkSync(pendingFile)
+        } catch {
+          // best-effort cleanup of unfinalized recording on app quit
+        }
       }
     }
   }
