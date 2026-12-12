@@ -314,8 +314,17 @@ export function ScreenLassoSection() {
         </div>
       </div>
 
-      {/* Window Highlight & Copy Notification Toggles */}
+      {/* Window Highlight, Pinned Top-Bar Icon & Copy Notification Toggles */}
       <div style={rowStyle}>
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--c-text)' }}>
+          <input
+            type="checkbox"
+            checked={prefs.pinTrayIcon}
+            disabled={saving}
+            onChange={(e) => void persist({ ...prefs, pinTrayIcon: e.target.checked })}
+          />
+          Pin Lasso icon to top menu bar (macOS &amp; Linux)
+        </label>
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--c-text)' }}>
           <input
             type="checkbox"

@@ -91,7 +91,7 @@ check(qcPos.x >= 1454 && qcPos.y === 314, 'QuickCapture parks below box in secon
 const def = defaultLassoPrefs()
 check(def.accelerator === DEFAULT_LASSO_ACCELERATOR, 'default hotkey is ergonomic CommandOrControl+Shift+2')
 check(def.defaultDelivery === 'silent-copy', 'default reply delivery is silent auto-copy')
-check(def.windowHighlight === true && def.notifyOnCopy === true, 'window hover-highlight and copy notifications default on')
+check(def.windowHighlight === true && def.notifyOnCopy === true && def.pinTrayIcon === true, 'window hover-highlight, copy notifications, and pinned top-bar tray icon default on')
 check(pinnedBarPresets(def).length <= LASSO_BAR_MAX_PINNED && pinnedBarPresets(def).length === 3, 'default bar stays clean with 3 pinned chips (+ Act/Record/Copy + Deck)')
 check(overflowPresets(def).length === 1, 'unpinned built-ins move cleanly into Deck popover')
 check(formatAcceleratorLabel('CommandOrControl+Shift+2', 'darwin') === '⌘⇧2', 'macOS shortcut glyph formatting works')
@@ -216,6 +216,9 @@ check(ipcSrc.includes("handoffMode === 'act' ? false"), 'Box-to-Act NEVER auto-s
 
 const chromeSrc = readFileSync(resolve('src/renderer/src/components/AppChrome.tsx'), 'utf8')
 check(chromeSrc.includes('app-chrome-lasso') && chromeSrc.includes('lasso.start()'), 'AppChrome top title bar exposes the Screen Lasso button')
+
+const mainSrc = readFileSync(resolve('src/main/index.ts'), 'utf8')
+check(mainSrc.includes('function syncLassoTray') && mainSrc.includes('buildLassoTrayIcon('), 'main wires dedicated pinned Screen Lasso top-bar tray icon for macOS & Linux')
 
 // 9. Phase 3 Box-to-Act helpers & QuickCapture computer-door compliance
 check(buildSkillRunGoal('crm-intake').includes('crm-intake'), 'buildSkillRunGoal names the selected skill')

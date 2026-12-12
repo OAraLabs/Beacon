@@ -123,6 +123,8 @@ export interface LassoPrefs {
   defaultDelivery: LassoReplyDelivery
   /** Show an OS notification when a reply or window screenshot is silently copied. */
   notifyOnCopy: boolean
+  /** Pin a dedicated 1-click Screen Lasso icon in the OS top menu bar / system tray (macOS & Linux). */
+  pinTrayIcon: boolean
   presets: LassoPreset[]
 }
 
@@ -366,6 +368,7 @@ export function defaultLassoPrefs(): LassoPrefs {
     windowHighlight: true,
     defaultDelivery: 'silent-copy',
     notifyOnCopy: true,
+    pinTrayIcon: true,
     presets: DEFAULT_LASSO_PRESETS.map(clonePreset)
   }
 }
@@ -456,6 +459,7 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
     ? obj.defaultDelivery
     : 'silent-copy'
   const notifyOnCopy = obj.notifyOnCopy !== false
+  const pinTrayIcon = obj.pinTrayIcon !== false
 
   if (!Array.isArray(obj.presets) || obj.presets.length === 0) {
     return {
@@ -463,6 +467,7 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
       windowHighlight,
       defaultDelivery,
       notifyOnCopy,
+      pinTrayIcon,
       presets: DEFAULT_LASSO_PRESETS.map(clonePreset)
     }
   }
@@ -506,10 +511,11 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
       windowHighlight,
       defaultDelivery,
       notifyOnCopy,
+      pinTrayIcon,
       presets: DEFAULT_LASSO_PRESETS.map(clonePreset)
     }
   }
-  return { accelerator, windowHighlight, defaultDelivery, notifyOnCopy, presets: cleaned }
+  return { accelerator, windowHighlight, defaultDelivery, notifyOnCopy, pinTrayIcon, presets: cleaned }
 }
 
 /** Up to LASSO_BAR_MAX_PINNED presets shown directly on the floating pill bar. */

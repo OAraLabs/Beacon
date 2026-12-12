@@ -71,6 +71,7 @@ export interface LassoDeps {
 export interface LassoController {
   start: (opts?: LassoStartOptions) => Promise<{ ok: boolean; error?: string }>
   getPrefs: () => LassoPrefsSnapshot
+  setPinTrayIcon: (pinned: boolean) => LassoPrefsSnapshot
   refreshShortcut: () => boolean
   dispose: () => void
 }
@@ -210,6 +211,7 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
         windowHighlight: prefs.windowHighlight,
         defaultDelivery: prefs.defaultDelivery,
         notifyOnCopy: prefs.notifyOnCopy,
+        pinTrayIcon: prefs.pinTrayIcon,
         presets: prefs.presets.map((p) => ({ ...p, ...(p.soul ? { soul: { ...p.soul } } : {}) }))
       },
       shortcutRegistered: prefs.accelerator.length > 0 && registeredAccel === prefs.accelerator
@@ -487,6 +489,12 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
   return {
     start,
     getPrefs: snapshot,
+    setPinTrayIcon: (pinned: boolean): LassoPrefsSnapshot => {
+      prefs = parseLassoPrefs({ ...prefs, pinTrayIcon: pinned })
+      deps.setSetting(LASSO_SETTINGS_KEY, prefs)
+      deps.onPrefsChanged?.(prefs)
+      return snapshot()
+    },
     refreshShortcut,
     dispose: () => {
       clearSessionAndClose()
