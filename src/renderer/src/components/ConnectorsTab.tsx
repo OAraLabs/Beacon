@@ -24,6 +24,7 @@ import {
   CONNECTOR_CATEGORIES,
   filterConnectorCatalog,
   findInstalledForPreset,
+  findPresetForServer,
   initialPresetDraft,
   presetOAuthProblem,
   presetOAuthServerBody,
@@ -34,7 +35,7 @@ import {
   type PresetDraft
 } from '@shared/connector-catalog'
 import { DEVICES_PATH } from '@shared/device-role'
-import { ServiceBadge } from './ServiceBadge'
+import { ConnectorLogo } from './ConnectorLogo'
 
 // Config → Connectors — Installed MCP server cards + Curated Connector Gallery over
 // Prometheus's MCP client (`/api/mcp/servers`).
@@ -324,12 +325,17 @@ function ServerCard({
   const oauthStatus = s.oauth?.status ?? 'none'
   const issuerHost = oauthIssuerHostLabel(s.oauth?.issuer)
   const oauthBusyFlag = oauthBusy !== null
-
+  const matchedPreset = findPresetForServer(s)
   return (
     <div style={card} data-testid={`connector-installed-${s.id}`}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <span aria-hidden style={{ width: 8, height: 8, borderRadius: 4, background: HEALTH_COLOR[s.health], flexShrink: 0 }} />
-        <ServiceBadge name={`${s.name} ${s.url ?? s.command ?? ''}`} size={14} />
+        <ConnectorLogo
+          presetId={matchedPreset?.id}
+          fallbackIcon={matchedPreset?.icon}
+          fallbackName={`${s.name} ${s.url ?? s.command ?? ''}`}
+          size={16}
+        />
         <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-text)' }}>{s.name}</span>
         <span style={{ fontFamily: MONO, fontSize: 10, textTransform: 'uppercase', letterSpacing: 'var(--track-caps)', color: 'var(--c-text-faint)' }}>
           {s.transport}
@@ -741,7 +747,7 @@ function PresetSetupSheet({
             flexShrink: 0
           }}
         >
-          <ServiceBadge id={preset.icon} size={16} framed={false} />
+          <ConnectorLogo presetId={preset.id} fallbackIcon={preset.icon} size={18} />
         </span>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -1291,7 +1297,7 @@ export function ConnectorsTab({ initial, reload }: { initial: unknown; reload: (
                             marginTop: 1
                           }}
                         >
-                          <ServiceBadge id={preset.icon} size={16} framed={false} />
+                          <ConnectorLogo presetId={preset.id} fallbackIcon={preset.icon} size={18} />
                         </span>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
