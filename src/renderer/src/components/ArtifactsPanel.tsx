@@ -11,6 +11,7 @@ import {
   shortType,
   sortArtifacts
 } from '@shared/artifacts'
+import { ARTIFACT_STARTER_APPS } from '@shared/artifact-runtime'
 import { usePreview } from '../preview-store'
 import { Icon } from './Icon'
 
@@ -51,7 +52,7 @@ const note: CSSProperties = { padding: '48px 16px', textAlign: 'center', color: 
 // three-entry map with three identical values reads as differentiation that is not happening.
 const ROW_ICON = 'document' as const
 
-export function ArtifactsPanel() {
+export function ArtifactsPanel({ onBuildArtifact }: { onBuildArtifact?: (prompt: string) => void } = {}) {
   const [items, setItems] = useState<ArtifactEntry[] | null>(null)
   const [filter, setFilter] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
@@ -139,18 +140,56 @@ export function ArtifactsPanel() {
         </button>
       </div>
 
+      {onBuildArtifact ? (
+        <div
+          style={{
+            padding: '8px 16px',
+            borderBottom: '1px solid var(--c-line)',
+            background: 'var(--c-raise)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            flexWrap: 'wrap',
+            flexShrink: 0
+          }}
+        >
+          <span style={{ fontSize: 11, color: 'var(--c-text-dim)', marginRight: 2 }}>Build mini-app:</span>
+          {ARTIFACT_STARTER_APPS.map((app) => (
+            <button
+              key={app.id}
+              type="button"
+              onClick={() => onBuildArtifact(app.prompt)}
+              style={{
+                font: 'inherit',
+                fontSize: 11,
+                padding: '3px 9px',
+                borderRadius: 6,
+                border: '1px solid var(--c-line)',
+                background: 'var(--c-inset)',
+                color: 'var(--c-text)',
+                cursor: 'pointer'
+              }}
+              title={app.prompt}
+            >
+              + {app.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
       <div style={{ flex: 1, overflowY: 'auto' }}>
         {items === null ? (
           <div style={note}>Loading…</div>
         ) : rows.length === 0 ? (
           <div style={note}>
             {items.length === 0
-              ? 'No artifacts yet — files the agent produces land here.'
+              ? 'No artifacts yet — files and interactive mini-apps the agent produces land here.'
               : `Nothing matches “${filter.trim()}”.`}
           </div>
         ) : (
           rows.map((a) => {
             const kind = previewKindFor(a.mime, a.name)
+            const rk = renderKindFor(a.mime, a.name)
             const when = fmtArtifactTime(a.mtime)
             return (
               <div key={a.id} style={{ borderBottom: '1px solid var(--c-line)' }}>
@@ -168,8 +207,8 @@ export function ArtifactsPanel() {
                       textAlign: 'left',
                       background: 'transparent',
                       border: 'none',
-                      color: 'var(--c-text)',
-                      cursor: 'pointer',
+                      color: busy === a.id ? 'var(--c-text-faint)' : 'var(--c-text)',
+                      cursor: busy === a.id ? 'not-allowed' : 'pointer',
                       font: 'inherit',
                       fontSize: 13,
                       overflow: 'hidden',
@@ -179,6 +218,20 @@ export function ArtifactsPanel() {
                   >
                     {a.name}
                   </button>
+                  {rk === 'html' ? (
+                    <span
+                      style={{
+                        fontSize: 10,
+                        padding: '1px 6px',
+                        borderRadius: 4,
+                        background: 'var(--c-inset)',
+                        color: 'var(--c-text-dim)',
+                        flexShrink: 0
+                      }}
+                    >
+                      App
+                    </span>
+                  ) : null}
                   <span
                     title={a.mime || 'unknown type'}
                     style={{

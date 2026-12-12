@@ -119,9 +119,59 @@ export function formatArtifactFeedbackPrompt(
   return lines.join('\n')
 }
 
+/** Beacon's 3 light plates (the other 6 are dark). Keeps rendered HTML artifacts visually aligned
+ *  with the active Beacon skin regardless of OS appearance. */
+const LIGHT_BEACON_PLATES = new Set(['light', 'rvbedo', 'aether'])
+
+export function detectBeaconThemeMode(plate: string | null | undefined): 'dark' | 'light' {
+  if (!plate) return 'dark'
+  return LIGHT_BEACON_PLATES.has(plate) ? 'light' : 'dark'
+}
+
+export interface ArtifactStarterApp {
+  id: string
+  label: string
+  prompt: string
+}
+
+/** 1-click interactive mini-app prompts shown in the Artifacts panel. Each produces a zero-network,
+ *  stateful HTML artifact persisted on Prometheus via window.oara.state. */
+export const ARTIFACT_STARTER_APPS: readonly ArtifactStarterApp[] = [
+  {
+    id: 'tracker',
+    label: 'Tracker',
+    prompt:
+      'Build me a clean interactive tracker as a self-contained HTML artifact in the artifacts outbox using window.oara.state to persist all rows, statuses, and notes across reloads. Include quick add, status filter pills, inline edit, and CSV export.'
+  },
+  {
+    id: 'kanban',
+    label: 'Kanban Board',
+    prompt:
+      'Build me an interactive Kanban board (To Do, In Progress, Waiting, Done) as a self-contained HTML artifact using window.oara.state so every card, move, and priority persists automatically.'
+  },
+  {
+    id: 'calculator',
+    label: 'Calculator',
+    prompt:
+      'Build me an interactive scenario calculator (with sliders, live SVG breakdown chart, and saved presets via window.oara.state) as a self-contained HTML artifact.'
+  },
+  {
+    id: 'deck',
+    label: 'Slide Deck',
+    prompt:
+      'Build me a crisp interactive presentation deck with keyboard navigation (Left/Right arrows), slide overview, presenter notes persisted via window.oara.state, and clean print-to-PDF layout.'
+  },
+  {
+    id: 'data-tool',
+    label: 'JSON / CSV Tool',
+    prompt:
+      'Build me a browser-local JSON & CSV cleaner/formatter/diff utility as a self-contained HTML artifact (zero uploads, saved recent presets via window.oara.state, one-click copy & download).'
+  }
+]
+
 // Compact adaptive CSS kit injected into rendered HTML artifacts (uses :where so author styles
 // always win on specificity, and works 100% offline with zero external network calls).
-const OARA_KIT_CSS = `<style data-oara-kit>:root{--oara-bg:#f8f7f4;--oara-surface:#ffffff;--oara-inset:#f1efe9;--oara-line:#e2dfd7;--oara-text:#1c1b18;--oara-muted:#656157;--oara-accent:#b8452a;--oara-ok:#2f7d4a;--oara-warn:#a66b14;--oara-err:#b83232;--oara-r:8px}@media (prefers-color-scheme:dark){:root{--oara-bg:#141413;--oara-surface:#1c1b1a;--oara-inset:#242321;--oara-line:#33312d;--oara-text:#f1eee8;--oara-muted:#a39d92;--oara-accent:#e0684b;--oara-ok:#52b778;--oara-warn:#e0a745;--oara-err:#e56767}}:where(.oara-wrap){max-width:960px;margin:0 auto;padding:20px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif;color:var(--oara-text);background:var(--oara-bg)}:where(.oara-card){background:var(--oara-surface);border:1px solid var(--oara-line);border-radius:var(--oara-r);padding:16px}:where(.oara-grid){display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}:where(.oara-row){display:flex;align-items:center;gap:8px;flex-wrap:wrap}:where(.oara-btn){padding:6px 12px;border-radius:6px;border:1px solid var(--oara-line);background:var(--oara-inset);color:var(--oara-text);font:inherit;font-size:13px;cursor:pointer}:where(.oara-btn-primary){background:var(--oara-accent);border-color:var(--oara-accent);color:#fff}:where(.oara-input){padding:6px 10px;border-radius:6px;border:1px solid var(--oara-line);background:var(--oara-inset);color:var(--oara-text);font:inherit;font-size:13px}:where(.oara-badge){display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;background:var(--oara-inset);color:var(--oara-muted)}:where(.oara-table){width:100%;border-collapse:collapse;font-size:13px}:where(.oara-table th,.oara-table td){padding:8px 10px;border-bottom:1px solid var(--oara-line);text-align:left}[data-oara-pick-hover]{outline:2px solid #b8452a!important;outline-offset:2px!important;cursor:crosshair!important}</style>`
+const OARA_KIT_CSS = `<style data-oara-kit>:root,:root[data-oara-mode="light"]{--oara-bg:#f8f7f4;--oara-surface:#ffffff;--oara-inset:#f1efe9;--oara-line:#e2dfd7;--oara-text:#1c1b18;--oara-muted:#656157;--oara-accent:#b8452a;--oara-ok:#2f7d4a;--oara-warn:#a66b14;--oara-err:#b83232;--oara-r:8px}@media (prefers-color-scheme:dark){:root:not([data-oara-mode="light"]){--oara-bg:#141413;--oara-surface:#1c1b1a;--oara-inset:#242321;--oara-line:#33312d;--oara-text:#f1eee8;--oara-muted:#a39d92;--oara-accent:#e0684b;--oara-ok:#52b778;--oara-warn:#e0a745;--oara-err:#e56767}}:root[data-oara-mode="dark"]{--oara-bg:#141413;--oara-surface:#1c1b1a;--oara-inset:#242321;--oara-line:#33312d;--oara-text:#f1eee8;--oara-muted:#a39d92;--oara-accent:#e0684b;--oara-ok:#52b778;--oara-warn:#e0a745;--oara-err:#e56767}:where(.oara-wrap){max-width:960px;margin:0 auto;padding:20px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif;color:var(--oara-text);background:var(--oara-bg)}:where(.oara-card){background:var(--oara-surface);border:1px solid var(--oara-line);border-radius:var(--oara-r);padding:16px}:where(.oara-grid){display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}:where(.oara-row){display:flex;align-items:center;gap:8px;flex-wrap:wrap}:where(.oara-btn){padding:6px 12px;border-radius:6px;border:1px solid var(--oara-line);background:var(--oara-inset);color:var(--oara-text);font:inherit;font-size:13px;cursor:pointer}:where(.oara-btn-primary){background:var(--oara-accent);border-color:var(--oara-accent);color:#fff}:where(.oara-input){padding:6px 10px;border-radius:6px;border:1px solid var(--oara-line);background:var(--oara-inset);color:var(--oara-text);font:inherit;font-size:13px}:where(.oara-badge){display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;background:var(--oara-inset);color:var(--oara-muted)}:where(.oara-table){width:100%;border-collapse:collapse;font-size:13px}:where(.oara-table th,.oara-table td){padding:8px 10px;border-bottom:1px solid var(--oara-line);text-align:left}[data-oara-pick-hover]{outline:2px solid #b8452a!important;outline-offset:2px!important;cursor:crosshair!important}</style>`
 
 function buildRuntimeScript(meta: { artifactId: string; artifactName?: string; stateKey?: string }): string {
   const safeMeta = JSON.stringify({
@@ -129,7 +179,7 @@ function buildRuntimeScript(meta: { artifactId: string; artifactName?: string; s
     name: meta.artifactName ?? '',
     stateKey: meta.stateKey ?? meta.artifactId
   }).replace(/</g, '\\u003c')
-  return `<script data-oara-runtime>(function(){if(window.__oaraRuntimeLoaded)return;window.__oaraRuntimeLoaded=true;var META=${safeMeta};var seq=0,pending=new Map(),picking=false,lastEl=null;function rpc(op,extra){if(window.parent===window)return Promise.resolve(null);return new Promise(function(ok,fail){var id=++seq;pending.set(id,[ok,fail]);var msg=Object.assign({oara:'call',id:id,op:op},extra||{});window.parent.postMessage(msg,'*');});}window.addEventListener('message',function(e){if(e.source!==window.parent||!e.data||typeof e.data!=='object')return;var m=e.data;if(m.oara==='reply'&&pending.has(m.id)){var cb=pending.get(m.id);pending.delete(m.id);if(m.error)cb[1](new Error(String(m.error)));else cb[0](m.result);}else if(m.oara==='pick'){setPicking(Boolean(m.active));}});function clearHover(){if(lastEl){lastEl.removeAttribute('data-oara-pick-hover');lastEl=null;}}function onOver(e){if(!picking)return;clearHover();if(e.target&&e.target.setAttribute){lastEl=e.target;lastEl.setAttribute('data-oara-pick-hover','1');}}function onClick(e){if(!picking)return;e.preventDefault();e.stopPropagation();var el=e.target;setPicking(false);var tag=el&&el.tagName?String(el.tagName).toLowerCase():'element';var txt=el&&el.innerText?String(el.innerText):el&&el.textContent?String(el.textContent):'';window.parent.postMessage({oara:'picked',tag:tag,snippet:txt.replace(/\\s+/g,' ').trim().slice(0,220)},'*');}function onKey(e){if(picking&&e.key==='Escape'){setPicking(false);}}function setPicking(on){picking=on;clearHover();if(on){document.addEventListener('mouseover',onOver,true);document.addEventListener('click',onClick,true);document.addEventListener('keydown',onKey,true);}else{document.removeEventListener('mouseover',onOver,true);document.removeEventListener('click',onClick,true);document.removeEventListener('keydown',onKey,true);}}var state={getAll:function(){return rpc('getAll');},get:function(k){return rpc('get',{key:String(k)});},set:function(k,v){return rpc('set',{key:String(k),value:v});},delete:function(k){return rpc('delete',{key:String(k)});},list:function(){return rpc('getAll').then(function(d){return d&&typeof d==='object'?Object.keys(d):[];});},clear:function(){return rpc('clear');}};var compatStorage={get:function(k){return state.get(k).then(function(v){return v===null||v===undefined?null:{key:String(k),value:typeof v==='string'?v:JSON.stringify(v)};});},set:function(k,v){return state.set(k,v).then(function(){return{key:String(k),value:typeof v==='string'?v:JSON.stringify(v)};});},delete:function(k){return state.delete(k).then(function(){return{key:String(k),deleted:true};});},list:function(prefix){return state.list().then(function(ks){var p=prefix?String(prefix):'';return{keys:p?ks.filter(function(k){return k.indexOf(p)===0;}):ks};});}};window.oara={version:1,state:state,artifact:{info:function(){return rpc('info').catch(function(){return META;});}}};if(!window.storage)window.storage=compatStorage;if(!window.claude)window.claude={storage:compatStorage};})();</script>`
+  return `<script data-oara-runtime>(function(){if(window.__oaraRuntimeLoaded)return;window.__oaraRuntimeLoaded=true;var META=${safeMeta};var seq=0,pending=new Map(),picking=false,lastEl=null,themeState={mode:'dark',plate:'dark'},themeSubs=new Set();function rpc(op,extra){if(window.parent===window)return Promise.resolve(null);return new Promise(function(ok,fail){var id=++seq;pending.set(id,[ok,fail]);var msg=Object.assign({oara:'call',id:id,op:op},extra||{});window.parent.postMessage(msg,'*');});}function applyTheme(m){if(!m)return;var mode=m.mode==='light'?'light':'dark';var plate=typeof m.plate==='string'?m.plate:mode;themeState={mode:mode,plate:plate};document.documentElement.setAttribute('data-oara-mode',mode);themeSubs.forEach(function(fn){try{fn(themeState);}catch(_){}});}window.addEventListener('message',function(e){if(e.source!==window.parent||!e.data||typeof e.data!=='object')return;var m=e.data;if(m.oara==='reply'&&pending.has(m.id)){var cb=pending.get(m.id);pending.delete(m.id);if(m.error)cb[1](new Error(String(m.error)));else cb[0](m.result);}else if(m.oara==='pick'){setPicking(Boolean(m.active));}else if(m.oara==='theme'){applyTheme(m);}});function clearHover(){if(lastEl){lastEl.removeAttribute('data-oara-pick-hover');lastEl=null;}}function onOver(e){if(!picking)return;clearHover();if(e.target&&e.target.setAttribute){lastEl=e.target;lastEl.setAttribute('data-oara-pick-hover','1');}}function onClick(e){if(!picking)return;e.preventDefault();e.stopPropagation();var el=e.target;setPicking(false);var tag=el&&el.tagName?String(el.tagName).toLowerCase():'element';var txt=el&&el.innerText?String(el.innerText):el&&el.textContent?String(el.textContent):'';window.parent.postMessage({oara:'picked',tag:tag,snippet:txt.replace(/\\s+/g,' ').trim().slice(0,220)},'*');}function onKey(e){if(picking&&e.key==='Escape'){setPicking(false);}}function setPicking(on){picking=on;clearHover();if(on){document.addEventListener('mouseover',onOver,true);document.addEventListener('click',onClick,true);document.addEventListener('keydown',onKey,true);}else{document.removeEventListener('mouseover',onOver,true);document.removeEventListener('click',onClick,true);document.removeEventListener('keydown',onKey,true);}}var state={getAll:function(){return rpc('getAll');},get:function(k){return rpc('get',{key:String(k)});},set:function(k,v){return rpc('set',{key:String(k),value:v});},delete:function(k){return rpc('delete',{key:String(k)});},list:function(){return rpc('getAll').then(function(d){return d&&typeof d==='object'?Object.keys(d):[];});},clear:function(){return rpc('clear');}};var compatStorage={get:function(k){return state.get(k).then(function(v){return v===null||v===undefined?null:{key:String(k),value:typeof v==='string'?v:JSON.stringify(v)};});},set:function(k,v){return state.set(k,v).then(function(){return{key:String(k),value:typeof v==='string'?v:JSON.stringify(v)};});},delete:function(k){return state.delete(k).then(function(){return{key:String(k),deleted:true};});},list:function(prefix){return state.list().then(function(ks){var p=prefix?String(prefix):'';return{keys:p?ks.filter(function(k){return k.indexOf(p)===0;}):ks};});}};var theme={current:function(){return Object.assign({},themeState);},onChange:function(fn){if(typeof fn!=='function')return function(){};themeSubs.add(fn);return function(){themeSubs.delete(fn);};}};window.oara={version:1,state:state,theme:theme,artifact:{info:function(){return rpc('info').catch(function(){return META;});}}};if(!window.storage)window.storage=compatStorage;if(!window.claude)window.claude={storage:compatStorage};})();</script>`
 }
 
 /** Inject the offline OAra CSS kit + window.oara.state runtime into an HTML artifact document. */

@@ -4,6 +4,7 @@ import { isMarkdownPreview, previewTitle, previewImageSrc, stripPreviewTruncatio
 import { artifactRenderUrl } from '@shared/artifacts'
 import {
   ARTIFACT_CDN_SETTING_KEY,
+  detectBeaconThemeMode,
   formatArtifactFeedbackPrompt,
   parseArtifactBridgeMessage
 } from '@shared/artifact-runtime'
@@ -226,6 +227,7 @@ function RenderPreview({
   onSendToChat?: (text: string) => void
 }) {
   const [view, setView] = useState<'rendered' | 'source'>('rendered')
+  const [liveArtifactId, setLiveArtifactId] = useState<string>(target.artifactId || '')
   const [versions, setVersions] = useState<ArtifactVersionEntry[]>([])
   const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null)
   const [restoring, setRestoring] = useState(false)
@@ -240,15 +242,61 @@ function RenderPreview({
   const [feedbackNote, setFeedbackNote] = useState<string | null>(null)
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
 
-  const artifactRef = target.artifactId || ''
+  const artifactRef = liveArtifactId || target.artifactId || ''
 
   useEffect(() => {
     setView('rendered')
+    setLiveArtifactId(target.artifactId || '')
     setSelectedVersionId(null)
     setPicked(null)
     setPicking(false)
     setFeedbackNote(null)
-  }, [target.url])
+  }, [target.url, target.artifactId])
+
+  const pushThemeToIframe = useCallback(() => {
+    const win = iframeRef.current?.contentWindow
+    if (!win) return
+    const plate = document.documentElement.getAttribute('data-theme') || 'dark'
+    const mode = detectBeaconThemeMode(plate)
+    try {
+      win.postMessage({ oara: 'theme', mode, plate }, '*')
+    } catch {
+      // ignore
+    }
+  }, [])
+
+  // Keep rendered HTML artifacts visually synced whenever Beacon's skin plate changes.
+  useEffect(() => {
+    if (target.renderKind !== 'html') return
+    const obs = new MutationObserver(() => pushThemeToIframe())
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    return () => obs.disconnect()
+  }, [target.renderKind, pushThemeToIframe])
+
+  // Auto-detect when Prometheus rewrites this HTML artifact (v1 -> v2) while it is open beside
+  // chat, seamlessly advancing the live preview while preserving window.oara.state.
+  useEffect(() => {
+    if (target.renderKind !== 'html' || !artifactRef || selectedVersionId !== null) return
+    const b = window.beacon
+    if (!b) return
+    const id = setInterval(() => {
+      void b.artifacts
+        .list()
+        .then((rows) => {
+          if (!Array.isArray(rows)) return
+          const match = rows.find((r) =>
+            target.stateKey ? r.state_key === target.stateKey : r.name === target.title
+          )
+          if (match && match.id && match.id !== artifactRef) {
+            setLiveArtifactId(match.id)
+            setReloadNonce((n) => n + 1)
+            setFeedbackNote('Updated to latest version.')
+          }
+        })
+        .catch(() => undefined)
+    }, 4000)
+    return () => clearInterval(id)
+  }, [target.renderKind, target.stateKey, target.title, artifactRef, selectedVersionId])
 
   const loadMeta = useCallback(() => {
     const b = window.beacon
@@ -462,8 +510,8 @@ function RenderPreview({
   }
 
   const activeIframeSrc =
-    target.renderKind === 'html' && artifactRef && selectedVersionId
-      ? artifactRenderUrl(artifactRef, 'html', selectedVersionId)
+    target.renderKind === 'html' && artifactRef
+      ? artifactRenderUrl(artifactRef, 'html', selectedVersionId ?? undefined)
       : target.url
 
   return (
@@ -662,6 +710,7 @@ function RenderPreview({
         <iframe
           key={`${activeIframeSrc}:${reloadNonce}`}
           ref={iframeRef}
+          onLoad={pushThemeToIframe}
           // allow-scripts WITHOUT allow-same-origin: the page runs under an opaque origin and its
           // response CSP has no network sources by default (or curated CDNs only when opted in).
           sandbox="allow-scripts allow-modals"

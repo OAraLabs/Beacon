@@ -2595,7 +2595,12 @@ export function MainView() {
           ) : view === 'skills' ? (
             <SkillsPanel />
           ) : view === 'artifacts' ? (
-            <ArtifactsPanel />
+            <ArtifactsPanel
+              onBuildArtifact={(prompt) => {
+                setView('chat')
+                sendToChat(prompt)
+              }}
+            />
           ) : view === 'wiki' ? (
             <WikiPanel />
           ) : view === 'integrations' ? (

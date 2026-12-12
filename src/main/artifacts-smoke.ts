@@ -33,7 +33,9 @@ import { previewImageSrc, previewTitle } from '@shared/preview'
 import {
   ARTIFACT_BRIDGE_MAX_VALUE_BYTES,
   ARTIFACT_CDN_SETTING_KEY,
+  ARTIFACT_STARTER_APPS,
   buildArtifactHtmlCsp,
+  detectBeaconThemeMode,
   formatArtifactFeedbackPrompt,
   injectArtifactRuntime,
   parseArtifactBridgeMessage
@@ -381,9 +383,13 @@ console.log('[smoke] === 14. interactive artifacts: state bridge, versions, comm
 
   const proto = readFileSync(join(process.cwd(), 'src/main/artifact-protocol.ts'), 'utf8')
   const pane = readFileSync(join(process.cwd(), 'src/renderer/src/components/PreviewPane.tsx'), 'utf8')
+  const panel = readFileSync(join(process.cwd(), 'src/renderer/src/components/ArtifactsPanel.tsx'), 'utf8')
   const skin = readFileSync(join(process.cwd(), 'src/renderer/src/components/SkinTab.tsx'), 'utf8')
+  assert(detectBeaconThemeMode('light') === 'light' && detectBeaconThemeMode('rvbedo') === 'light' && detectBeaconThemeMode('dark') === 'dark', 'detectBeaconThemeMode maps Beacon light & dark plates accurately')
+  assert(injected.includes('data-oara-mode') && injected.includes('theme:theme'), 'injected runtime supports live Beacon skin theme sync (window.oara.theme)')
+  assert(ARTIFACT_STARTER_APPS.length >= 4 && panel.includes('ARTIFACT_STARTER_APPS'), 'ArtifactsPanel exposes 1-click interactive mini-app starter prompts')
   assert(proto.includes('injectArtifactRuntime(') && proto.includes('buildArtifactHtmlCsp('), 'artifact-protocol wires runtime injection and opt-in CDN CSP builder')
-  assert(pane.includes('parseArtifactBridgeMessage(') && pane.includes('/state') && pane.includes('/versions'), 'PreviewPane wires scoped postMessage state bridge and version switcher')
+  assert(pane.includes('parseArtifactBridgeMessage(') && pane.includes('/state') && pane.includes('/versions') && pane.includes('pushThemeToIframe') && pane.includes('setLiveArtifactId'), 'PreviewPane wires scoped postMessage state bridge, live theme sync, auto-update, and version switcher')
   assert(skin.includes('ARTIFACT_CDN_SETTING_KEY') && ARTIFACT_CDN_SETTING_KEY === 'artifacts:allowExternalCdn', 'SkinTab wires opt-in external CDN setting toggle')
 }
 
