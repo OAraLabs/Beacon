@@ -6,6 +6,25 @@ later update themselves.
 
 ## Unreleased
 
+## 0.6.3 (2026-12-12)
+
+Beacon 0.6.3 ships the curated **MCP Connector Gallery** with **1-click OAuth 2.1 browser sign-in** and **official brand logos**, along with **Screen Lasso** and **interactive HTML artifacts**.
+
+> **Prometheus version note:** Browser OAuth 2.1 sign-in for MCP connectors requires **Prometheus 0.10.1 or later** (released on PyPI and Homebrew before this Beacon release). Older Prometheus versions continue to work with token-based connectors and display an update notice when browser sign-in is selected.
+
+### MCP Connectors Gallery, OAuth 2.1 Sign-In & Brand Logos
+- **Curated remote Connector Gallery (`#123`).** Upgraded **Config → Connectors** with **All / Gallery / Installed** tabs, live search, category pills (*Workspace & Productivity*, *Developer & Cloud*, *Databases & Search*, *Design & Commerce*), 13 verified remote URL MCP presets with `Added` badges and inline setup sheets, and a direct **MCP Connectors →** jump link from **Workspace → Integrations**.
+- **MCP OAuth 2.1 browser sign-in (`#126`).** Added 1-click browser sign-in (requires **Prometheus 0.10.1 or later**) and **Sign out** (with provider-side revocation notes) on remote MCP connectors:
+  - Main-process loopback callback listener binds strictly `127.0.0.1` on an ephemeral port, accepts at most one callback matching the expected `state` (constant-time check), closes immediately, and enforces a 10-minute maximum timeout.
+  - Shows an explicit **Confirm sign-in host** banner displaying the `issuer` host from `/oauth/start` (plus the authorize host when it differs) before opening an `https://`-only URL in the system browser.
+  - Authorization codes never reach the renderer, are never logged, are forwarded straight to Prometheus `/oauth/complete`, and are scrubbed from any refusal text.
+  - Honestly labels hosted OAuth-only presets (*Notion*, *Jira & Confluence*, *Figma*, *Vercel*, *Sentry*) without misleading token boxes, offers OAuth or token setup for dual-mode presets (*GitHub*, *Linear*, *Cloudflare*, *Supabase*, *Stripe*), and restricts *Home Assistant* plain `http://` URLs to loopback hosts only (`127.0.0.1`, `localhost`, `::1`).
+- **Official brand logos (`#127`).** Added unmodified first-party brand SVGs for *GitHub*, *Linear*, *Vercel*, *Figma*, *Supabase*, *Exa*, *Context7*, and *Home Assistant* with automatic dark/light Skin Codex plate switching (`ConnectorLogo`, rendered strictly via `<img>`). Assets live in their own folder (`src/renderer/src/assets/connector-logos/`) with a `NOTICE` excluding trademarks from the MIT license; presets without a public standalone kit or with restrictive guidelines remain on Beacon's monochrome glyphs.
+
+### Screen Lasso & Interactive HTML Artifacts
+- **Screen Lasso (`#118`).** Added the top-bar and menu-bar Screen Lasso region-capture overlay with resizable handles, arrow-key nudge, customizable presets, window hover-highlight copy, Micro-Soul reply cards, region Record Skill / SkillForge upload (pairs with Prometheus 0.10.1+ multipart video upload), approval-gated Box-to-Act, and a hosted-model capture guard (off by default).
+- **Interactive HTML artifacts (`#120`).** Added persistent per-artifact state, version history with read-only version preview, inline comments, live Skin Codex theme sync, opt-in CDNs, and tightened iframe sandboxing (persistent state and version history pair with Prometheus 0.10.1+).
+
 ## 0.6.2 (2026-12-12)
 
 Beacon 0.6.2 brings the **Codex Armilla** Da Vinci metalpoint facelift to Mission, tucks secondary observatory controls into a quiet header popover, and refreshes the desktop app icon to the new **Light Vellum** museum armillary tile (superseding the unpublished `0.6.1` draft, and carrying forward Armilla v2 and the card scroll fix).
