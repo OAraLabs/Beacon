@@ -94,6 +94,28 @@ export const IPC = {
   OS_ENTRY_DISMISS: 'os-entry:dismiss', // renderer -> main (send): no to that offer
   CAPTURE_HOLD: 'capture:hold', // renderer -> main (send): keep the quick-capture window up while its file picker is open
   CAPTURE_SHOT: 'capture:shot', // renderer -> main: hide the quick-capture window, grab one source, show it again
+  CAPTURE_HANDOFF: 'capture:handoff', // main -> quick-capture: cropped Screen Lasso image + preset prompt
+  CAPTURE_PENDING_HANDOFF: 'capture:pending-handoff', // quick-capture -> main: pull any handoff queued before mount
+  // Screen Lasso (@shared/lasso): user-triggered region capture overlay (#lasso). Pixels stay in
+  // main until the user commits a box; Esc discards the frozen frame immediately.
+  LASSO_START: 'lasso:start', // renderer -> main: freeze active display and open #lasso overlay
+  LASSO_FRAME: 'lasso:frame', // #lasso -> main: read the active frozen display frame + prefs
+  LASSO_CANCEL: 'lasso:cancel', // #lasso -> main (send): dismiss overlay and drop frozen frame
+  LASSO_COMMIT: 'lasso:commit', // #lasso -> main: crop rect in main and run copy/save/handoff
+  LASSO_OPEN_SETTINGS: 'lasso:open-settings', // #lasso -> main (send): dismiss overlay and open Settings at Screen Lasso
+  LASSO_PREFS_GET: 'lasso:prefs:get', // renderer -> main: canonical LassoPrefs + live shortcut status
+  LASSO_PREFS_SET: 'lasso:prefs:set', // renderer -> main: persist LassoPrefs + refresh global shortcut live
+  LASSO_COPY_REPLY: 'lasso:copy-reply', // #capture -> main: write finished Lasso reply to clipboard & notify
+  // Skill Recording (Phase 2, @shared/skill-record): region screen recording or video import
+  // routed through Prometheus POST /api/learning/video-ingest → drafts in SkillsPanel.
+  SKILL_RECORD_STATE: 'skill-record:state', // renderer -> main: current recording/ingest state
+  SKILL_RECORD_CHANGED: 'skill-record:changed', // main -> all windows: state transitions
+  SKILL_RECORD_STOP: 'skill-record:stop', // renderer -> main: stop active recording and submit to Prometheus
+  SKILL_RECORD_CANCEL: 'skill-record:cancel', // renderer -> main: abort active recording and delete temp file
+  SKILL_RECORD_PICK_VIDEO: 'skill-record:pick-video', // renderer -> main: choose a local video file and ingest
+  SKILL_RECORD_INGEST_URL: 'skill-record:ingest-url', // renderer -> main: validate URL and ingest
+  SKILL_RECORD_OPEN_FOLDER: 'skill-record:open-folder', // renderer -> main: open local skill_recordings folder
+  SKILL_RECORD_REVEAL: 'skill-record:reveal', // renderer -> main: reveal a saved recording inside skill_recordings
   EVENTS_RECENT: 'events:recent', // renderer -> main: GET /api/events/recent (activity-feed backfill)
   ARTIFACTS_LIST: 'artifacts:list', // renderer -> main: GET /api/artifacts (outbox manifest — chip matching)
   ARTIFACT_DOWNLOAD: 'artifacts:download', // renderer -> main: fetch by content id, save to ~/Downloads, reveal
@@ -890,7 +912,7 @@ export interface BeaconBridge {
      * GET /api/status — returns the test outcome so the UI can show real feedback. */
     saveSettings(req: SaveConnectionSettingsRequest): Promise<SaveConnectionSettingsResult>
     /** App menu Preferences (⌘,) → main asks the renderer to open Connection Settings. */
-    onOpenSettings(cb: () => void): Unsubscribe
+    onOpenSettings(cb: (section?: string) => void): Unsubscribe
     /** Main opened another Prometheus's cache folder (hello named a different one at this address): everything on screen came from
      *  the old one, so the app remounts. */
     /** Another Prometheus's folder is open now. `change` says that one's skin and whether the OS is dark (@shared/theme-instance), so the window can wear it as it remounts. */
@@ -1219,6 +1241,32 @@ export interface BeaconBridge {
     /** A screenshot taken FROM the quick-capture window: main hides the window first, so it is not in
      *  the picture, grabs the source, and brings the window back. */
     shot(sourceId: string): Promise<import('./capture').CaptureGrabResult>
+    /** Pull a queued Screen Lasso handoff if QuickCapture mounted after the commit. */
+    pendingHandoff(): Promise<import('./lasso').LassoHandoff | null>
+    /** Subscribe to cropped Screen Lasso handoffs pushed into QuickCapture. */
+    onHandoff(cb: (handoff: import('./lasso').LassoHandoff) => void): Unsubscribe
+  }
+  /** Screen Lasso (@shared/lasso): user-triggered region selection overlay + customizable presets. */
+  lasso: {
+    start(opts?: import('./lasso').LassoStartOptions): Promise<{ ok: boolean; error?: string }>
+    frame(): Promise<import('./lasso').LassoDisplayFrame | null>
+    cancel(): void
+    commit(req: import('./lasso').LassoCommitRequest): Promise<import('./lasso').LassoCommitResult>
+    openSettings(): void
+    getPrefs(): Promise<import('./lasso').LassoPrefsSnapshot>
+    setPrefs(prefs: import('./lasso').LassoPrefs): Promise<import('./lasso').LassoPrefsSnapshot>
+    copyReply(req: import('./lasso').LassoCopyReplyRequest): Promise<import('./lasso').LassoCopyReplyResult>
+  }
+  /** Skill Recording (Phase 2, @shared/skill-record): region video recording & video import. */
+  skillRecord: {
+    state(): Promise<import('./skill-record').SkillRecordState>
+    stop(): Promise<import('./skill-record').SkillRecordActionResult>
+    cancel(): Promise<import('./skill-record').SkillRecordActionResult>
+    pickVideo(): Promise<import('./skill-record').SkillRecordActionResult>
+    ingestUrl(url: string): Promise<import('./skill-record').SkillRecordActionResult>
+    openFolder(): Promise<{ ok: boolean; error?: string }>
+    reveal(filePath?: string): Promise<{ ok: boolean; error?: string }>
+    onChanged(cb: (state: import('./skill-record').SkillRecordState) => void): Unsubscribe
   }
   loop: {
     /** The registered local projects (the board's sidebar). */

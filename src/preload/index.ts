@@ -55,8 +55,9 @@ const api: BeaconBridge = {
     },
     getSettings: () => ipcRenderer.invoke(IPC.CONNECTION_GET_SETTINGS),
     saveSettings: (req: SaveConnectionSettingsRequest) => ipcRenderer.invoke(IPC.CONNECTION_SAVE_SETTINGS, req),
-    onOpenSettings: (cb: () => void) => {
-      const listener = (): void => cb()
+    onOpenSettings: (cb: (section?: string) => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, section?: unknown): void =>
+        cb(typeof section === 'string' && section ? section : undefined)
       ipcRenderer.on(IPC.OPEN_SETTINGS, listener)
       return () => ipcRenderer.removeListener(IPC.OPEN_SETTINGS, listener)
     },
@@ -291,7 +292,37 @@ const api: BeaconBridge = {
   capture: {
     openMain: (sessionId: string) => ipcRenderer.send(IPC.CAPTURE_OPEN_MAIN, sessionId),
     hold: (on: boolean) => ipcRenderer.send(IPC.CAPTURE_HOLD, on),
-    shot: (sourceId: string) => ipcRenderer.invoke(IPC.CAPTURE_SHOT, sourceId)
+    shot: (sourceId: string) => ipcRenderer.invoke(IPC.CAPTURE_SHOT, sourceId),
+    pendingHandoff: () => ipcRenderer.invoke(IPC.CAPTURE_PENDING_HANDOFF),
+    onHandoff: (cb) => {
+      const listener = (_e: Electron.IpcRendererEvent, handoff: Parameters<typeof cb>[0]): void => cb(handoff)
+      ipcRenderer.on(IPC.CAPTURE_HANDOFF, listener)
+      return () => ipcRenderer.removeListener(IPC.CAPTURE_HANDOFF, listener)
+    }
+  },
+  lasso: {
+    start: (opts) => ipcRenderer.invoke(IPC.LASSO_START, opts),
+    frame: () => ipcRenderer.invoke(IPC.LASSO_FRAME),
+    cancel: () => ipcRenderer.send(IPC.LASSO_CANCEL),
+    commit: (req) => ipcRenderer.invoke(IPC.LASSO_COMMIT, req),
+    openSettings: () => ipcRenderer.send(IPC.LASSO_OPEN_SETTINGS),
+    getPrefs: () => ipcRenderer.invoke(IPC.LASSO_PREFS_GET),
+    setPrefs: (prefs) => ipcRenderer.invoke(IPC.LASSO_PREFS_SET, prefs),
+    copyReply: (req) => ipcRenderer.invoke(IPC.LASSO_COPY_REPLY, req)
+  },
+  skillRecord: {
+    state: () => ipcRenderer.invoke(IPC.SKILL_RECORD_STATE),
+    stop: () => ipcRenderer.invoke(IPC.SKILL_RECORD_STOP),
+    cancel: () => ipcRenderer.invoke(IPC.SKILL_RECORD_CANCEL),
+    pickVideo: () => ipcRenderer.invoke(IPC.SKILL_RECORD_PICK_VIDEO),
+    ingestUrl: (url: string) => ipcRenderer.invoke(IPC.SKILL_RECORD_INGEST_URL, url),
+    openFolder: () => ipcRenderer.invoke(IPC.SKILL_RECORD_OPEN_FOLDER),
+    reveal: (filePath?: string) => ipcRenderer.invoke(IPC.SKILL_RECORD_REVEAL, filePath),
+    onChanged: (cb) => {
+      const listener = (_e: Electron.IpcRendererEvent, state: Parameters<typeof cb>[0]): void => cb(state)
+      ipcRenderer.on(IPC.SKILL_RECORD_CHANGED, listener)
+      return () => ipcRenderer.removeListener(IPC.SKILL_RECORD_CHANGED, listener)
+    }
   },
   screenshot: {
     sources: () => ipcRenderer.invoke(IPC.SCREENSHOT_SOURCES),

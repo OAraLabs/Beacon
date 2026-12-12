@@ -14,6 +14,7 @@ import { READ_FAILED, RESTARTING, RESTART_COPY, type NetworkRead, type RestartOu
 import { OWNER_SETTINGS_COPY, type OwnerOutcome } from '@shared/owner-promotion'
 import { useDeviceRole } from './OwnerOnlyNote'
 import { WorkerModelSection } from './WorkerModelSection'
+import { ScreenLassoSection } from './ScreenLassoSection'
 
 /** For the words that name this computer: "this Mac" on macOS, "this computer" elsewhere. */
 const PLATFORM = window.beacon?.platform ?? ''
@@ -737,12 +738,17 @@ export function ConnectionSettings({ onClose, onSetUpAgain, at = null }: { onClo
       .finally(() => setLoading(false))
   }, [])
 
-  // Opened from an owner-only note: "Make this Beacon an owner" in view, its code field ready to type in.
+  // Opened from an owner-only note or from Screen Lasso ("Customize actions…"): scroll the target section into view.
   useEffect(() => {
-    if (loading || at !== 'make-owner') return
-    const section = document.querySelector<HTMLElement>('[data-testid="make-owner"]')
-    section?.scrollIntoView({ block: 'center' })
-    document.querySelector<HTMLInputElement>('[data-testid="make-owner-code"]')?.focus({ preventScroll: true })
+    if (loading) return
+    if (at === 'make-owner') {
+      const section = document.querySelector<HTMLElement>('[data-testid="make-owner"]')
+      section?.scrollIntoView({ block: 'center' })
+      document.querySelector<HTMLInputElement>('[data-testid="make-owner-code"]')?.focus({ preventScroll: true })
+    } else if (at === 'lasso') {
+      const section = document.querySelector<HTMLElement>('[data-testid="screen-lasso-settings"]')
+      section?.scrollIntoView({ block: 'start' })
+    }
   }, [loading, at])
 
   const canSave = apiBase.trim().length > 0 && wsUrl.trim().length > 0 && !busy
@@ -979,6 +985,7 @@ export function ConnectionSettings({ onClose, onSetUpAgain, at = null }: { onClo
             <OtherComputersSection />
             <OwnerSection />
             <ViewsSection />
+            <ScreenLassoSection />
             <NotificationsSection />
             <LoginItemSection />
             <WorkerModelSection />

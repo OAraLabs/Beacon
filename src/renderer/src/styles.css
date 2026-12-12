@@ -4609,11 +4609,18 @@ body.is-resizing-panel {
   color: var(--ink3); /* brass — the wordmark, not body text */
   pointer-events: none;
 }
-.app-chrome-cmdk {
+.app-chrome-actions {
   margin-left: auto;
   display: flex;
   align-items: center;
   gap: 6px;
+  -webkit-app-region: no-drag;
+}
+.app-chrome-lasso,
+.app-chrome-cmdk {
+  display: flex;
+  align-items: center;
+  gap: 5px;
   height: 22px;
   padding: 0 8px;
   border-radius: 5px;
@@ -4625,9 +4632,19 @@ body.is-resizing-panel {
   cursor: pointer;
   -webkit-app-region: no-drag;
 }
+.app-chrome-lasso:hover,
 .app-chrome-cmdk:hover {
   background: var(--line);
   color: var(--ink);
+}
+.app-chrome-lasso.is-recording {
+  background: var(--sang);
+  border-color: var(--sang);
+  color: var(--on-sang);
+}
+.app-chrome-lasso.is-recording:hover {
+  background: var(--sang);
+  color: var(--on-sang);
 }
 
 /* ── Autonomy chip (MATCH_SPEC R3.1) ──────────────────────────────────────────

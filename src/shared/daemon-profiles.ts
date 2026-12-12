@@ -5,6 +5,7 @@
 // No Node/Electron imports (same rule as the rest of src/shared).
 
 import { SAVED_PROMPTS_KEY } from './saved-prompts'
+import { LASSO_SETTINGS_KEY } from './lasso'
 import { UI_MODE_KEY } from './ui-mode'
 import { FONT_PRESET_KEY } from './typography'
 import { GYM_ADDRESS_KEY } from './gym'
@@ -87,6 +88,7 @@ export const BEACON_SETTING_KEYS: readonly string[] = [
   ONBOARDING_KNOWN_KEY,
   ONBOARDING_LAN_ASKED_KEY,
   SAVED_PROMPTS_KEY, // saved prompts are the person's, whichever Prometheus they are talking to
+  LASSO_SETTINGS_KEY, // Screen Lasso hotkey and custom presets are this Beacon's local preferences
   UI_MODE_KEY, // everyday or full: how this person likes Beacon
   FONT_PRESET_KEY, // editorial/classic/sans/mono: how this person likes Beacon's typography
   ARMILLA_FRAME_KEY, // santucci/keplerian/astrolabe: watchmaker instrument frame for Armilla v2

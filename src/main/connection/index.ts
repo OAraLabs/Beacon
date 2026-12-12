@@ -43,6 +43,7 @@ import type { ProofControl } from '../identity'
  */
 
 export class ConnectionManager extends EventEmitter {
+  private readonly apiBase: string
   private readonly rest: RestClient
   private readonly socket: GatewaySocket
   private status: ConnectionStatus
@@ -87,6 +88,7 @@ export class ConnectionManager extends EventEmitter {
     // (:8010) as a first-frame auth message — the daemon (>= dbcce28) requires it on the socket
     // whenever a token is configured. No token => WS auth is off daemon-side, so we send none.
     // (The legacy `_wsAuth` capability flag is no longer a gate; kept only for call-site compat.)
+    this.apiBase = cfg.apiBase
     this.rest = new RestClient(cfg.apiBase, token, () => this.clearance())
     this.plainHome = notEncrypted(cfg.apiBase, cfg.wsUrl)
     this.role = roles.recall()
@@ -424,6 +426,16 @@ export class ConnectionManager extends EventEmitter {
     if (isApprovalAnswerPath(path)) return Promise.reject(new Error('Approval requests are answered on their cards in Beacon, not through this call. Nothing was sent.'))
     if (path.startsWith(MCP_SERVERS_PATH) || isExtensionProxyPath(path)) return this.rest.writeDaemon(path, body, method)
     return this.trackAuth(this.rest.writeDaemon(path, body, method))
+  }
+
+  /** Configured Prometheus REST base URL (used to decide local path vs multipart remote upload). */
+  getApiBase(): string {
+    return this.apiBase
+  }
+
+  /** Owner-only multipart upload of a screen recording to a remote Prometheus daemon. */
+  uploadVideoIngest(bytes: Uint8Array, filename: string, mimeType?: string): Promise<unknown> {
+    return this.trackAuth(this.rest.uploadVideoIngest(bytes, filename, mimeType))
   }
 
   /** One chat-projects call, as the status and body it got (the reader says what it means). Only a refused key is noticed here, as every

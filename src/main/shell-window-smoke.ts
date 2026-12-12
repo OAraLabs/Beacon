@@ -20,7 +20,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isShellDocument, mayShellWindowNavigate, shellSenderRefusal, type ShellSenderFacts } from '@shared/shell-window'
 
-const EXPECTED_CHECKS = 43
+const EXPECTED_CHECKS = 47
 let checks = 0
 let failures = 0
 let reported = false
@@ -143,10 +143,16 @@ function main(): void {
   }
   // Main, quick-capture and the HUD in index.ts; the pop-out in popout-window.ts (the terminal and
   // the browser both open it); a session window in session-windows.ts (one per popped-out
-  // conversation, @shared/session-windows). A sixth window must be counted here on purpose, not slip in.
+  // conversation, @shared/session-windows); Screen Lasso overlay in lasso-ipc.ts (#lasso);
+  // floating live Recording Pill in skill-record-ipc.ts (#record-pill).
   assert(
-    bridgedTotal === 5 && per['index.ts']?.bridged === 3 && per['popout-window.ts']?.bridged === 1 && per['session-windows.ts']?.bridged === 1,
-    'the bridged windows are the five known ones',
+    bridgedTotal === 7 &&
+      per['index.ts']?.bridged === 3 &&
+      per['popout-window.ts']?.bridged === 1 &&
+      per['session-windows.ts']?.bridged === 1 &&
+      per['lasso-ipc.ts']?.bridged === 1 &&
+      per['skill-record-ipc.ts']?.bridged === 1,
+    'the bridged windows are the seven known ones',
     JSON.stringify(per)
   )
   for (const [f, w] of Object.entries(per)) {

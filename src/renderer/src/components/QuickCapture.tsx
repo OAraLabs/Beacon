@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { SessionSummary } from '@shared/ipc'
+import {
+  EMPTY_START_FORM,
+  computerTaskStartBody,
+  isNeedsApp,
+  pickerRows,
+  startFormError,
+  type DoorRefusal,
+  type StartForm
+} from '@shared/computer-door'
+import { buildActContextCaption, type LassoHandoff, type LassoRect, type LassoReplyDelivery } from '@shared/lasso'
 import { screenAccessHint, screenshotFilename, type CaptureSourcesResult } from '@shared/capture'
 import {
   CAPTURE_DEFAULT_TARGET,
@@ -155,14 +165,30 @@ export function QuickCapture() {
   const [sending, setSending] = useState(false)
   const [files, setFiles] = useState<PendingFile[]>([])
   const [note, setNote] = useState('')
+  const [copiedReply, setCopiedReply] = useState(false)
+  // Phase 3 Box-to-Act (approval-gated Computer Use) state
+  const [actMode, setActMode] = useState(false)
+  const [actForm, setActForm] = useState<StartForm>(EMPTY_START_FORM)
+  const [actRegion, setActRegion] = useState<LassoRect | undefined>(undefined)
+  const [actSkill, setActSkill] = useState<string | undefined>(undefined)
+  const [actApps, setActApps] = useState<string[]>([])
+  const [actRefusal, setActRefusal] = useState<DoorRefusal | null>(null)
+  const [actBusy, setActBusy] = useState(false)
   // The screenshot picker: null = closed; `sources` null = still listing.
   const [picker, setPicker] = useState<{ sources: CaptureSourcesResult | null; busy: boolean } | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const targetRef = useRef(target)
+  const sendingRef = useRef(sending)
+  const seenHandoffIds = useRef<Set<string>>(new Set())
+  const replyTextRef = useRef('')
+  const activeAutoCopyRef = useRef<{ label: string; delivery: LassoReplyDelivery; notifyOnCopy: boolean } | null>(null)
   useEffect(() => {
     targetRef.current = target
   }, [target])
+  useEffect(() => {
+    sendingRef.current = sending
+  }, [sending])
 
   // Session choices + last-used target; refresh whenever the mini window regains focus.
   useEffect(() => {
@@ -189,13 +215,48 @@ export function QuickCapture() {
       if (!('sessionId' in f) || f.sessionId !== targetRef.current) return
       if (f.kind === 'delta') {
         setStreaming(true)
+        replyTextRef.current += f.content
         setReply((r) => r + f.content)
       } else if (f.kind === 'done') {
         setStreaming(false)
+        const pending = activeAutoCopyRef.current
+        if (pending && (pending.delivery === 'silent-copy' || pending.delivery === 'quick-capture-copy')) {
+          activeAutoCopyRef.current = null
+          const finalText = replyTextRef.current.trim()
+          if (finalText) {
+            void b.lasso
+              .copyReply({
+                text: finalText,
+                label: pending.label,
+                sessionId: f.sessionId,
+                notify: pending.notifyOnCopy
+              })
+              .then((res) => {
+                if (res.ok) setCopiedReply(true)
+              })
+              .catch(() => undefined)
+          }
+        }
       } else if (f.kind === 'error') {
         // A turn that died says so here too; without this the caret blinks forever.
         setStreaming(false)
-        setNote(f.hint ? `${f.message} ${f.hint}` : f.message)
+        const errMsg = f.hint ? `${f.message} ${f.hint}` : f.message
+        setNote(errMsg)
+        const pending = activeAutoCopyRef.current
+        if (pending) {
+          activeAutoCopyRef.current = null
+          if (pending.delivery === 'silent-copy') {
+            void b.lasso
+              .copyReply({
+                text: '',
+                label: pending.label,
+                sessionId: f.sessionId,
+                notify: pending.notifyOnCopy,
+                error: errMsg
+              })
+              .catch(() => undefined)
+          }
+        }
       }
     })
     return off
@@ -269,22 +330,29 @@ export function QuickCapture() {
       })
   }
 
-  const send = async (): Promise<void> => {
-    if (!captureCanSend(draft, files.length, sending)) return
+  const sendPayload = async (rawText: string, staged: PendingFile[]): Promise<void> => {
+    if (!captureCanSend(rawText, staged.length, sendingRef.current)) return
     const b = window.beacon
     if (!b) return
-    const text = draft.trim()
-    const staged = files
+    const text = rawText.trim()
+    sendingRef.current = true
     setSending(true)
     setNote('')
+    setCopiedReply(false)
     try {
-      let sessionId = target
+      let sessionId = targetRef.current
       if (sessionId === CAPTURE_NEW_TARGET) {
         // Declares its gateway, as the main window's New chat does (@shared/session-sources).
         const res = (await b.daemon.write('/api/sessions', { gateway: BEACON_GATEWAY }, 'POST').catch(() => null)) as { session_id?: string } | null
         if (!res?.session_id) {
           // Nothing was cleared: the text and the files are still here to send again.
-          setNote('Could not start a new conversation. Open Beacon to see whether it is connected, then try again.')
+          const msg = 'Could not start a new conversation. Open Beacon to see whether it is connected, then try again.'
+          setNote(msg)
+          const pending = activeAutoCopyRef.current
+          if (pending?.delivery === 'silent-copy') {
+            activeAutoCopyRef.current = null
+            void b.lasso.copyReply({ text: '', label: pending.label, notify: pending.notifyOnCopy, error: msg }).catch(() => undefined)
+          }
           return
         }
         sessionId = res.session_id
@@ -292,6 +360,7 @@ export function QuickCapture() {
         setStarted(sessionId)
         setTarget(sessionId)
       }
+      replyTextRef.current = ''
       setReply('')
       setStreaming(true)
       setDraft('')
@@ -314,10 +383,126 @@ export function QuickCapture() {
         setDraft((cur) => restoreAfterFailedSend(text, staged, sent, { draft: cur, files: [] }).draft)
         setFiles((cur) => restoreAfterFailedSend(text, staged, sent, { draft: '', files: cur }).files)
         const why = err instanceof Error ? err.message : String(err)
-        setNote(sent > 0 ? `${sent} of ${staged.length} files went, then: ${why}. The rest are back in the box.` : `Not sent: ${why}`)
+        const msg = sent > 0 ? `${sent} of ${staged.length} files went, then: ${why}. The rest are back in the box.` : `Not sent: ${why}`
+        setNote(msg)
+        const pending = activeAutoCopyRef.current
+        if (pending?.delivery === 'silent-copy') {
+          activeAutoCopyRef.current = null
+          void b.lasso.copyReply({ text: '', label: pending.label, sessionId, notify: pending.notifyOnCopy, error: msg }).catch(() => undefined)
+        }
       }
     } finally {
+      sendingRef.current = false
       setSending(false)
+    }
+  }
+
+  const send = async (): Promise<void> => {
+    await sendPayload(draft, files)
+  }
+
+  // Receive Screen Lasso handoffs (both live pushes and any queued handoff from cold-start).
+  useEffect(() => {
+    const b = window.beacon
+    if (!b) return
+    const applyHandoff = (h: LassoHandoff | null): void => {
+      if (!h || seenHandoffIds.current.has(h.id)) return
+      seenHandoffIds.current.add(h.id)
+      const shot = stagedScreenshot(h.base64, h.mimeType, h.filename)
+      setPicker(null)
+      setNote('')
+      setCopiedReply(false)
+      setActRefusal(null)
+      if (h.mode === 'act') {
+        setActMode(true)
+        setActForm({ goal: h.prompt, text: '', app: '' })
+        setActRegion(h.region)
+        setActSkill(h.skillName)
+        setFiles([shot])
+        setReply('')
+        setStreaming(false)
+        void b.computer
+          .listApps()
+          .then((res) => {
+            if (res.ok) setActApps(pickerRows(res.value?.apps ?? []))
+            else setActRefusal(res.refusal)
+          })
+          .catch(() => undefined)
+        return
+      }
+      setActMode(false)
+      if (h.autoSend) {
+        activeAutoCopyRef.current =
+          h.delivery === 'silent-copy' || h.delivery === 'quick-capture-copy'
+            ? { label: h.label, delivery: h.delivery, notifyOnCopy: h.notifyOnCopy !== false }
+            : null
+        setDraft(h.prompt)
+        setFiles([shot])
+        void sendPayload(h.prompt, [shot])
+      } else {
+        activeAutoCopyRef.current = null
+        replyTextRef.current = ''
+        setReply('')
+        setStreaming(false)
+        setDraft(h.prompt)
+        setFiles([shot])
+        inputRef.current?.focus()
+      }
+    }
+    const off = b.capture.onHandoff(applyHandoff)
+    void b.capture.pendingHandoff().then(applyHandoff).catch(() => undefined)
+    return off
+  }, [])
+
+  const startActTask = async (): Promise<void> => {
+    const b = window.beacon
+    if (!b || actBusy) return
+    const formErr = startFormError(actForm)
+    if (formErr) {
+      setNote(formErr)
+      return
+    }
+    setActBusy(true)
+    setNote('')
+    setActRefusal(null)
+    try {
+      let sessionId = targetRef.current
+      if (sessionId === CAPTURE_NEW_TARGET) {
+        const res = (await b.daemon.write('/api/sessions', { gateway: BEACON_GATEWAY }, 'POST').catch(() => null)) as {
+          session_id?: string
+        } | null
+        if (!res?.session_id) {
+          setNote('Could not start a new conversation. Open Beacon to verify your connection.')
+          return
+        }
+        sessionId = res.session_id
+        targetRef.current = sessionId
+        setStarted(sessionId)
+        setTarget(sessionId)
+      }
+      void b.settings.set(CAPTURE_TARGET_KEY, sessionId).catch(() => undefined)
+      // Upload the cropped box screenshot as visual context before starting the gated computer-use task.
+      if (files.length > 0) {
+        const caption = buildActContextCaption(actRegion, actForm.goal, actSkill)
+        await sendUploads((req) => b.chat.upload(req), sessionId, files, caption)
+      }
+      const res = await b.computer.startTask(computerTaskStartBody(actForm, sessionId))
+      if (res.ok) {
+        setFiles([])
+        setActMode(false)
+        setActForm(EMPTY_START_FORM)
+        // Hand focus to Beacon's main window on this session so ProgressPane + SecurityGate approval cards run live.
+        b.capture.openMain(sessionId)
+      } else if (isNeedsApp(res.refusal)) {
+        setActApps(pickerRows(res.refusal.options))
+        setActRefusal(res.refusal)
+      } else {
+        setActRefusal(res.refusal)
+      }
+    } catch (err) {
+      setNote(err instanceof Error ? err.message : String(err))
+    } finally {
+      setActBusy(false)
     }
   }
 
@@ -341,31 +526,114 @@ export function QuickCapture() {
   }
 
   const hint = picker?.sources ? screenAccessHint(picker.sources.access) : ''
+  const actFormErr = startFormError(actForm)
   return (
     <div style={shell} onKeyDown={onKey}>
-      <div style={inputRow}>
-        <span style={{ color: 'var(--c-arc)', display: 'inline-flex', flexShrink: 0 }} aria-hidden>
-          <Icon name="zap" size={16} />
-        </span>
-        <textarea
-          ref={inputRef}
-          style={textArea}
-          rows={2}
-          autoFocus
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onPaste={(e) => {
-            const pasted = Array.from(e.clipboardData.files)
-            if (pasted.length > 0) {
-              e.preventDefault()
-              void addFiles(pasted)
-            }
-          }}
-          placeholder="Ask Prometheus…  (Enter to send · ⌘V adds a copied file or image · Esc to hide)"
-          spellCheck={false}
-          aria-label="Message"
-        />
-      </div>
+      {actMode ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minHeight: 0, overflowY: 'auto' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--c-text)' }}>
+              Computer Use · approval-gated{actSkill ? ` · ${actSkill}` : ''}
+            </span>
+            <button
+              style={toolBtn(actBusy)}
+              disabled={actBusy}
+              onClick={() => {
+                setActMode(false)
+                setDraft(actForm.goal)
+              }}
+            >
+              Switch to Chat
+            </button>
+          </div>
+          <input
+            type="text"
+            style={{ ...textArea, flex: 'none', padding: '7px 10px', fontSize: 12 }}
+            value={actForm.goal}
+            disabled={actBusy}
+            onChange={(e) => setActForm((f) => ({ ...f, goal: e.target.value }))}
+            placeholder="Goal (e.g. Fill out the highlighted form)"
+            aria-label="Computer use goal"
+          />
+          <input
+            type="text"
+            style={{ ...textArea, flex: 'none', padding: '7px 10px', fontSize: 12 }}
+            value={actForm.text}
+            disabled={actBusy}
+            onChange={(e) => setActForm((f) => ({ ...f, text: e.target.value }))}
+            placeholder="Optional text to type (kept separate from goal)"
+            aria-label="Text to type"
+          />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <select
+              style={{ ...selectStyle, flex: 1, maxWidth: 'none', padding: '6px 8px', fontSize: 12 }}
+              value={actForm.app}
+              disabled={actBusy}
+              onChange={(e) => setActForm((f) => ({ ...f, app: e.target.value }))}
+              aria-label="Target application"
+            >
+              <option value="">Use bound app (or ask)</option>
+              {actApps.map((appName) => (
+                <option key={appName} value={appName}>
+                  {appName}
+                </option>
+              ))}
+            </select>
+            <button
+              style={{
+                padding: '6px 12px',
+                borderRadius: 'var(--r-2)',
+                border: `1px solid ${actBusy || actFormErr ? 'var(--c-line)' : 'var(--sang)'}`,
+                background: actBusy || actFormErr ? 'var(--c-inset)' : 'var(--sang)',
+                color: actBusy || actFormErr ? 'var(--c-text-faint)' : 'var(--on-sang)',
+                cursor: actBusy || actFormErr ? 'not-allowed' : 'pointer',
+                font: 'inherit',
+                fontSize: 12,
+                fontWeight: 600,
+                whiteSpace: 'nowrap'
+              }}
+              disabled={actBusy || actFormErr !== null}
+              onClick={() => void startActTask()}
+            >
+              {actBusy ? 'Starting…' : 'Run with approvals'}
+            </button>
+          </div>
+          {actRefusal ? (
+            <div style={{ fontSize: 11, color: 'var(--c-warn-text)', lineHeight: 1.45 }} role="status">
+              <div>{actRefusal.message}</div>
+              {actRefusal.describes ? <div style={{ color: 'var(--c-text-dim)' }}>{actRefusal.describes}</div> : null}
+            </div>
+          ) : (
+            <div style={{ fontSize: 11, color: 'var(--c-text-dim)', lineHeight: 1.4 }}>
+              Every click or keystroke will prompt for your approval in Beacon before anything runs.
+            </div>
+          )}
+        </div>
+      ) : (
+        <div style={inputRow}>
+          <span style={{ color: 'var(--c-arc)', display: 'inline-flex', flexShrink: 0 }} aria-hidden>
+            <Icon name="zap" size={16} />
+          </span>
+          <textarea
+            ref={inputRef}
+            style={textArea}
+            rows={2}
+            autoFocus
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onPaste={(e) => {
+              const pasted = Array.from(e.clipboardData.files)
+              if (pasted.length > 0) {
+                e.preventDefault()
+                void addFiles(pasted)
+              }
+            }}
+            placeholder="Ask Prometheus…  (Enter to send · ⌘V adds a copied file or image · Esc to hide)"
+            spellCheck={false}
+            aria-label="Message"
+          />
+        </div>
+      )}
 
       {files.length > 0 ? (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} role="group" aria-label="Attached">
@@ -447,6 +715,19 @@ export function QuickCapture() {
           <Icon name="camera" size={12} />
         </button>
         <span style={{ flex: 1 }} />
+        {reply.trim().length > 0 ? (
+          <button
+            style={linkBtn}
+            onClick={() => {
+              void navigator.clipboard.writeText(reply).then(() => {
+                setCopiedReply(true)
+                setTimeout(() => setCopiedReply(false), 1800)
+              })
+            }}
+          >
+            {copiedReply ? 'Copied' : 'Copy reply'}
+          </button>
+        ) : null}
         {target !== CAPTURE_NEW_TARGET ? (
           <button style={linkBtn} onClick={() => window.beacon?.capture.openMain(target)}>
             Open in Beacon <Icon name="chevron-right" size={11} />
