@@ -2606,7 +2606,12 @@ export function MainView() {
           ) : view === 'skills' ? (
             <SkillsPanel />
           ) : view === 'artifacts' ? (
-            <ArtifactsPanel />
+            <ArtifactsPanel
+              onBuildArtifact={(prompt) => {
+                setView('chat')
+                sendToChat(prompt)
+              }}
+            />
           ) : view === 'wiki' ? (
             <WikiPanel />
           ) : view === 'integrations' ? (
@@ -2627,6 +2632,10 @@ export function MainView() {
             onOpenSession={(id) => {
               setView('chat')
               void select(id)
+            }}
+            onSendToChat={(text) => {
+              setView('chat')
+              sendToChat(text)
             }}
           />
         ) : null}

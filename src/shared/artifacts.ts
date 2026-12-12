@@ -106,9 +106,13 @@ export function renderKindFor(mime: string | undefined, name: string): ArtifactR
   return null
 }
 
+const VERSION_ID_RE = /^[0-9a-f]{16}$/
+
 /** The URL the renderer embeds for a rendered artifact. Content id only — never a path. */
-export function artifactRenderUrl(id: string, kind: ArtifactRenderKind): string {
-  return `${ARTIFACT_RENDER_SCHEME}://render/${encodeURIComponent(id)}?kind=${kind}`
+export function artifactRenderUrl(id: string, kind: ArtifactRenderKind, versionId?: string): string {
+  const base = `${ARTIFACT_RENDER_SCHEME}://render/${encodeURIComponent(id)}?kind=${kind}`
+  if (versionId && VERSION_ID_RE.test(versionId)) return `${base}&version=${versionId}`
+  return base
 }
 
 /**
@@ -118,11 +122,18 @@ export function artifactRenderUrl(id: string, kind: ArtifactRenderKind): string 
  * and never carries one. The render itself is the whole file whatever `peek` says.
  */
 export function renderTargetFor(
-  a: { id: string; name: string },
+  a: { id: string; name: string; state_key?: string },
   kind: ArtifactRenderKind,
   peek?: { text: string; truncated: boolean }
 ): Extract<PreviewTarget, { kind: 'render' }> {
-  const target = { kind: 'render' as const, title: a.name, url: artifactRenderUrl(a.id, kind), renderKind: kind }
+  const target = {
+    kind: 'render' as const,
+    title: a.name,
+    url: artifactRenderUrl(a.id, kind),
+    renderKind: kind,
+    artifactId: a.id,
+    ...(a.state_key ? { stateKey: a.state_key } : {})
+  }
   if (kind === 'pdf' || !peek) return target
   return { ...target, source: peek.text, sourceTruncated: peek.truncated }
 }
@@ -222,7 +233,7 @@ export function mediaRenderUrl(sourcePath: string): string {
 /** What a beacon-artifact:// URL asks for: a rendered artifact by content id, media bytes, or an
  * inline image thumbnail by content id. */
 export type ArtifactRequestParse =
-  | { kind: ArtifactRenderKind; id: string }
+  | { kind: ArtifactRenderKind; id: string; versionId?: string }
   | { kind: 'media'; path: string }
   | { kind: 'image'; id: string }
 
@@ -271,6 +282,11 @@ export function parseArtifactRenderUrl(url: string): ArtifactRequestParse | null
     return null
   }
   if (!id) return null
+  const versionParam = u.searchParams.get('version')
+  if (versionParam !== null) {
+    if (!VERSION_ID_RE.test(versionParam)) return null
+    return { id, kind, versionId: versionParam }
+  }
   return { id, kind }
 }
 

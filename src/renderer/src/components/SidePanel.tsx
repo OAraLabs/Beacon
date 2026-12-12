@@ -211,7 +211,7 @@ export function SidePanel({ pane, width, onWidth, onClose, onSendToChat, onOpenS
           </button>
         </div>
         <div className="side-panel-body">
-          {pane === 'inspector' ? <PreviewPane embedded onOpenSession={onOpenSession} /> : null}
+          {pane === 'inspector' ? <PreviewPane embedded onOpenSession={onOpenSession} onSendToChat={onSendToChat} /> : null}
           <BrowserPane hidden={pane !== 'browser'} onSendToChat={onSendToChat} />
           {pane === 'terminal' ? <TerminalPanel /> : null}
           {pane === 'progress' ? (
