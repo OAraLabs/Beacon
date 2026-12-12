@@ -37,13 +37,14 @@ import {
   CONNECTOR_CATEGORIES,
   filterConnectorCatalog,
   findInstalledForPreset,
+  findPresetForServer,
   initialPresetDraft,
   presetOAuthProblem,
   presetOAuthServerBody,
   presetProblem,
   presetServerBody
 } from '@shared/connector-catalog'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 let failures = 0
@@ -306,6 +307,24 @@ console.log('[smoke] === 6. curated remote connector gallery catalog ===')
   assert(matchedByUrl?.id === 'my-gh', 'installed detection matches remote preset by normalized URL even under a custom name')
   const ctx7 = CONNECTOR_CATALOG.find((p) => p.id === 'context7')!
   assert(findInstalledForPreset(ctx7, parsed)?.id === 'context7', 'installed detection matches by preset id')
+  assert(findPresetForServer({ id: 'my-gh', name: 'my-gh', url: 'https://api.githubcopilot.com/mcp' })?.id === 'github', 'findPresetForServer matches installed server by normalized URL')
+  assert(findPresetForServer({ id: 'supabase', name: 'supabase' })?.id === 'supabase', 'findPresetForServer matches installed server by id')
+
+  console.log('[smoke] === 7. third-party brand logos folder + NOTICE ===')
+  const logoDir = join(process.cwd(), 'src/renderer/src/assets/connector-logos')
+  const notice = readFileSync(join(logoDir, 'NOTICE'), 'utf8')
+  const logoComponent = readFileSync(join(process.cwd(), 'src/renderer/src/components/ConnectorLogo.tsx'), 'utf8')
+  assert(/excluded from mit/i.test(notice) && /not licensed under the mit license/i.test(notice), 'connector-logos/NOTICE explicitly excludes marks from MIT license')
+  assert(/respective owners/i.test(notice) && /nominative identification/i.test(notice), 'connector-logos/NOTICE states ownership and service-identification-only use')
+  const svgFiles = readdirSync(logoDir).filter((f) => f.endsWith('.svg')).sort()
+  assert(svgFiles.length >= 8, `connector-logos/ contains unmodified official SVG files (${svgFiles.length})`)
+  for (const file of svgFiles) {
+    const raw = readFileSync(join(logoDir, file), 'utf8')
+    const hasBad = /<script|foreignObject|onload|onerror|javascript:|href\s*=\s*["']https?:\/\//i.test(raw)
+    assert(!hasBad, `brand SVG ${file}: no script, foreignObject, handler, or external URL`)
+    assert(notice.includes(file), `brand SVG ${file}: documented with provenance in NOTICE`)
+    assert(logoComponent.includes(`connector-logos/${file}`), `brand SVG ${file}: imported in ConnectorLogo.tsx`)
+  }
 }
 
 console.log('')

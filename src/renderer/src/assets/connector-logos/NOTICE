@@ -1,0 +1,53 @@
+THIRD-PARTY BRAND LOGOS NOTICE — EXCLUDED FROM MIT LICENSE
+
+The logo files in this directory are official, unmodified brand assets obtained
+from each company's official brand kit, press kit, or first-party repository.
+
+All trademarks, service marks, and logos in this directory are the exclusive
+property of their respective owners. They are included in Beacon solely for
+nominative identification of the corresponding third-party MCP services in the
+Connector Gallery and installed connector list. Their presence does not imply
+affiliation, sponsorship, or endorsement by any trademark owner.
+
+EXCLUSION FROM MIT LICENSE
+Notwithstanding the MIT License at the root of this repository, the logo files
+in this directory are NOT licensed under the MIT License. Any use, reproduction,
+or redistribution of these files must comply with the applicable trademark
+owner's brand guidelines and terms.
+
+PROVENANCE (unmodified files)
+
+- context7.svg
+  Owner: Upstash, Inc. (Context7)
+  Source: https://github.com/upstash/context7 (public/context7-icon-green.svg)
+
+- exa-dark.svg, exa-light.svg
+  Owner: Exa Labs, Inc.
+  Source: https://exa.ai/brand (exa-logos.zip: exa-logomark-white.svg, exa-logomark-blue.svg)
+
+- figma.svg
+  Owner: Figma, Inc.
+  Source: https://www.figma.com/using-the-figma-brand/ (Figma Icon (Full-color).svg)
+
+- github-dark.svg, github-light.svg
+  Owner: GitHub, Inc.
+  Source: https://brand.github.com (GitHub_Logos.zip: GitHub_Invertocat_White.svg, GitHub_Invertocat_Black.svg)
+
+- home-assistant-dark.svg, home-assistant-light.svg
+  Owner: Open Home Foundation (Home Assistant)
+  Source: https://github.com/home-assistant/assets (home-assistant-logo.zip: home-assistant-logomark-monochrome-on-dark.svg, home-assistant-logomark-color-on-light.svg)
+
+- linear-dark.svg, linear-light.svg
+  Owner: Linear Orbit, Inc.
+  Source: https://linear.app/brand (Linear-Brand-Assets.zip: logo-light.svg, logo-dark.svg)
+
+- supabase.svg
+  Owner: Supabase, Inc.
+  Source: https://supabase.com/brand-assets / https://github.com/supabase/supabase (supabase-logo-icon.svg)
+
+- vercel-dark.svg, vercel-light.svg
+  Owner: Vercel Inc.
+  Source: https://vercel.com/geist/brands (vercel-assets.zip: vercel-icon-dark.svg, vercel-icon-light.svg)
+
+Presets without a brand file in this directory (Notion, Jira & Confluence /
+Atlassian, Cloudflare, Stripe, Sentry) use Beacon's generic monochrome glyph.

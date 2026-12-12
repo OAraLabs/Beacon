@@ -351,6 +351,18 @@ export function findInstalledForPreset(preset: ConnectorPreset, servers: readonl
   })
 }
 
+/** Find the curated preset matching an installed server (by id/name or normalized remote URL). */
+export function findPresetForServer(server: Pick<McpServer, 'id' | 'name' | 'url'>): ConnectorPreset | undefined {
+  const sid = server.id.toLowerCase()
+  const sname = server.name.toLowerCase()
+  const sUrl = normalizeEndpoint(server.url)
+  return CONNECTOR_CATALOG.find((p) => {
+    if (p.id.toLowerCase() === sid || p.id.toLowerCase() === sname) return true
+    if (sUrl && normalizeEndpoint(p.url) === sUrl) return true
+    return false
+  })
+}
+
 function presetBaseProblem(preset: ConnectorPreset, draft: PresetDraft, token: string): string {
   const name = draft.name.trim()
   if (!name) return 'Give the connector a server name.'
