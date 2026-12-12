@@ -58,7 +58,7 @@ body {
   min-width: 0;
   padding: 10px 18px;
   background: transparent;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--line2);
   -webkit-app-region: drag;
 }
 
@@ -142,16 +142,17 @@ body {
   font-family: var(--font-mono);
   font-size: var(--fs-0);
   letter-spacing: var(--track-caps);
-  color: var(--ink3);
-  background: transparent;
-  border: 1px solid var(--line);
+  color: var(--ink);
+  background: var(--btn-sec-bg);
+  border: 1px solid var(--btn-sec-border);
   border-radius: var(--r-round);
-  padding: 3px 10px;
+  box-shadow: var(--btn-sec-shadow);
+  padding: 4px 10px;
   cursor: pointer;
   transition: background var(--t-fast) var(--ease);
 }
 .skin-pill:hover {
-  background: var(--hover);
+  background: var(--btn-sec-bg-hover);
 }
 .skin-pill-glyph circle {
   fill: var(--sang);
@@ -675,8 +676,9 @@ button {
   gap: 10px;
   padding: 12px 12px 10px 16px;
   background: var(--bg-input);
-  border: 1px solid var(--border);
+  border: 1px solid var(--card-border);
   border-radius: 12px;
+  box-shadow: var(--composer-shadow);
   transition: border-color var(--t-fast) var(--ease);
 }
 /* The FIELD owns the focus ring now, not the bare textarea inside it — otherwise typing draws a
@@ -754,10 +756,11 @@ button {
   white-space: nowrap;
 }
 .composer .send-btn {
-  background: var(--accent);
+  background: var(--btn-pri-bg);
   color: var(--c-on-arc); /* AA on the arc fill — white fails on cyan */
-  border: none;
+  border: 1px solid var(--btn-pri-border);
   border-radius: var(--r-2);
+  box-shadow: var(--btn-pri-shadow);
   height: 28px;
   padding: 0 14px;
   font-size: 12px;
@@ -765,7 +768,7 @@ button {
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
-  transition: background var(--t-fast) var(--ease);
+  transition: background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
 /* The chord on the button. The match spec draws it at 75% opacity; it is at FULL strength here
    because 75% composites --on-sang over --sang to 3.33:1, under the R8 ink floor — and an
@@ -776,15 +779,19 @@ button {
   font-size: 10px;
 }
 .composer .send-btn:hover:not(:disabled) {
-  background: var(--c-arc-hi);
+  background: var(--btn-pri-bg-hover);
+}
+.composer .send-btn:active:not(:disabled) {
+  transform: translateY(0.5px);
 }
 /* Stop (P9.1): the Send button's slot while a turn streams, but it must NOT read as "send more".
    A raised neutral surface with an err-text label says "halt", and keeps Send's accent fill for the
    one action that actually dispatches. Same metrics as .send-btn so the composer does not jump. */
 .composer .stop-btn {
-  background: var(--c-raise);
+  background: var(--btn-sec-bg);
   color: var(--c-err-text);
-  border: 1px solid var(--c-line);
+  border: 1px solid var(--btn-sec-border);
+  box-shadow: var(--btn-sec-shadow);
 }
 .composer .stop-btn:hover:not(:disabled) {
   background: var(--sang-soft);
@@ -896,22 +903,28 @@ button {
   font: inherit;
   font-size: 12px;
   color: var(--text-dim);
-  background: transparent;
-  border: 1px solid var(--border);
+  background: var(--btn-sec-bg);
+  border: 1px solid var(--btn-sec-border);
+  box-shadow: var(--btn-sec-shadow);
   border-radius: 8px;
-  padding: 3px 8px;
+  padding: 3px 9px;
   cursor: pointer;
 }
 .model-switcher-btn:hover {
   color: var(--text);
+  background: var(--btn-sec-bg-hover);
   border-color: var(--accent);
 }
 .model-switcher.is-readonly {
   /* Read-only, NOT disabled — it still states which model is serving, so it is informational text
-     and gets no opacity dimming. (WCAG exempts inactive controls; this is not one.) The quieter
-     look comes from the ink, which the contrast gate can actually see. */
+     and gets no opacity dimming. (WCAG exempts inactive controls; this is not one.) Borderless
+     tonal fill distinguishes read-only telemetry from clickable triggers. */
   cursor: default;
   color: var(--ink4);
+  background: var(--chip-bg);
+  border-color: transparent;
+  box-shadow: none;
+  border-radius: var(--r-round);
 }
 .model-switcher-topbar .model-switcher-btn,
 .model-switcher-topbar.is-readonly {
@@ -1052,9 +1065,11 @@ button {
 }
 .mode-toggle {
   display: inline-flex;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  overflow: hidden;
+  padding: 2px;
+  gap: 2px;
+  background: var(--seg-bg);
+  border: 1px solid var(--seg-border);
+  border-radius: 9px;
   flex-shrink: 0;
 }
 .mode-toggle .mode-opt {
@@ -1064,16 +1079,15 @@ button {
   color: var(--text-dim);
   background: transparent;
   border: none;
-  padding: 3px 12px;
+  border-radius: 6px;
+  padding: 3px 11px;
   cursor: pointer;
-  transition: background var(--t-fast) var(--ease);
-}
-.mode-toggle .mode-opt:not(:last-child) {
-  border-right: 1px solid var(--border);
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 .mode-toggle .mode-opt.is-active {
-  background: var(--accent);
-  color: var(--c-on-arc);
+  background: var(--seg-thumb-bg);
+  color: var(--seg-thumb-color);
+  box-shadow: var(--seg-thumb-shadow);
 }
 .mode-toggle .mode-opt:disabled {
   /* opacity-ok: WCAG 1.4.3 exempts inactive controls */
@@ -1407,9 +1421,9 @@ button {
   letter-spacing: var(--track-caps);
   text-transform: uppercase;
   color: var(--ink3);
-  background: var(--line3);
-  border-radius: 4px;
-  padding: 1px 5px;
+  background: var(--chip-bg);
+  border-radius: 5px;
+  padding: 2px 6px;
   flex-shrink: 0;
 }
 /* The legend: four mono/prose pairs — the only place the "motion is telemetry" contract is written. */
@@ -1936,8 +1950,8 @@ button {
   width: 264px;
   position: relative;
   flex-shrink: 0;
-  background: var(--bg-elev);
-  border-right: 1px solid var(--border);
+  background: var(--sidebar);
+  border-right: 1px solid var(--line2);
   display: flex;
   flex-direction: column;
 }
@@ -1947,7 +1961,7 @@ button {
   text-transform: uppercase;
   letter-spacing: 0.6px;
   color: var(--text-dim);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--line2);
 }
 .session-list {
   overflow-y: auto;
@@ -3716,20 +3730,24 @@ body.is-resizing-panel {
    the state, so spending the chip on repeating it buried the fact worth showing. */
 .host-chip {
   height: 26px;
-  padding: 0 9px;
+  padding: 0 10px;
   gap: 6px;
-  border: 1px solid var(--line2);
-  border-radius: 6px;
-  background: var(--line3);
+  border: 1px solid transparent;
+  border-radius: var(--r-round);
+  background: var(--chip-bg);
   font-size: 11px;
   color: var(--ink5);
+}
+.host-chip.status-connected {
+  background: var(--chip-ok-bg);
 }
 .thread-more {
   width: 26px;
   height: 26px;
-  border: 1px solid var(--line2);
+  border: 1px solid var(--btn-sec-border);
   border-radius: var(--r-2);
-  background: transparent;
+  background: var(--btn-sec-bg);
+  box-shadow: var(--btn-sec-shadow);
   color: var(--ink2);
   font-size: 15px;
   line-height: 1;
@@ -3737,7 +3755,7 @@ body.is-resizing-panel {
 }
 .thread-more:hover {
   color: var(--ink);
-  background: var(--line3);
+  background: var(--btn-sec-bg-hover);
 }
 .thread-menu {
   position: absolute;
@@ -3810,8 +3828,9 @@ body.is-resizing-panel {
   color: var(--ink);
 }
 .scope-chip.is-active {
-  background: var(--sang);
+  background: var(--btn-pri-bg);
   color: var(--on-sang);
+  box-shadow: var(--btn-pri-shadow);
 }
 .scope-n {
   font-family: var(--font-mono);
@@ -4720,18 +4739,19 @@ body.is-resizing-panel {
   gap: 5px;
   height: 22px;
   padding: 0 8px;
-  border-radius: 5px;
-  background: var(--line3);
-  border: 1px solid var(--line2);
+  border-radius: 6px;
+  background: var(--btn-sec-bg);
+  border: 1px solid var(--btn-sec-border);
+  box-shadow: var(--btn-sec-shadow);
   font-family: var(--font-mono);
   font-size: 10px;
-  color: var(--ink3);
+  color: var(--ink2);
   cursor: pointer;
   -webkit-app-region: no-drag;
 }
 .app-chrome-lasso:hover,
 .app-chrome-cmdk:hover {
-  background: var(--line);
+  background: var(--btn-sec-bg-hover);
   color: var(--ink);
 }
 .app-chrome-lasso.is-recording {
@@ -5199,9 +5219,10 @@ body.is-resizing-panel {
 .run-card {
   max-width: 100%;
   margin: 2px 0;
-  border: 1px solid var(--line2);
+  border: 1px solid var(--card-border);
   border-radius: 10px;
-  background: var(--node);
+  background: var(--card-surface);
+  box-shadow: var(--card-shadow);
   overflow: hidden;
 }
 .run-card-head {
