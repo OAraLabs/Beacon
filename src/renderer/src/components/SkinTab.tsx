@@ -9,6 +9,7 @@ import {
   type ThemeChoice
 } from '@shared/theme'
 import { FONT_PRESET_META, type FontPreset } from '@shared/typography'
+import { ARTIFACT_CDN_SETTING_KEY } from '@shared/artifact-runtime'
 import { useEffect, useState } from 'react'
 import { currentFontPreset, currentThemeChoice, onFontPresetChange, setFontPreset, setThemeChoice } from '../theme/apply-theme'
 
@@ -29,11 +30,16 @@ export function SkinTab() {
   const [choice, setLocal] = useState<ThemeChoice>(() => currentThemeChoice() ?? THEMES[0])
   const [worn, setWorn] = useState<Theme>(() => (document.documentElement.getAttribute('data-theme') as Theme) ?? THEMES[0])
   const [font, setFontLocal] = useState<FontPreset>(() => currentFontPreset())
+  const [allowArtifactCdn, setAllowArtifactCdn] = useState(false)
 
   useEffect(() => {
     setLocal(currentThemeChoice() ?? THEMES[0])
     setWorn((document.documentElement.getAttribute('data-theme') as Theme) ?? THEMES[0])
     setFontLocal(currentFontPreset())
+    void window.beacon?.settings
+      .get(ARTIFACT_CDN_SETTING_KEY)
+      .then((v) => setAllowArtifactCdn(v === '1'))
+      .catch(() => undefined)
     return onFontPresetChange(setFontLocal)
   }, [])
 
@@ -129,6 +135,37 @@ export function SkinTab() {
             </button>
           ))}
         </div>
+      </section>
+
+      <section className="font-picker-section" aria-labelledby="artifacts-sandbox-heading">
+        <div className="font-picker-head">
+          <h3 id="artifacts-sandbox-heading" className="font-picker-title">Interactive Artifacts</h3>
+          <p className="skin-tab-lede">
+            Rendered HTML artifacts always persist state locally on Prometheus via <code>window.oara.state</code> inside an opaque-origin sandbox with zero network access. Enable external CDNs only if you want artifacts to load libraries like Tailwind, Chart.js, or Three.js from curated HTTPS hosts (<code>connect-src</code> remains blocked).
+          </p>
+        </div>
+        <label
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            fontSize: 12.5,
+            color: 'var(--c-text)',
+            cursor: 'pointer'
+          }}
+          data-testid="artifact-cdn-toggle"
+        >
+          <input
+            type="checkbox"
+            checked={allowArtifactCdn}
+            onChange={(e) => {
+              const checked = e.target.checked
+              setAllowArtifactCdn(checked)
+              void window.beacon?.settings.set(ARTIFACT_CDN_SETTING_KEY, checked ? '1' : '0').catch(() => undefined)
+            }}
+          />
+          Allow external CDN libraries in rendered HTML artifacts (jsdelivr, unpkg, cdnjs, tailwindcss, esm.sh)
+        </label>
       </section>
     </div>
   )

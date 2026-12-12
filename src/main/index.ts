@@ -55,6 +55,7 @@ import { ONBOARDING_BROWSING_KEY, ONBOARDING_KNOWN_KEY, parseKnown } from '@shar
 import { helloTimeoutMs } from '@shared/hello'
 import { registerIpcHandlers } from './ipc'
 import { registerArtifactRenderProtocol, registerArtifactRenderScheme } from './artifact-protocol'
+import { ARTIFACT_CDN_SETTING_KEY } from '@shared/artifact-runtime'
 import { LINK_BLOCKED_NOTICE, firstDeepLinkInArgv, parseDeepLink } from '@shared/deeplink'
 // The web-URL allowlist the browser pane already used. The shell window's
 // openExternal derives from the SAME predicate rather than restating a regex,
@@ -2294,8 +2295,12 @@ app.whenReady().then(() => {
   keyCipher = electronSafeStorageCipher()
 
   // Rendered artifacts: bytes are fetched in main by content id and served under their own
-  // no-network CSP; the renderer only ever holds the beacon-artifact:// URL.
-  registerArtifactRenderProtocol({ getConnection: () => connection })
+  // no-network CSP (or opt-in CDN allowlist when explicitly enabled in Settings); the renderer
+  // only ever holds the beacon-artifact:// URL.
+  registerArtifactRenderProtocol({
+    getConnection: () => connection,
+    getAllowExternalCdn: () => repo?.getSetting(ARTIFACT_CDN_SETTING_KEY) === '1'
+  })
 
   registerIpcHandlers({
     repo,

@@ -561,6 +561,8 @@ export interface OutboxStatus {
  * the wire contract is the id; no client-supplied path ever reaches the daemon's filesystem). */
 export interface ArtifactEntry {
   id: string
+  /** Stable path-derived key (sha256(rel_path)[:16]) so state & versions survive v1 -> v2 updates. */
+  state_key?: string
   name: string
   path: string
   size: number

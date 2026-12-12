@@ -34,6 +34,10 @@ export type PreviewTarget =
        */
       url: string
       renderKind: 'html' | 'svg' | 'pdf'
+      /** Artifact content id for scoped persistent state & version history (optional for legacy callers). */
+      artifactId?: string
+      /** Stable path-derived state key when advertised by the daemon. */
+      stateKey?: string
       /** Source text for the Source toggle (possibly the truncated peek; the render never is).
        * Absent for pdf — a pdf has no useful text source, so the pane shows only the viewer. */
       source?: string

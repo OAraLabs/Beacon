@@ -7,6 +7,7 @@ import {
   imageMimeFromBytes,
   parseArtifactRenderUrl
 } from '@shared/artifacts'
+import { buildArtifactHtmlCsp, injectArtifactRuntime } from '@shared/artifact-runtime'
 
 // beacon-artifact:// — the surface that renders an agent-built page or SVG in chat.
 //
@@ -25,6 +26,7 @@ import {
 
 interface ArtifactSource {
   downloadArtifact(id: string): Promise<Buffer>
+  downloadArtifactVersion?(id: string, versionId: string): Promise<Buffer>
   fetchMedia(sourcePath: string): Promise<{ bytes: Buffer; contentType: string }>
 }
 
@@ -45,7 +47,10 @@ function refuse(status: number, message: string): Response {
 }
 
 /** Call from app.whenReady(). The connection getter is late-bound — it comes up after pairing. */
-export function registerArtifactRenderProtocol(deps: { getConnection: () => ArtifactSource | null }): void {
+export function registerArtifactRenderProtocol(deps: {
+  getConnection: () => ArtifactSource | null
+  getAllowExternalCdn?: () => boolean
+}): void {
   protocol.handle(ARTIFACT_RENDER_SCHEME, async (request) => {
     const parsed = parseArtifactRenderUrl(request.url)
     if (!parsed) return refuse(400, 'malformed artifact render URL')
@@ -94,13 +99,27 @@ export function registerArtifactRenderProtocol(deps: { getConnection: () => Arti
       }
     }
     try {
-      const buf = await conn.downloadArtifact(parsed.id)
+      const buf =
+        parsed.versionId && conn.downloadArtifactVersion
+          ? await conn.downloadArtifactVersion(parsed.id, parsed.versionId)
+          : await conn.downloadArtifact(parsed.id)
       if (buf.byteLength > ARTIFACT_RENDER_MAX_BYTES)
         return refuse(413, `too large to render (${buf.byteLength} bytes)`)
+      if (parsed.kind === 'html') {
+        const allowExternalCdn = Boolean(deps.getAllowExternalCdn?.())
+        const injected = injectArtifactRuntime(buf.toString('utf8'), { artifactId: parsed.id })
+        const out = Buffer.from(injected, 'utf8')
+        return new Response(new Uint8Array(out.buffer, out.byteOffset, out.byteLength), {
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Content-Security-Policy': buildArtifactHtmlCsp({ allowExternalCdn }),
+            'X-Content-Type-Options': 'nosniff'
+          }
+        })
+      }
       return new Response(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), {
         headers: {
-          'Content-Type':
-            parsed.kind === 'html' ? 'text/html; charset=utf-8' : parsed.kind === 'svg' ? 'image/svg+xml' : 'application/pdf',
+          'Content-Type': parsed.kind === 'svg' ? 'image/svg+xml' : 'application/pdf',
           'Content-Security-Policy': ARTIFACT_RENDER_CSP[parsed.kind],
           'X-Content-Type-Options': 'nosniff'
         }

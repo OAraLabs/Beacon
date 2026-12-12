@@ -8,6 +8,7 @@ import { SAVED_PROMPTS_KEY } from './saved-prompts'
 import { UI_MODE_KEY } from './ui-mode'
 import { FONT_PRESET_KEY } from './typography'
 import { GYM_ADDRESS_KEY } from './gym'
+import { ARTIFACT_CDN_SETTING_KEY } from './artifact-runtime'
 import { TODAY_SEEN_KEY } from './today'
 import { CREDENTIAL_KIND_KEY } from './model-setup'
 import { DRAFT_PREFIX } from './drafts'
@@ -92,6 +93,7 @@ export const BEACON_SETTING_KEYS: readonly string[] = [
   ARMILLA_FRAME_KEY, // santucci/keplerian/astrolabe: watchmaker instrument frame for Armilla v2
   'voice:route', // @shared/speech-route VOICE_ROUTE_KEY: which path voice takes on this Mac (the daemon's speech route, or the legacy bridge)
   GYM_ADDRESS_KEY, // where the gym's status is: one gym, whichever Prometheus is open
+  ARTIFACT_CDN_SETTING_KEY, // opt-in external CDN libraries for rendered HTML artifacts (default off)
   'daemons:layout', // src/main/cache/daemon-folders.ts LAYOUT_KEY: app.db's own marker that the folders are in place
   'daemons:active' // src/main/cache/daemon-folders.ts ACTIVE_KEY: which Prometheus Beacon connects to at launch
 ]

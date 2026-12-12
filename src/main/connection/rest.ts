@@ -469,6 +469,29 @@ export class RestClient {
     return buf
   }
 
+  /** GET /api/artifacts/{id}/versions/{versionId} — historical snapshot bytes for version preview. */
+  async downloadArtifactVersion(id: string, versionId: string): Promise<Buffer> {
+    if (!id || id === '.' || id === '..' || id.includes('/') || id.includes('\\')) {
+      throw new Error('invalid artifact id')
+    }
+    if (!/^[0-9a-f]{16}$/.test(versionId)) {
+      throw new Error('invalid artifact version id')
+    }
+    const res = await this.send(
+      `${this.apiBase}/api/artifacts/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}`,
+      {
+        headers: this.headers(),
+        signal: AbortSignal.timeout(60_000)
+      }
+    )
+    if (!res.ok) throw new Error(`HTTP ${res.status}: GET /api/artifacts/${id}/versions/${versionId} — ${await safeText(res)}`)
+    const declared = Number(res.headers.get('content-length') ?? '0')
+    if (declared > ARTIFACT_MAX_BYTES) throw new Error(`artifact version too large (${declared} bytes > ${ARTIFACT_MAX_BYTES})`)
+    const buf = Buffer.from(await res.arrayBuffer())
+    if (buf.byteLength > ARTIFACT_MAX_BYTES) throw new Error(`artifact version too large (${buf.byteLength} bytes)`)
+    return buf
+  }
+
   /** Stored-media bytes by reference (Prometheus 343, Beacon B3): GET /api/media?path= with the
    * daemon's sniffed content type passed through. Same ceiling as artifacts — a runaway file must
    * not buffer main into the ground. The daemon path-confines source_path; a 403/404 throws and
