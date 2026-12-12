@@ -401,6 +401,10 @@ export class ConnectionManager extends EventEmitter {
     return this.trackAuth(this.rest.downloadArtifact(id))
   }
 
+  downloadArtifactVersion(id: string, versionId: string): Promise<Buffer> {
+    return this.trackAuth(this.rest.downloadArtifactVersion(id, versionId))
+  }
+
   fetchMedia(sourcePath: string): Promise<{ bytes: Buffer; contentType: string }> {
     return this.trackAuth(this.rest.fetchMedia(sourcePath))
   }

@@ -2617,6 +2617,10 @@ export function MainView() {
               setView('chat')
               void select(id)
             }}
+            onSendToChat={(text) => {
+              setView('chat')
+              sendToChat(text)
+            }}
           />
         ) : null}
         <ComposeRelay onInsert={sendToChat} />

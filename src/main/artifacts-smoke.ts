@@ -30,6 +30,14 @@ import {
   type ArtifactPreview
 } from '@shared/artifacts'
 import { previewImageSrc, previewTitle } from '@shared/preview'
+import {
+  ARTIFACT_BRIDGE_MAX_VALUE_BYTES,
+  ARTIFACT_CDN_SETTING_KEY,
+  buildArtifactHtmlCsp,
+  formatArtifactFeedbackPrompt,
+  injectArtifactRuntime,
+  parseArtifactBridgeMessage
+} from '@shared/artifact-runtime'
 import { NAV_VIEWS, NAV_TREE, flattenNavTree } from '@shared/views'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -339,6 +347,44 @@ console.log('[smoke] === 13. View on a chat chip: a rendered deliverable opens i
   // The invariant, from this side. browser-invariant-smoke mutates chat components and demands a
   // failure; this pins that the chip never gave it cause to.
   assert(!/\.browser\b|BROWSER_IPC|navigate\(/.test(chips), 'the chip NEVER reaches the browser pane — agent-written script is shown sandboxed, not given a window with a network')
+}
+
+console.log('[smoke] === 14. interactive artifacts: state bridge, versions, comments, opt-in CDN ===')
+{
+  const vid = '0123456789abcdef'
+  const vUrl = artifactRenderUrl('719f1fb2b060dcb1', 'html', vid)
+  const vParsed = parseArtifactRenderUrl(vUrl)
+  assert(vParsed !== null && vParsed.kind === 'html' && vParsed.versionId === vid, 'versioned render URL round-trips 16-hex versionId')
+  assert(parseArtifactRenderUrl('beacon-artifact://render/719f1fb2b060dcb1?kind=html&version=../etc') === null, 'malformed version query is refused')
+
+  assert(buildArtifactHtmlCsp() === ARTIFACT_RENDER_CSP.html, 'default HTML CSP is strictly identical to ARTIFACT_RENDER_CSP.html (zero network)')
+  const cdnCsp = buildArtifactHtmlCsp({ allowExternalCdn: true })
+  assert(cdnCsp.includes('https://cdn.jsdelivr.net') && cdnCsp.includes("connect-src 'none'") && cdnCsp.includes("frame-src 'none'"), 'opt-in CDN CSP widens only scripts/styles/fonts while keeping connect-src and frame-src none')
+
+  const injected = injectArtifactRuntime('<!doctype html><html><head><title>App</title></head><body>Hi</body></html>', {
+    artifactId: '719f1fb2b060dcb1',
+    artifactName: 'tracker.html'
+  })
+  assert(injected.includes('data-oara-kit') && injected.includes('data-oara-runtime') && injected.includes('window.oara='), 'injectArtifactRuntime embeds offline CSS kit and window.oara.state runtime')
+  const bareInjected = injectArtifactRuntime('<h1>Bare</h1>', { artifactId: '719f1fb2b060dcb1' })
+  assert(bareInjected.includes('data-oara-runtime') && bareInjected.includes('<h1>Bare</h1>'), 'injectArtifactRuntime works on bare HTML fragments without <head>')
+
+  assert(parseArtifactBridgeMessage({ oara: 'call', id: 1, op: 'set', key: 'items', value: [1, 2] })?.oara === 'call', 'bridge accepts valid set message')
+  assert(parseArtifactBridgeMessage({ oara: 'call', id: 2, op: 'set', key: '__proto__', value: 1 }) === null, 'bridge rejects prototype pollution key')
+  assert(parseArtifactBridgeMessage({ oara: 'call', id: 3, op: 'set', key: '../escape', value: 1 }) === null, 'bridge rejects path-traversal key')
+  assert(parseArtifactBridgeMessage({ oara: 'call', id: 4, op: 'set', key: 'big', value: 'x'.repeat(ARTIFACT_BRIDGE_MAX_VALUE_BYTES + 10) }) === null, 'bridge rejects oversize payload')
+  assert(parseArtifactBridgeMessage({ oara: 'call', id: 5, op: 'exec' }) === null, 'bridge rejects unknown op')
+  assert(parseArtifactBridgeMessage({ oara: 'picked', tag: 'button', snippet: 'Save row' })?.oara === 'picked', 'bridge accepts element pick reply')
+
+  const fb = formatArtifactFeedbackPrompt('tracker.html', 'Make this column sortable', { tag: 'th', snippet: 'Status' })
+  assert(fb.includes('tracker.html') && fb.includes('<th>') && fb.includes('Status') && fb.includes('Make this column sortable'), 'formatArtifactFeedbackPrompt formats quoted element feedback cleanly')
+
+  const proto = readFileSync(join(process.cwd(), 'src/main/artifact-protocol.ts'), 'utf8')
+  const pane = readFileSync(join(process.cwd(), 'src/renderer/src/components/PreviewPane.tsx'), 'utf8')
+  const skin = readFileSync(join(process.cwd(), 'src/renderer/src/components/SkinTab.tsx'), 'utf8')
+  assert(proto.includes('injectArtifactRuntime(') && proto.includes('buildArtifactHtmlCsp('), 'artifact-protocol wires runtime injection and opt-in CDN CSP builder')
+  assert(pane.includes('parseArtifactBridgeMessage(') && pane.includes('/state') && pane.includes('/versions'), 'PreviewPane wires scoped postMessage state bridge and version switcher')
+  assert(skin.includes('ARTIFACT_CDN_SETTING_KEY') && ARTIFACT_CDN_SETTING_KEY === 'artifacts:allowExternalCdn', 'SkinTab wires opt-in external CDN setting toggle')
 }
 
 console.log('')

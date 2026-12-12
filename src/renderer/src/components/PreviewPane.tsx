@@ -1,6 +1,12 @@
-import { Component, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { Component, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { usePreview } from '../preview-store'
 import { isMarkdownPreview, previewTitle, previewImageSrc, stripPreviewTruncation, type PreviewTarget } from '@shared/preview'
+import { artifactRenderUrl } from '@shared/artifacts'
+import {
+  ARTIFACT_CDN_SETTING_KEY,
+  formatArtifactFeedbackPrompt,
+  parseArtifactBridgeMessage
+} from '@shared/artifact-runtime'
 import { fmtBytes, isAuthError, type FileReadDTO } from '@shared/daemon-api'
 import { NotAuthorized } from './NotAuthorized'
 import { RunInspector } from './RunInspector'
@@ -175,18 +181,266 @@ function FilePreview({ path }: { path: string }) {
   )
 }
 
+interface ArtifactVersionEntry {
+  version_id: string
+  number: number
+  size: number
+  mtime: number
+  current: boolean
+}
+
+const activeCopyBtn = (active: boolean, disabled = false): CSSProperties => ({
+  font: 'inherit',
+  fontSize: 11,
+  padding: '3px 9px',
+  borderRadius: 6,
+  border: `1px solid ${active && !disabled ? 'var(--c-arc)' : 'var(--c-line)'}`,
+  background: 'var(--c-raise)',
+  color: disabled ? 'var(--c-text-faint)' : 'var(--c-text)',
+  cursor: disabled ? 'not-allowed' : 'pointer',
+  whiteSpace: 'nowrap'
+})
+
+const primaryActionBtn = (disabled = false): CSSProperties => ({
+  font: 'inherit',
+  fontSize: 11,
+  fontWeight: 600,
+  padding: '3px 10px',
+  borderRadius: 6,
+  border: `1px solid ${disabled ? 'var(--c-line)' : 'var(--sang)'}`,
+  background: disabled ? 'var(--c-inset)' : 'var(--sang)',
+  color: disabled ? 'var(--c-text-faint)' : 'var(--on-sang)',
+  cursor: disabled ? 'not-allowed' : 'pointer',
+  whiteSpace: 'nowrap'
+})
+
 // Rendered artifact — a beacon-artifact:// document in a sandboxed iframe (html)
-// or an <img> (svg, script-inert by spec), with a Rendered ⇄ Source toggle. The render is the FULL
-// file served by main under its own no-network CSP; `source` is the 512 KB peek, and says so when
-// it was cut. The white field is deliberate and theme-independent (like the QR quiet zone): an
-// agent-built page assumes paper unless it says otherwise, and NOX behind a bare page is unreadable.
-function RenderPreview({ target }: { target: Extract<PreviewTarget, { kind: 'render' }> }) {
+// or an <img> (svg, script-inert by spec), with a Rendered ⇄ Source toggle, persistent
+// per-artifact state bridge (window.oara.state), version history/restore, and 1-click
+// anchored comments back into chat.
+function RenderPreview({
+  target,
+  onSendToChat
+}: {
+  target: Extract<PreviewTarget, { kind: 'render' }>
+  onSendToChat?: (text: string) => void
+}) {
   const [view, setView] = useState<'rendered' | 'source'>('rendered')
-  useEffect(() => setView('rendered'), [target.url])
+  const [versions, setVersions] = useState<ArtifactVersionEntry[]>([])
+  const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null)
+  const [restoring, setRestoring] = useState(false)
+  const [reloadNonce, setReloadNonce] = useState(0)
+  const [stateCount, setStateCount] = useState(0)
+  const [stateStatus, setStateStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const [allowCdn, setAllowCdn] = useState(false)
+  const [commentOpen, setCommentOpen] = useState(false)
+  const [picking, setPicking] = useState(false)
+  const [picked, setPicked] = useState<{ tag: string; snippet: string } | null>(null)
+  const [commentText, setCommentText] = useState('')
+  const [feedbackNote, setFeedbackNote] = useState<string | null>(null)
+  const iframeRef = useRef<HTMLIFrameElement | null>(null)
+
+  const artifactRef = target.artifactId || ''
+
+  useEffect(() => {
+    setView('rendered')
+    setSelectedVersionId(null)
+    setPicked(null)
+    setPicking(false)
+    setFeedbackNote(null)
+  }, [target.url])
+
+  const loadMeta = useCallback(() => {
+    const b = window.beacon
+    if (!b || !artifactRef || target.renderKind !== 'html') return
+    void b.settings
+      .get(ARTIFACT_CDN_SETTING_KEY)
+      .then((val) => setAllowCdn(val === '1'))
+      .catch(() => undefined)
+    void b.daemon
+      .get(`/api/artifacts/${encodeURIComponent(artifactRef)}/versions`)
+      .then((res) => {
+        const list = (res as { versions?: ArtifactVersionEntry[] } | null)?.versions
+        setVersions(Array.isArray(list) ? list : [])
+      })
+      .catch(() => setVersions([]))
+    void b.daemon
+      .get(`/api/artifacts/${encodeURIComponent(artifactRef)}/state`)
+      .then((res) => {
+        const data = (res as { data?: Record<string, unknown> } | null)?.data
+        setStateCount(data && typeof data === 'object' ? Object.keys(data).length : 0)
+      })
+      .catch(() => setStateCount(0))
+  }, [artifactRef, target.renderKind])
+
+  useEffect(() => {
+    loadMeta()
+  }, [loadMeta])
+
+  // Scoped postMessage bridge: only messages originating from THIS iframe's contentWindow are
+  // accepted, and every daemon call is pinned to THIS artifact's id (never caller-supplied).
+  useEffect(() => {
+    if (target.renderKind !== 'html' || !artifactRef) return
+    const onMessage = (e: MessageEvent): void => {
+      const win = iframeRef.current?.contentWindow
+      if (!win || e.source !== win) return
+      const msg = parseArtifactBridgeMessage(e.data)
+      if (!msg) return
+      if (msg.oara === 'picked') {
+        setPicking(false)
+        setPicked({ tag: msg.tag, snippet: msg.snippet })
+        setCommentOpen(true)
+        return
+      }
+      const reply = (payload: { result?: unknown; error?: string }): void => {
+        try {
+          win.postMessage({ oara: 'reply', id: msg.id, ...payload }, '*')
+        } catch {
+          // iframe navigated or closed
+        }
+      }
+      if (msg.op === 'info') {
+        reply({ result: { id: artifactRef, name: target.title, stateKey: target.stateKey ?? artifactRef } })
+        return
+      }
+      const b = window.beacon
+      if (!b) {
+        reply({ error: 'not connected' })
+        return
+      }
+      const base = `/api/artifacts/${encodeURIComponent(artifactRef)}/state`
+      if (msg.op === 'getAll') {
+        void b.daemon
+          .get(base)
+          .then((res) => {
+            const data = (res as { data?: Record<string, unknown> } | null)?.data ?? {}
+            setStateCount(Object.keys(data).length)
+            reply({ result: data })
+          })
+          .catch((err) => reply({ error: err instanceof Error ? err.message : String(err) }))
+        return
+      }
+      if (msg.op === 'get' && msg.key) {
+        void b.daemon
+          .get(base)
+          .then((res) => {
+            const data = (res as { data?: Record<string, unknown> } | null)?.data ?? {}
+            reply({ result: Object.prototype.hasOwnProperty.call(data, msg.key!) ? data[msg.key!] : null })
+          })
+          .catch((err) => reply({ error: err instanceof Error ? err.message : String(err) }))
+        return
+      }
+      if (msg.op === 'set' && msg.key) {
+        setStateStatus('saving')
+        void b.daemon
+          .write(`${base}/${encodeURIComponent(msg.key)}`, { value: msg.value }, 'PUT')
+          .then((res) => {
+            setStateStatus('saved')
+            setStateCount((c) => Math.max(c, 1))
+            reply({ result: res })
+          })
+          .catch((err) => {
+            setStateStatus('error')
+            reply({ error: err instanceof Error ? err.message : String(err) })
+          })
+        return
+      }
+      if (msg.op === 'delete' && msg.key) {
+        setStateStatus('saving')
+        void b.daemon
+          .write(`${base}/${encodeURIComponent(msg.key)}`, undefined, 'DELETE')
+          .then((res) => {
+            setStateStatus('saved')
+            reply({ result: res })
+            loadMeta()
+          })
+          .catch((err) => {
+            setStateStatus('error')
+            reply({ error: err instanceof Error ? err.message : String(err) })
+          })
+        return
+      }
+      if (msg.op === 'clear') {
+        setStateStatus('saving')
+        void b.daemon
+          .write(base, undefined, 'DELETE')
+          .then((res) => {
+            setStateStatus('saved')
+            setStateCount(0)
+            reply({ result: res })
+          })
+          .catch((err) => {
+            setStateStatus('error')
+            reply({ error: err instanceof Error ? err.message : String(err) })
+          })
+      }
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [artifactRef, target.renderKind, target.title, target.stateKey, loadMeta])
+
+  const togglePick = (): void => {
+    const next = !picking
+    setPicking(next)
+    if (next) setCommentOpen(true)
+    try {
+      iframeRef.current?.contentWindow?.postMessage({ oara: 'pick', active: next }, '*')
+    } catch {
+      setPicking(false)
+    }
+  }
+
+  const handleResetState = async (): Promise<void> => {
+    const b = window.beacon
+    if (!b || !artifactRef) return
+    setStateStatus('saving')
+    try {
+      await b.daemon.write(`/api/artifacts/${encodeURIComponent(artifactRef)}/state`, undefined, 'DELETE')
+      setStateCount(0)
+      setStateStatus('saved')
+      setReloadNonce((n) => n + 1)
+    } catch {
+      setStateStatus('error')
+    }
+  }
+
+  const handleRestoreVersion = async (): Promise<void> => {
+    const b = window.beacon
+    if (!b || !artifactRef || !selectedVersionId) return
+    setRestoring(true)
+    setFeedbackNote(null)
+    try {
+      await b.daemon.write(
+        `/api/artifacts/${encodeURIComponent(artifactRef)}/versions/${encodeURIComponent(selectedVersionId)}/restore`,
+        undefined,
+        'POST'
+      )
+      setSelectedVersionId(null)
+      setReloadNonce((n) => n + 1)
+      loadMeta()
+      setFeedbackNote('Version restored.')
+    } catch (err) {
+      setFeedbackNote(`Restore failed: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setRestoring(false)
+    }
+  }
+
+  const handleSendComment = (): void => {
+    if (!onSendToChat || !commentText.trim()) return
+    const prompt = formatArtifactFeedbackPrompt(target.title, commentText, picked)
+    onSendToChat(prompt)
+    setCommentText('')
+    setPicked(null)
+    setPicking(false)
+    setCommentOpen(false)
+    setFeedbackNote('Sent to chat composer.')
+  }
+
   const toggle = (v: 'rendered' | 'source', label: string) => (
     <button
       key={v}
-      style={{ ...copyBtn(), ...(view === v ? { borderColor: 'var(--c-arc)', color: 'var(--c-text)' } : {}) }}
+      style={activeCopyBtn(view === v)}
       aria-pressed={view === v}
       onClick={() => setView(v)}
     >
@@ -206,12 +460,193 @@ function RenderPreview({ target }: { target: Extract<PreviewTarget, { kind: 'ren
       />
     )
   }
+
+  const activeIframeSrc =
+    target.renderKind === 'html' && artifactRef && selectedVersionId
+      ? artifactRenderUrl(artifactRef, 'html', selectedVersionId)
+      : target.url
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-      <div style={toolbar}>
+      <div style={{ ...toolbar, flexWrap: 'wrap', alignItems: 'center' }}>
         {toggle('rendered', '▶ Rendered')}
         {toggle('source', '⌗ Source')}
+        {target.renderKind === 'html' && versions.length > 1 ? (
+          <>
+            <select
+              aria-label="Artifact version"
+              value={selectedVersionId ?? ''}
+              onChange={(e) => setSelectedVersionId(e.target.value || null)}
+              style={{
+                font: 'inherit',
+                fontSize: 11,
+                padding: '3px 7px',
+                borderRadius: 6,
+                border: '1px solid var(--c-line)',
+                background: 'var(--c-inset)',
+                color: 'var(--c-text)'
+              }}
+            >
+              <option value="">Latest (v{versions.length})</option>
+              {versions
+                .filter((v) => !v.current)
+                .map((v) => (
+                  <option key={v.version_id} value={v.version_id}>
+                    v{v.number}
+                  </option>
+                ))}
+            </select>
+            {selectedVersionId ? (
+              <button
+                type="button"
+                style={primaryActionBtn(restoring)}
+                disabled={restoring}
+                onClick={() => void handleRestoreVersion()}
+              >
+                {restoring ? 'Restoring…' : 'Restore'}
+              </button>
+            ) : null}
+          </>
+        ) : null}
+        {target.renderKind === 'html' && onSendToChat ? (
+          <button
+            type="button"
+            style={activeCopyBtn(commentOpen)}
+            aria-pressed={commentOpen}
+            onClick={() => setCommentOpen((v) => !v)}
+            title="Leave feedback on this artifact and send it to chat"
+          >
+            Comment
+          </button>
+        ) : null}
+        {target.renderKind === 'html' && view === 'rendered' ? (
+          <button
+            type="button"
+            style={copyBtn()}
+            onClick={() => iframeRef.current?.contentWindow?.print()}
+            title="Print or save rendered artifact as PDF"
+          >
+            Print / PDF
+          </button>
+        ) : null}
+        {target.renderKind === 'html' && stateCount > 0 ? (
+          <button
+            type="button"
+            style={copyBtn(stateStatus === 'saving')}
+            disabled={stateStatus === 'saving'}
+            onClick={() => void handleResetState()}
+            title="Clear saved interactive state for this artifact"
+          >
+            Reset state ({stateCount})
+          </button>
+        ) : null}
+        <span style={{ flex: 1 }} />
+        {target.renderKind === 'html' && stateStatus === 'saved' ? (
+          <span style={{ fontSize: 10.5, color: 'var(--c-ok)' }}>Saved</span>
+        ) : null}
+        {target.renderKind === 'html' && allowCdn ? (
+          <span
+            style={{
+              fontSize: 10.5,
+              padding: '1px 6px',
+              borderRadius: 4,
+              background: 'var(--c-amber-soft)',
+              color: 'var(--c-amber-text)'
+            }}
+            title="External CDN libraries are enabled in Settings → Appearance"
+          >
+            CDNs on
+          </span>
+        ) : null}
       </div>
+
+      {commentOpen && target.renderKind === 'html' && onSendToChat ? (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 6,
+            padding: '8px 10px',
+            marginBottom: 8,
+            borderRadius: 8,
+            border: '1px solid var(--c-line)',
+            background: 'var(--c-raise)'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              style={activeCopyBtn(picking)}
+              aria-pressed={picking}
+              onClick={togglePick}
+              title="Click any element inside the artifact to quote it in your feedback"
+            >
+              {picking ? 'Click element in page… (Esc)' : 'Pick element'}
+            </button>
+            {picked ? (
+              <span
+                style={{
+                  fontSize: 11,
+                  color: 'var(--c-text-dim)',
+                  background: 'var(--c-inset)',
+                  border: '1px solid var(--c-line)',
+                  borderRadius: 5,
+                  padding: '2px 7px',
+                  maxWidth: 260,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                &lt;{picked.tag}&gt; {picked.snippet || '(selected)'}
+              </span>
+            ) : null}
+            {picked ? (
+              <button type="button" style={copyBtn()} onClick={() => setPicked(null)}>
+                Clear
+              </button>
+            ) : null}
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <input
+              type="text"
+              value={commentText}
+              onChange={(e) => setCommentText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && commentText.trim()) handleSendComment()
+              }}
+              placeholder="What should Prometheus change in this artifact?"
+              aria-label="Artifact feedback"
+              style={{
+                flex: 1,
+                minWidth: 0,
+                padding: '5px 9px',
+                fontSize: 12,
+                borderRadius: 6,
+                border: '1px solid var(--c-line)',
+                background: 'var(--c-inset)',
+                color: 'var(--c-text)',
+                font: 'inherit'
+              }}
+            />
+            <button
+              type="button"
+              style={primaryActionBtn(!commentText.trim())}
+              disabled={!commentText.trim()}
+              onClick={handleSendComment}
+            >
+              Send to chat
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {feedbackNote ? (
+        <div role="status" style={{ fontSize: 11, color: 'var(--c-text-dim)', marginBottom: 6 }}>
+          {feedbackNote}
+        </div>
+      ) : null}
+
       {view === 'source' ? (
         <pre style={{ ...preStyle, overflow: 'auto', flex: 1, minHeight: 0 }}>
           {target.source}
@@ -225,10 +660,12 @@ function RenderPreview({ target }: { target: Extract<PreviewTarget, { kind: 'ren
         />
       ) : (
         <iframe
+          key={`${activeIframeSrc}:${reloadNonce}`}
+          ref={iframeRef}
           // allow-scripts WITHOUT allow-same-origin: the page runs under an opaque origin and its
-          // response CSP has no network sources — it can compute and draw, and nothing else.
-          sandbox="allow-scripts"
-          src={target.url}
+          // response CSP has no network sources by default (or curated CDNs only when opted in).
+          sandbox="allow-scripts allow-modals"
+          src={activeIframeSrc}
           title={target.title}
           style={{
             flex: 1,
@@ -295,9 +732,17 @@ function SummaryPreview({
   )
 }
 
-function PreviewBody({ target, onOpenSession }: { target: PreviewTarget; onOpenSession?: (id: string) => void }) {
+function PreviewBody({
+  target,
+  onOpenSession,
+  onSendToChat
+}: {
+  target: PreviewTarget
+  onOpenSession?: (id: string) => void
+  onSendToChat?: (text: string) => void
+}) {
   if (target.kind === 'file') return <FilePreview key={target.path} path={target.path} />
-  if (target.kind === 'render') return <RenderPreview key={target.url} target={target} />
+  if (target.kind === 'render') return <RenderPreview key={target.url} target={target} onSendToChat={onSendToChat} />
   if (target.kind === 'run') return <RunInspector target={target} />
   if (target.kind === 'image') {
     const src = previewImageSrc(target)
@@ -312,7 +757,15 @@ function PreviewBody({ target, onOpenSession }: { target: PreviewTarget; onOpenS
   return <pre style={preStyle}>{target.body}</pre>
 }
 
-export function PreviewPane({ onOpenSession, embedded = false }: { onOpenSession?: (id: string) => void; embedded?: boolean } = {}) {
+export function PreviewPane({
+  onOpenSession,
+  onSendToChat,
+  embedded = false
+}: {
+  onOpenSession?: (id: string) => void
+  onSendToChat?: (text: string) => void
+  embedded?: boolean
+} = {}) {
   const { target, close } = usePreview()
   if (!target) {
     if (!embedded) return null
@@ -349,7 +802,7 @@ export function PreviewPane({ onOpenSession, embedded = false }: { onOpenSession
         </button>
       </div>
       <div style={bodyStyle}>
-        <PreviewBody target={target} onOpenSession={onOpenSession} />
+        <PreviewBody target={target} onOpenSession={onOpenSession} onSendToChat={onSendToChat} />
       </div>
     </aside>
   )
