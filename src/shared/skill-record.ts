@@ -154,6 +154,53 @@ export function formatIngestStatusMessage(resp: unknown): string {
   return 'Sent to Prometheus — your skill draft will appear below once vision digest finishes.'
 }
 
+export interface VideoIngestCapabilityCheck {
+  enabled: boolean
+  error?: string
+}
+
+/**
+ * Evaluate whether the connected Prometheus daemon has video-to-skill ingestion enabled
+ * BEFORE starting a screen recording, so a user never records a workflow clip only to hit
+ * HTTP 503 after clicking Stop.
+ *
+ * Reads `status.capabilities.video_ingest` (Prometheus >=0.10.1) first and falls back to
+ * `config.learning.video_ingest.enabled` (Prometheus 0.10.0). Returns `{ enabled: true }`
+ * when neither payload gives a definite boolean so an unreachable/older probe never blocks
+ * local capture.
+ */
+export function evaluateVideoIngestCapability(
+  statusPayload: unknown,
+  configPayload?: unknown
+): VideoIngestCapabilityCheck {
+  const disabledMsg =
+    'Video-to-skill ingestion is disabled on Prometheus (learning.video_ingest.enabled: false). Enable it in prometheus.yaml and restart Prometheus before recording.'
+  if (statusPayload && typeof statusPayload === 'object') {
+    const caps = (statusPayload as { capabilities?: unknown }).capabilities
+    if (caps && typeof caps === 'object') {
+      const vi = (caps as { video_ingest?: unknown }).video_ingest
+      if (typeof vi === 'boolean') {
+        return vi ? { enabled: true } : { enabled: false, error: disabledMsg }
+      }
+    }
+  }
+  if (configPayload && typeof configPayload === 'object') {
+    const learning = (configPayload as { learning?: unknown }).learning
+    if (learning && typeof learning === 'object') {
+      const viCfg = (learning as { video_ingest?: unknown }).video_ingest
+      if (viCfg && typeof viCfg === 'object') {
+        const enabled = (viCfg as { enabled?: unknown }).enabled
+        if (typeof enabled === 'boolean') {
+          return enabled ? { enabled: true } : { enabled: false, error: disabledMsg }
+        }
+      }
+      // `learning` section present without `video_ingest.enabled: true` → ships disabled.
+      return { enabled: false, error: disabledMsg }
+    }
+  }
+  return { enabled: true }
+}
+
 /**
  * Place the floating live Recording Pill strictly OUTSIDE the recorded region (below → above →
  * right → left → clamped top-center fallback) so the Stop control never blocks or pollutes the

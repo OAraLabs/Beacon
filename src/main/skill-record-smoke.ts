@@ -16,6 +16,7 @@ import {
   RECORD_PILL_W,
   SKILL_RECORD_MAX_AGE_MS,
   buildScreencaptureRegionArgs,
+  evaluateVideoIngestCapability,
   extractSkillRecordSignal,
   formatIngestStatusMessage,
   formatRecordElapsed,
@@ -118,6 +119,23 @@ check(ipcSrc.includes('sandbox: true') && ipcSrc.includes('contextIsolation: tru
 check(ipcSrc.includes('isConfinedRecordingPath(') && ipcSrc.includes('resolveConfinedRecordingPath(') && ipcSrc.includes('lstat(') && ipcSrc.includes('realpath('), 'reveals saved recordings strictly inside RECORDINGS_ROOT with symlink & cross-platform dirname checks')
 check(ipcSrc.includes('SKILL_RECORD_UPLOAD_MAX_BYTES') && ipcSrc.includes('checkVideoHostedGuard'), 'skill-record-ipc enforces client-side 150 MiB upload ceiling before readFile and checks hosted-model guard')
 check(ipcSrc.includes('if (stopping)') && ipcSrc.includes('unlinkSync(pendingFile)'), 'skill-record-ipc prevents double-stop clobbering and cleans up unfinalized recordings on quit')
+check(
+  ipcSrc.includes('checkVideoIngestEnabled') &&
+    ipcSrc.indexOf('checkVideoIngestEnabled') < ipcSrc.indexOf("spawn('/usr/sbin/screencapture'"),
+  'skill-record-ipc pre-checks video_ingest capability before spawning screencapture'
+)
+
+// 5. Video-ingest capability pre-check (status.capabilities + legacy config fallback)
+const capStatusOff = evaluateVideoIngestCapability({ capabilities: { video_ingest: false } })
+check(!capStatusOff.enabled && Boolean(capStatusOff.error?.includes('learning.video_ingest.enabled')), 'blocks recording upfront when /api/status reports capabilities.video_ingest: false')
+check(evaluateVideoIngestCapability({ capabilities: { video_ingest: true } }).enabled, 'allows recording when /api/status reports capabilities.video_ingest: true')
+const capLegacyOff = evaluateVideoIngestCapability({ state: 'idle' }, { learning: { curator_enabled: true } })
+check(!capLegacyOff.enabled, 'blocks recording upfront when legacy /api/config omits video_ingest.enabled')
+check(
+  evaluateVideoIngestCapability({ state: 'idle' }, { learning: { video_ingest: { enabled: true } } }).enabled,
+  'allows recording when legacy /api/config has learning.video_ingest.enabled: true'
+)
+check(evaluateVideoIngestCapability(null, null).enabled, 'fails open when daemon status/config payloads are unavailable')
 check(ipcSrc.includes('uploadDaemonVideo') && ipcSrc.includes('onDaemonSignal'), 'skill-record-ipc wires remote multipart upload fallback and live WS signal listener')
 
 const restSrc = readFileSync(resolve('src/main/connection/rest.ts'), 'utf8')

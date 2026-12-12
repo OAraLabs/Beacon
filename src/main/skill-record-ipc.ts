@@ -39,6 +39,8 @@ export interface SkillRecordDeps {
   getRecordPrefs?: () => { recordMicAudio: boolean; revealRecordingOnStop: boolean }
   /** Fail-closed hosted-model guard before sending local screen recordings to Prometheus video-ingest. */
   checkVideoHostedGuard?: () => Promise<{ allowed: boolean; error?: string }>
+  /** Pre-check whether Prometheus has learning.video_ingest.enabled before starting a screen recording. */
+  checkVideoIngestEnabled?: () => Promise<{ enabled: boolean; error?: string }>
   /** Broadcast state updates to every open Beacon window. */
   broadcast: (channel: string, payload: unknown) => void
   /** Refresh tray menu / badge when recording starts or stops. */
@@ -301,6 +303,20 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
       const error = 'Region screen recording uses macOS screencapture. Use Import Video or the Chrome extension on this platform.'
       emit({ status: 'error', detail: error })
       return { ok: false, error, state }
+    }
+
+    if (typeof deps.checkVideoIngestEnabled === 'function') {
+      const cap = await deps
+        .checkVideoIngestEnabled()
+        .catch((): { enabled: boolean; error?: string } => ({ enabled: true }))
+      if (!cap.enabled) {
+        const error =
+          cap.error ??
+          'Video-to-skill ingestion is disabled on Prometheus (learning.video_ingest.enabled: false). Enable it in prometheus.yaml and restart Prometheus before recording.'
+        emit({ status: 'error', detail: error })
+        showRecordNotice('Record Skill unavailable', error, () => deps.openMainWindow?.())
+        return { ok: false, error, state }
+      }
     }
 
     try {

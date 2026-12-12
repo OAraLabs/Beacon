@@ -195,7 +195,7 @@ import { loadWindowState, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, trackWindowState 
 import { installContextMenu } from './context-menu'
 import { registerLassoHandlers, type LassoController } from './lasso-ipc'
 import { registerSkillRecordHandlers, type SkillRecorder } from './skill-record-ipc'
-import { isLoopbackApiBase } from '@shared/skill-record'
+import { evaluateVideoIngestCapability, isLoopbackApiBase } from '@shared/skill-record'
 import { classifyLassoDestination, lassoHostedBlockedReason, type LassoDestination, type LassoHandoff } from '@shared/lasso'
 import { badgeCount, displayedBadgeCount } from '@shared/badge'
 import { applyPins, askHelloOverTls, installPinning, isConnectionMismatch, onPinMismatch, pinnedFetch } from './tls-pin'
@@ -2980,6 +2980,29 @@ app.whenReady().then(() => {
     return blocked ? { allowed: false, error: blocked } : { allowed: true }
   }
 
+  const checkVideoIngestEnabled = async (): Promise<{ enabled: boolean; error?: string }> => {
+    const conn = connection
+    if (!conn) return { enabled: true }
+    let statusPayload: unknown = null
+    let configPayload: unknown = null
+    try {
+      statusPayload = await conn.getDaemon('/api/status')
+    } catch {
+      // Fall back to /api/config probe below.
+    }
+    const fromStatus = evaluateVideoIngestCapability(statusPayload)
+    if (!fromStatus.enabled) return fromStatus
+    const hasCapabilities =
+      Boolean(statusPayload && typeof statusPayload === 'object' && 'capabilities' in statusPayload)
+    if (hasCapabilities) return fromStatus
+    try {
+      configPayload = await conn.getDaemon('/api/config')
+    } catch {
+      return { enabled: true }
+    }
+    return evaluateVideoIngestCapability(statusPayload, configPayload)
+  }
+
   skillRecorder = registerSkillRecordHandlers({
     writeDaemon: async (path, body) => {
       const conn = connection
@@ -3003,6 +3026,7 @@ app.whenReady().then(() => {
       }
     },
     checkVideoHostedGuard,
+    checkVideoIngestEnabled,
     broadcast,
     onStateChanged: () => {
       updateTray()
