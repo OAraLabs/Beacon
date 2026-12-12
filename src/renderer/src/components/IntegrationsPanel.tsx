@@ -352,7 +352,7 @@ function EventsView({ id, view }: { id: string; view: ManifestView }) {
 
 // ── Panel ───────────────────────────────────────────────────────────────
 
-export function IntegrationsPanel() {
+export function IntegrationsPanel({ onOpenConnectors }: { onOpenConnectors?: () => void } = {}) {
   const [statuses, setStatuses] = useState<IntegrationStatus[] | null>(null)
   // Home is the owner's: an approved (limited) device sees no Home row, and nothing of Home is asked of the daemon. Until
   // the role is known the row waits rather than flashing; a Beacon that cannot tell shows it, as everywhere else.
@@ -406,6 +406,17 @@ export function IntegrationsPanel() {
     <div style={panel}>
       <div style={head}>
         <span style={dim}>Other apps' status and controls</span>
+        <span style={{ flex: 1 }} />
+        {onOpenConnectors ? (
+          <button
+            style={{ ...btn(), display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            onClick={onOpenConnectors}
+            title="Browse and manage MCP Connectors (Config → Connectors)"
+          >
+            <ServiceBadge id="plug" size={12} framed={false} />
+            MCP Connectors →
+          </button>
+        ) : null}
       </div>
       <div style={{ ...body, flexDirection: 'column', overflowY: 'auto' }}>
         <div style={{ padding: '12px 14px 0', display: 'flex', flexDirection: 'column', gap: 8 }}>

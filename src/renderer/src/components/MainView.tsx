@@ -2101,7 +2101,7 @@ export function MainView() {
     })),
     // Slice 8: deep-links into the native surfaces (Config tabs) — Memory/Skills/Telemetry/… are
     // one keystroke away without growing the nav rail.
-    ...['memory', 'skills', 'telemetry', 'sentinel', 'wiki', 'cron', 'profiles'].filter((tabId) => configTabVisible(tabId, uiMode)).map<PaletteCommand>((tabId) => ({
+    ...['connectors', 'memory', 'skills', 'telemetry', 'sentinel', 'wiki', 'cron', 'profiles'].filter((tabId) => configTabVisible(tabId, uiMode)).map<PaletteCommand>((tabId) => ({
       id: `surface:${tabId}`,
       label: `Open ${tabId[0].toUpperCase()}${tabId.slice(1)}`,
       hint: 'config',
@@ -2615,7 +2615,12 @@ export function MainView() {
           ) : view === 'wiki' ? (
             <WikiPanel />
           ) : view === 'integrations' ? (
-            <IntegrationsPanel />
+            <IntegrationsPanel
+              onOpenConnectors={() => {
+                setConfigTab('connectors')
+                setView('config')
+              }}
+            />
           ) : view === 'config' ? (
             <ConfigPanel key={configTab ?? 'default'} initialTab={configTab ?? undefined} />
           ) : (

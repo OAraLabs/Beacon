@@ -30,6 +30,16 @@ import {
   type UrlServerForm
 } from '@shared/connectors'
 import { CONFIG_TABS, isAllowedDaemonPath } from '@shared/daemon-api'
+import {
+  CONNECTOR_CATALOG,
+  CONNECTOR_CATEGORIES,
+  filterConnectorCatalog,
+  findInstalledForPreset,
+  initialPresetDraft,
+  presetCommandPreview,
+  presetProblem,
+  presetServerBody
+} from '@shared/connector-catalog'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -228,6 +238,56 @@ console.log('[smoke] === 5. registration ===')
 const tab = CONFIG_TABS.find((t) => t.id === 'connectors')
 assert(!!tab && tab.path === MCP_SERVERS_PATH, 'the Connectors tab is registered on the #332 path')
 assert(isAllowedDaemonPath(MCP_SERVERS_PATH), 'the path passes the bridge allowlist')
+
+console.log('[smoke] === 6. curated connector gallery catalog ===')
+{
+  const ids = new Set<string>()
+  const catIds = new Set(CONNECTOR_CATEGORIES.map((c) => c.id))
+  const NAME_RE = /^[A-Za-z0-9_-]{1,64}$/
+  for (const p of CONNECTOR_CATALOG) {
+    assert(!ids.has(p.id) && NAME_RE.test(p.id), `preset ${p.id}: unique, valid Prometheus server name`)
+    ids.add(p.id)
+    assert(catIds.has(p.category), `preset ${p.id}: belongs to a registered category`)
+    assert(/^https:\/\//.test(p.docsUrl), `preset ${p.id}: docsUrl is https`)
+    const draft = initialPresetDraft(p)
+    if (p.kind === 'url') {
+      if (!p.tokenRequired) {
+        assert(presetProblem(p, draft) === '', `preset ${p.id}: optional-token URL config validates without a token`)
+      }
+      draft.token = 'tok-sample-12345'
+      assert(presetProblem(p, draft) === '', `preset ${p.id}: URL config validates with a token and headerName`)
+      const body = presetServerBody(p, draft)
+      assert(typeof body.url === 'string' && !('command' in body), `preset ${p.id}: builds a URL POST body`)
+    } else {
+      for (const a of p.argFields ?? []) draft.args[a.id] = '/tmp/example-path'
+      for (const e of p.envFields ?? []) draft.env[e.key] = 'secret-val-9999'
+      assert(presetProblem(p, draft) === '', `preset ${p.id}: filled stdio config validates cleanly`)
+      const body = presetServerBody(p, draft)
+      assert(typeof body.command === 'string' && Array.isArray(body.args), `preset ${p.id}: builds a stdio POST body`)
+      // Secrets live strictly in env, never leaked into args or the command preview.
+      if ((p.envFields ?? []).some((e) => e.secret)) {
+        assert(!JSON.stringify(body.args).includes('secret-val-9999'), `preset ${p.id}: env secret never enters args`)
+        assert(!presetCommandPreview(p, draft).includes('secret-val-9999'), `preset ${p.id}: env secret never appears in command preview`)
+      }
+    }
+  }
+  for (const cat of CONNECTOR_CATEGORIES) {
+    assert(CONNECTOR_CATALOG.some((p) => p.category === cat.id), `category ${cat.id} has at least one preset`)
+  }
+  assert(filterConnectorCatalog('stripe').some((p) => p.id === 'stripe'), 'search finds presets by name')
+  assert(filterConnectorCatalog('payments', 'design').some((p) => p.id === 'stripe'), 'search matches keywords inside category')
+  assert(filterConnectorCatalog('stripe', 'local').length === 0, 'category filter excludes non-matching shelves')
+
+  const github = CONNECTOR_CATALOG.find((p) => p.id === 'github')!
+  const ghDraft = initialPresetDraft(github)
+  assert(presetProblem(github, ghDraft) !== '', 'tokenRequired preset refuses empty token')
+  const matchedByUrl = findInstalledForPreset(github, [
+    { id: 'my-gh', name: 'my-gh', transport: 'http', url: 'https://api.githubcopilot.com/mcp', enabled: true, health: 'connected', tools: [], allowedTools: null, headerNames: ['Authorization'] }
+  ])
+  assert(matchedByUrl?.id === 'my-gh', 'installed detection matches remote preset by normalized URL even under a custom name')
+  const ctx7 = CONNECTOR_CATALOG.find((p) => p.id === 'context7')!
+  assert(findInstalledForPreset(ctx7, parsed)?.id === 'context7', 'installed detection matches by preset id')
+}
 
 console.log('')
 console.log('[smoke] ===================== RESULT =====================')
