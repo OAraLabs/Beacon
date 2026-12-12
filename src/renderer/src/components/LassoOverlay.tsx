@@ -13,7 +13,9 @@ import {
   cursorForHandle,
   filterPresetsByQuery,
   findWindowAtPoint,
+  formatLassoDestination,
   isUsableSelection,
+  lassoHostedBlockedReason,
   normalizeRect,
   overflowPresets,
   pinnedBarPresets,
@@ -423,6 +425,12 @@ export function LassoOverlay() {
     ): Promise<void> => {
       const box = opts?.targetRect ?? rect
       if (!frame || !box || !isUsableSelection(box) || busy) return
+      const blocked = lassoHostedBlockedReason(frame.destination, frame.prefs.allowHostedCaptures)
+      if (blocked) {
+        setMoreOpen(false)
+        setError(blocked)
+        return
+      }
       setBusy(true)
       setMoreOpen(false)
       setError('')
@@ -891,10 +899,11 @@ export function LassoOverlay() {
               {pinned.map((preset, idx) => {
                 const effDelivery = frame ? resolveCardDelivery(preset, frame.prefs) : 'quick-capture'
                 const summary = summarizePreset(preset)
+                const destLabel = formatLassoDestination(frame?.destination)
                 const tip =
                   preset.kind === 'ask'
-                    ? 'Ask a question about this box'
-                    : `${summary} (${deliveryHintLabel(effDelivery)})`
+                    ? `Ask a question about this box → ${destLabel}`
+                    : `${summary} (${deliveryHintLabel(effDelivery)} → ${destLabel})`
                 return (
                   <button
                     key={preset.id}
@@ -942,6 +951,28 @@ export function LassoOverlay() {
                 </button>
                 {moreOpen ? (
                   <div style={deckMenuStyle(deckOpenUpward)} role="menu" aria-label="Micro-Soul card deck">
+                    <div
+                      style={{
+                        fontSize: 10.5,
+                        fontFamily: 'var(--font-mono)',
+                        padding: '3px 7px',
+                        borderRadius: 'var(--r-1)',
+                        background:
+                          frame && lassoHostedBlockedReason(frame.destination, frame.prefs.allowHostedCaptures)
+                            ? 'var(--c-amber-soft)'
+                            : 'var(--c-inset)',
+                        color:
+                          frame && lassoHostedBlockedReason(frame.destination, frame.prefs.allowHostedCaptures)
+                            ? 'var(--c-amber-text)'
+                            : 'var(--c-text-dim)',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap'
+                      }}
+                      title={formatLassoDestination(frame?.destination)}
+                    >
+                      Model: {formatLassoDestination(frame?.destination)}
+                    </div>
                     <input
                       ref={deckSearchRef}
                       type="text"
@@ -1031,9 +1062,44 @@ export function LassoOverlay() {
               </button>
             </>
           )}
+          {frame ? (
+            <span
+              style={{
+                fontSize: 10.5,
+                fontFamily: 'var(--font-mono)',
+                padding: '2px 7px',
+                borderRadius: 'var(--r-round)',
+                background: lassoHostedBlockedReason(frame.destination, frame.prefs.allowHostedCaptures)
+                  ? 'var(--c-amber-soft)'
+                  : 'var(--c-inset)',
+                color: lassoHostedBlockedReason(frame.destination, frame.prefs.allowHostedCaptures)
+                  ? 'var(--c-amber-text)'
+                  : 'var(--c-text-dim)',
+                maxWidth: 210,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap'
+              }}
+              data-testid="lasso-destination-badge"
+              title={`Destination: ${formatLassoDestination(frame.destination)}`}
+            >
+              {formatLassoDestination(frame.destination)}
+            </span>
+          ) : null}
           {error ? (
-            <span style={{ color: 'var(--c-err)', fontSize: 11, marginLeft: 4 }} role="alert">
-              {error}
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: 4 }} role="alert">
+              <span style={{ color: 'var(--c-err)', fontSize: 11, maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={error}>
+                {error}
+              </span>
+              {error.includes('Settings → Screen Lasso') ? (
+                <button
+                  style={chipBtn(false, busy)}
+                  disabled={busy}
+                  onClick={() => window.beacon?.lasso.openSettings()}
+                >
+                  Open Settings
+                </button>
+              ) : null}
             </span>
           ) : null}
         </div>

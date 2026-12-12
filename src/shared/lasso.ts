@@ -129,7 +129,76 @@ export interface LassoPrefs {
   recordMicAudio: boolean
   /** Reveal the saved .mov file in Finder / file manager when a skill recording stops. */
   revealRecordingOnStop: boolean
+  /** Allow sending cropped screenshots to hosted/cloud models (default false — local models only). */
+  allowHostedCaptures: boolean
   presets: LassoPreset[]
+}
+
+/** Destination model & provider for the connected Prometheus daemon's active chat model. */
+export interface LassoDestination {
+  provider: string
+  model: string
+  isHosted: boolean
+  /** True when the daemon's active model could not be verified (fail-closed: treated as hosted). */
+  unknown?: boolean
+}
+
+const LOCAL_DESTINATION_PROVIDERS = new Set([
+  'ollama',
+  'llama_cpp',
+  'llamacpp',
+  'llama-cpp',
+  'lmstudio',
+  'lm_studio',
+  'vllm',
+  'mlx',
+  'local'
+])
+
+/** Classify the connected Prometheus active model as local vs hosted (fail-closed to hosted). */
+export function classifyLassoDestination(
+  raw: { provider?: unknown; model?: unknown; kind?: unknown } | null | undefined
+): LassoDestination {
+  if (!raw || typeof raw !== 'object') {
+    return { provider: 'unknown', model: 'active model', isHosted: true, unknown: true }
+  }
+  const provider = typeof raw.provider === 'string' && raw.provider.trim() ? raw.provider.trim().slice(0, 48) : ''
+  const model = typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim().slice(0, 96) : ''
+  if (!provider && !model) {
+    return { provider: 'unknown', model: 'active model', isHosted: true, unknown: true }
+  }
+  const isHosted =
+    raw.kind === 'local'
+      ? false
+      : raw.kind === 'cloud'
+        ? true
+        : !LOCAL_DESTINATION_PROVIDERS.has(provider.toLowerCase())
+  return {
+    provider: provider || (isHosted ? 'hosted' : 'local'),
+    model: model || 'active model',
+    isHosted
+  }
+}
+
+/** Human-readable destination label shown on Lasso cards and QuickCapture handoffs. */
+export function formatLassoDestination(dest: LassoDestination | null | undefined): string {
+  if (!dest || dest.unknown) return 'Unknown model (treated as hosted)'
+  return `${dest.provider} · ${dest.model} (${dest.isHosted ? 'hosted' : 'local'})`
+}
+
+/** Returns a refusal reason if sending a screenshot to `dest` is blocked under current prefs, else null. */
+export function lassoHostedBlockedReason(
+  dest: LassoDestination | null | undefined,
+  allowHostedCaptures: boolean
+): string | null {
+  if (allowHostedCaptures) return null
+  if (!dest || dest.unknown) {
+    return 'Blocked: active model could not be verified as local. Enable "Send screen captures to hosted models" in Settings → Screen Lasso.'
+  }
+  if (dest.isHosted) {
+    return `Blocked: ${dest.provider} · ${dest.model} is a hosted model. Enable "Send screen captures to hosted models" in Settings → Screen Lasso.`
+  }
+  return null
 }
 
 export interface LassoPrefsSnapshot {
@@ -158,6 +227,8 @@ export interface LassoDisplayFrame {
   mode: LassoStartMode
   seedGoal?: string
   skillName?: string
+  /** Active Prometheus model/provider destination for screenshot handoffs. */
+  destination: LassoDestination
   /** Front-to-back on-screen windows clipped to this display (empty if windowHighlight is off or unsupported). */
   windows: LassoWindowTarget[]
 }
@@ -197,6 +268,8 @@ export interface LassoHandoff {
   skillName?: string
   delivery?: LassoReplyDelivery
   notifyOnCopy?: boolean
+  /** Destination model/provider snapshot shown on the QuickCapture card. */
+  destination?: LassoDestination
 }
 
 export interface LassoCopyReplyRequest {
@@ -375,6 +448,7 @@ export function defaultLassoPrefs(): LassoPrefs {
     pinTrayIcon: true,
     recordMicAudio: false,
     revealRecordingOnStop: true,
+    allowHostedCaptures: false,
     presets: DEFAULT_LASSO_PRESETS.map(clonePreset)
   }
 }
@@ -468,6 +542,7 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
   const pinTrayIcon = obj.pinTrayIcon !== false
   const recordMicAudio = obj.recordMicAudio === true
   const revealRecordingOnStop = obj.revealRecordingOnStop !== false
+  const allowHostedCaptures = obj.allowHostedCaptures === true
 
   if (!Array.isArray(obj.presets) || obj.presets.length === 0) {
     return {
@@ -478,6 +553,7 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
       pinTrayIcon,
       recordMicAudio,
       revealRecordingOnStop,
+      allowHostedCaptures,
       presets: DEFAULT_LASSO_PRESETS.map(clonePreset)
     }
   }
@@ -524,6 +600,7 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
       pinTrayIcon,
       recordMicAudio,
       revealRecordingOnStop,
+      allowHostedCaptures,
       presets: DEFAULT_LASSO_PRESETS.map(clonePreset)
     }
   }
@@ -535,6 +612,7 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
     pinTrayIcon,
     recordMicAudio,
     revealRecordingOnStop,
+    allowHostedCaptures,
     presets: cleaned
   }
 }

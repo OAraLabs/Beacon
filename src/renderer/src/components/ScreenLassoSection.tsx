@@ -361,6 +361,21 @@ export function ScreenLassoSection() {
           />
           Reveal saved recording in Finder when done
         </label>
+        <label
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--c-text)' }}
+          data-testid="lasso-allow-hosted-toggle"
+        >
+          <input
+            type="checkbox"
+            checked={prefs.allowHostedCaptures}
+            disabled={saving}
+            onChange={(e) => void persist({ ...prefs, allowHostedCaptures: e.target.checked })}
+          />
+          Send screen captures to hosted models
+        </label>
+      </div>
+      <div style={{ fontSize: 11, color: 'var(--c-text-faint)', lineHeight: 1.4 }}>
+        Local models always work. When off (default), Screen Lasso refuses to send screenshots whenever Prometheus&apos;s active model is hosted — Copy and Save PNG still stay local.
       </div>
 
       {/* Starter Micro-Soul Templates */}

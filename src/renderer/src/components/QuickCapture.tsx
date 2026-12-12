@@ -9,7 +9,14 @@ import {
   type DoorRefusal,
   type StartForm
 } from '@shared/computer-door'
-import { buildActContextCaption, type LassoHandoff, type LassoRect, type LassoReplyDelivery } from '@shared/lasso'
+import {
+  buildActContextCaption,
+  formatLassoDestination,
+  type LassoDestination,
+  type LassoHandoff,
+  type LassoRect,
+  type LassoReplyDelivery
+} from '@shared/lasso'
 import { screenAccessHint, screenshotFilename, type CaptureSourcesResult } from '@shared/capture'
 import {
   CAPTURE_DEFAULT_TARGET,
@@ -166,6 +173,7 @@ export function QuickCapture() {
   const [files, setFiles] = useState<PendingFile[]>([])
   const [note, setNote] = useState('')
   const [copiedReply, setCopiedReply] = useState(false)
+  const [lassoDest, setLassoDest] = useState<LassoDestination | null>(null)
   // Phase 3 Box-to-Act (approval-gated Computer Use) state
   const [actMode, setActMode] = useState(false)
   const [actForm, setActForm] = useState<StartForm>(EMPTY_START_FORM)
@@ -413,6 +421,7 @@ export function QuickCapture() {
       setNote('')
       setCopiedReply(false)
       setActRefusal(null)
+      setLassoDest(h.destination ?? null)
       if (h.mode === 'act') {
         setActMode(true)
         setActForm({ goal: h.prompt, text: '', app: '' })
@@ -529,6 +538,26 @@ export function QuickCapture() {
   const actFormErr = startFormError(actForm)
   return (
     <div style={shell} onKeyDown={onKey}>
+      {lassoDest ? (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            padding: '4px 9px',
+            borderRadius: 'var(--r-2)',
+            background: lassoDest.isHosted ? 'var(--c-amber-soft)' : 'var(--c-inset)',
+            border: '1px solid var(--c-line)',
+            fontSize: 11,
+            fontFamily: 'var(--font-mono)',
+            color: lassoDest.isHosted ? 'var(--c-amber-text)' : 'var(--c-text-dim)'
+          }}
+          data-testid="quick-capture-lasso-destination"
+        >
+          <span>Destination: {formatLassoDestination(lassoDest)}</span>
+        </div>
+      ) : null}
       {actMode ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minHeight: 0, overflowY: 'auto' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>

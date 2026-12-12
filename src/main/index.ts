@@ -193,7 +193,7 @@ import { installContextMenu } from './context-menu'
 import { registerLassoHandlers, type LassoController } from './lasso-ipc'
 import { registerSkillRecordHandlers, type SkillRecorder } from './skill-record-ipc'
 import { isLoopbackApiBase } from '@shared/skill-record'
-import type { LassoHandoff } from '@shared/lasso'
+import { classifyLassoDestination, type LassoDestination, type LassoHandoff } from '@shared/lasso'
 import { badgeCount, displayedBadgeCount } from '@shared/badge'
 import { applyPins, askHelloOverTls, installPinning, isConnectionMismatch, onPinMismatch, pinnedFetch } from './tls-pin'
 import { pinnedEdit } from '@shared/pinned-edit'
@@ -2977,6 +2977,32 @@ app.whenReady().then(() => {
     onPrefsChanged: () => {
       updateTray()
       syncLassoTray()
+    },
+    getActiveDestination: async (): Promise<LassoDestination> => {
+      if (!connection) return classifyLassoDestination(null)
+      try {
+        const res = (await connection.getDaemon('/api/model')) as {
+          running?: { provider?: unknown; model?: unknown; kind?: unknown }
+        } | null
+        if (res?.running && typeof res.running === 'object') {
+          return classifyLassoDestination(res.running)
+        }
+      } catch {
+        // Older daemons (< #737) may not expose /api/model; fall back to /api/status.
+      }
+      try {
+        const st = (await connection.getDaemon('/api/status')) as {
+          provider?: unknown
+          model?: unknown
+          kind?: unknown
+        } | null
+        if (st && typeof st === 'object') {
+          return classifyLassoDestination(st)
+        }
+      } catch {
+        // Fail closed when active model cannot be verified.
+      }
+      return classifyLassoDestination(null)
     }
   })
 

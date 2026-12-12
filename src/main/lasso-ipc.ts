@@ -17,10 +17,12 @@ import { screenshotFilename } from '@shared/capture'
 import { IPC } from '@shared/ipc'
 import {
   LASSO_SETTINGS_KEY,
+  classifyLassoDestination,
   clipWindowToDisplay,
   formatLassoPrompt,
   isAllowedLassoDelivery,
   isUsableSelection,
+  lassoHostedBlockedReason,
   logicalToPhysicalCrop,
   parseLassoPrefs,
   placeQuickCaptureNear,
@@ -29,6 +31,7 @@ import {
   type LassoCommitResult,
   type LassoCopyReplyRequest,
   type LassoCopyReplyResult,
+  type LassoDestination,
   type LassoDisplayFrame,
   type LassoHandoff,
   type LassoPrefs,
@@ -66,6 +69,8 @@ export interface LassoDeps {
   stopSkillRecording?: () => Promise<{ ok: boolean; error?: string }>
   /** Refresh tray menu / accelerator display when the hotkey changes. */
   onPrefsChanged?: (prefs: LassoPrefs) => void
+  /** Resolve the connected Prometheus daemon's active model/provider (fail-closed to hosted). */
+  getActiveDestination?: () => Promise<LassoDestination>
 }
 
 export interface LassoController {
@@ -86,6 +91,7 @@ interface ActiveLassoSession {
   mode: LassoStartMode
   seedGoal?: string
   skillName?: string
+  destination: LassoDestination
   windows: LassoWindowTarget[]
 }
 
@@ -214,6 +220,7 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
         pinTrayIcon: prefs.pinTrayIcon,
         recordMicAudio: prefs.recordMicAudio,
         revealRecordingOnStop: prefs.revealRecordingOnStop,
+        allowHostedCaptures: prefs.allowHostedCaptures,
         presets: prefs.presets.map((p) => ({ ...p, ...(p.soul ? { soul: { ...p.soul } } : {}) }))
       },
       shortcutRegistered: prefs.accelerator.length > 0 && registeredAccel === prefs.accelerator
@@ -241,9 +248,14 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
 
       const cursor = screen.getCursorScreenPoint()
       const display = screen.getDisplayNearestPoint(cursor)
-      const [grabbed, windows] = await Promise.all([
+      const resolveDest = (): Promise<LassoDestination> =>
+        deps.getActiveDestination
+          ? deps.getActiveDestination().catch(() => classifyLassoDestination(null))
+          : Promise.resolve(classifyLassoDestination(null))
+      const [grabbed, windows, destination] = await Promise.all([
         grabDisplayImage(display),
-        prefs.windowHighlight ? listDisplayWindows(display.bounds) : Promise.resolve([])
+        prefs.windowHighlight ? listDisplayWindows(display.bounds) : Promise.resolve([]),
+        resolveDest()
       ])
       if (!grabbed.ok) {
         return { ok: false, error: grabbed.error }
@@ -265,6 +277,7 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
         mode,
         seedGoal,
         skillName,
+        destination,
         windows
       }
 
@@ -343,6 +356,7 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
       mode: active.mode,
       seedGoal: active.seedGoal,
       skillName: active.skillName,
+      destination: { ...active.destination },
       windows: active.windows.map((w) => ({ ...w, rect: { ...w.rect } }))
     }
   })
@@ -377,6 +391,20 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
       }
       const res = await deps.startSkillRecording(displayBounds, req.rect)
       return res.ok ? { ok: true } : { ok: false, error: res.error ?? 'could not start recording' }
+    }
+
+    // Hosted-model hard gate: BEFORE cropping or dismissing the overlay, verify the connected
+    // daemon's active model when this action would send a screenshot to a model (handoff).
+    // Copy and Save stay local and never send pixels to any model.
+    let handoffDestination: LassoDestination | undefined
+    if (req.action === 'handoff') {
+      handoffDestination = deps.getActiveDestination
+        ? await deps.getActiveDestination().catch(() => session.destination)
+        : session.destination
+      const blocked = lassoHostedBlockedReason(handoffDestination, prefs.allowHostedCaptures)
+      if (blocked) {
+        return { ok: false, error: blocked }
+      }
     }
 
     const cropBox = logicalToPhysicalCrop(
@@ -448,7 +476,8 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
       region: { ...req.rect },
       skillName: typeof req.skillName === 'string' && req.skillName.trim() ? req.skillName.trim().slice(0, 80) : undefined,
       delivery,
-      notifyOnCopy: prefs.notifyOnCopy
+      notifyOnCopy: prefs.notifyOnCopy,
+      destination: handoffDestination ?? session.destination
     }
     const pos = placeQuickCaptureNear(displayBounds, req.rect, QUICK_CAPTURE_W, QUICK_CAPTURE_H, workArea)
     deps.deliverToQuickCapture(handoff, pos)

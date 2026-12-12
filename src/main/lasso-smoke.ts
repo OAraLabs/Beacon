@@ -21,6 +21,7 @@ import {
   LASSO_STARTER_TEMPLATES,
   buildActContextCaption,
   buildSkillRunGoal,
+  classifyLassoDestination,
   clipWindowToDisplay,
   compilePresetPrompt,
   cursorForHandle,
@@ -28,8 +29,10 @@ import {
   filterPresetsByQuery,
   findWindowAtPoint,
   formatAcceleratorLabel,
+  formatLassoDestination,
   isAllowedLassoAccelerator,
   isUsableSelection,
+  lassoHostedBlockedReason,
   logicalToPhysicalCrop,
   normalizeRect,
   overflowPresets,
@@ -103,6 +106,7 @@ check(def.accelerator === DEFAULT_LASSO_ACCELERATOR, 'default hotkey is ergonomi
 check(def.defaultDelivery === 'silent-copy', 'default reply delivery is silent auto-copy')
 check(def.windowHighlight === true && def.notifyOnCopy === true && def.pinTrayIcon === true, 'window hover-highlight, copy notifications, and pinned top-bar tray icon default on')
 check(def.recordMicAudio === false && def.revealRecordingOnStop === true, 'recording mic narration defaults off and Finder reveal-on-stop defaults on')
+check(def.allowHostedCaptures === false, 'sending screen captures to hosted models defaults OFF')
 check(pinnedBarPresets(def).length <= LASSO_BAR_MAX_PINNED && pinnedBarPresets(def).length === 3, 'default bar stays clean with 3 pinned chips (+ Act/Record/Copy + Deck)')
 check(overflowPresets(def).length === 1, 'unpinned built-ins move cleanly into Deck popover')
 check(formatAcceleratorLabel('CommandOrControl+Shift+2', 'darwin') === '⌘⇧2', 'macOS shortcut glyph formatting works')
@@ -117,9 +121,25 @@ check(
     migrated.windowHighlight === true &&
     migrated.recordMicAudio === false &&
     migrated.revealRecordingOnStop === true &&
+    migrated.allowHostedCaptures === false &&
     migrated.presets.length === 1,
-  'Phase 1 legacy prefs migrate cleanly with silent-copy, windowHighlight, and recording defaults'
+  'Phase 1 legacy prefs migrate cleanly with silent-copy, windowHighlight, recording, and hosted-capture-off defaults'
 )
+
+// 5b. Hosted-model capture destination guard (fail-closed)
+const localDest = classifyLassoDestination({ provider: 'ollama', model: 'gemma4:12b', kind: 'local' })
+const hostedDest = classifyLassoDestination({ provider: 'anthropic', model: 'claude-sonnet-4-6', kind: 'cloud' })
+const unknownDest = classifyLassoDestination(null)
+check(!localDest.isHosted && formatLassoDestination(localDest).includes('ollama · gemma4:12b (local)'), 'local model destination formats and is allowed without hosted opt-in')
+check(hostedDest.isHosted && formatLassoDestination(hostedDest).includes('anthropic · claude-sonnet-4-6 (hosted)'), 'hosted model destination names provider and model')
+check(unknownDest.isHosted && unknownDest.unknown === true, 'unverifiable active model fails closed to hosted')
+check(lassoHostedBlockedReason(localDest, false) === null, 'local model is permitted when allowHostedCaptures is off')
+check(
+  (lassoHostedBlockedReason(hostedDest, false) ?? '').includes('anthropic · claude-sonnet-4-6'),
+  'hosted model is refused when allowHostedCaptures is off and names provider + model'
+)
+check(lassoHostedBlockedReason(unknownDest, false) !== null, 'unknown model is refused when allowHostedCaptures is off')
+check(lassoHostedBlockedReason(hostedDest, true) === null, 'hosted model is permitted when allowHostedCaptures is explicitly enabled')
 
 const hostile = parseLassoPrefs({
   accelerator: 'rm -rf /',
@@ -228,12 +248,19 @@ check(ipcSrc.includes('isLassoSender(e.sender)'), 'frame/cancel/commit handlers 
 check(ipcSrc.includes('IPC.LASSO_COPY_REPLY'), 'main registers shell-gated LASSO_COPY_REPLY clipboard handler')
 check(ipcSrc.includes('mode: 0o600'), 'saved PNG files use 0600 permissions')
 check(ipcSrc.includes("handoffMode === 'act' ? false"), 'Box-to-Act NEVER auto-sends from a box drag')
+check(ipcSrc.includes('lassoHostedBlockedReason(') && ipcSrc.includes('getActiveDestination'), 'lasso-ipc enforces hosted-model hard gate in main before handoff')
 
 const chromeSrc = readFileSync(resolve('src/renderer/src/components/AppChrome.tsx'), 'utf8')
 check(chromeSrc.includes('app-chrome-lasso') && chromeSrc.includes('lasso.start()'), 'AppChrome top title bar exposes the Screen Lasso button')
 
 const mainSrc = readFileSync(resolve('src/main/index.ts'), 'utf8')
 check(mainSrc.includes('function syncLassoTray') && mainSrc.includes('buildLassoTrayIcon('), 'main wires dedicated pinned Screen Lasso top-bar tray icon for macOS & Linux')
+check(mainSrc.includes('getActiveDestination:') && mainSrc.includes("'/api/model'"), 'main resolves connected daemon active model for Lasso hosted-model guard')
+
+const overlaySrc = readFileSync(resolve('src/renderer/src/components/LassoOverlay.tsx'), 'utf8')
+const settingsSrc = readFileSync(resolve('src/renderer/src/components/ScreenLassoSection.tsx'), 'utf8')
+check(overlaySrc.includes('formatLassoDestination(') && overlaySrc.includes('lassoHostedBlockedReason('), 'LassoOverlay displays destination model/provider and blocks hosted sends when disabled')
+check(settingsSrc.includes('Send screen captures to hosted models') && settingsSrc.includes('allowHostedCaptures'), 'Settings exposes "Send screen captures to hosted models" toggle (default off)')
 
 // 9. Phase 3 Box-to-Act helpers & QuickCapture computer-door compliance
 check(buildSkillRunGoal('crm-intake').includes('crm-intake'), 'buildSkillRunGoal names the selected skill')
