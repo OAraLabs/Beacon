@@ -1473,14 +1473,15 @@ button {
 }
 .armilla-tool-btn {
   font-family: var(--font-mono);
-  font-size: var(--fs-0);
+  font-size: 10.5px;
   letter-spacing: 0.05em;
-  color: var(--ink2);
-  background: var(--node);
-  border: 1px solid var(--line2);
-  border-radius: var(--r-1);
-  padding: 3px 8px;
+  color: var(--ink3);
+  background: transparent;
+  border: 1px solid var(--line3);
+  border-radius: var(--r-round);
+  padding: 3px 9px;
   cursor: pointer;
+  white-space: nowrap;
 }
 .armilla-tool-btn:hover:not(:disabled) {
   color: var(--ink);

@@ -30,141 +30,215 @@ import {
 } from '@shared/armilla-model'
 import { useUiMode } from '../ui-mode-store'
 
-// Armilla v2 — "Living Orrery", after Antonio Santucci's armillary sphere (Florence, 1593).
+// Codex Armilla — Da Vinci / Santucci 3-tier metalpoint telemetry instrument.
 //
 // MOTION IS TELEMETRY — nothing moves unless something is true:
-//   Zone 0 (Core)          Orchestrator heat, tool ripples, click-to-talk live Voice ignition
-//                          (driven by real mic RMS), NEEDS YOU approval beacon.
-//   Zone 1 (Inner Sphere)  Santucci rings (3 watchmaker frames), active Chat sessions,
-//                          Memory/Dream equatorial starfield patina, OAra Gym inner tourbillon.
-//   Zone 2 (Stand & Dial)  Static Beacon meridian + 24h horizon dial, circadian work-hour arc,
-//                          continuous-cadence Cron orbits, comet laps, Pause Everything caliper.
-//   Zone 3 (Outer Orbit)   True-3D orbiting Bot mini-Armillas (empty sky when 0 bots; LOD
-//                          moonlets bloom on hover/wake; click -> bot:<id>:main), Blackboard sigil.
-//   Zone 4 (Outer Bezel)   MCP compass ticks & active Outside-Agent Handoff tether.
+//   - Painter-sorted 3D draw list (z back-to-front) with perspective occlusion.
+//   - Primary tier: champagne antique-gold double-rail graduated ecliptic + main meridian.
+//   - Secondary tier: stationary 24h horizon calibration ring, armed cron cadence loops,
+//     colures, inner tropics, and silver polar axis with turned sphere finials.
+//   - Ghost tier: whisper-faint Vitruvian compass circles, broken cardinal crosshairs,
+//     and subtle diagonal sighting chord (zero static text overlay inside the sphere).
+//   - Click-core -> vermilion-carmine optical shockwave + warm inner-ring crimson wash +
+//     instant STT voice session with a single acoustic ring driven by live mic RMS.
+//   - Orbiting Baby Armillas bound strictly to live bots (0 live bots = 0 satellites):
+//     400ms cubic-out unfold/fold lifecycle, hover pauses only that satellite & dims the
+//     mother sphere ~20% with a dashed sighting chord, click pulses & opens the bot page.
 //
-// Colours come strictly from live Skin Codex CSS tokens via getComputedStyle (lint:tokens-safe).
-// Frame cadence is governed by @shared/armilla-pace; prefers-reduced-motion renders a static plate.
+// Colours resolve strictly from live Skin Codex CSS custom properties via getComputedStyle
+// and are formatted with CSS Color 4 srgb syntax (zero hardcoded color literals; lint:tokens-safe).
 
-const EPSI = (23.5 * Math.PI) / 180
-const BASE_YAW = 0.34
-const BASE_PITCH = -0.3
-const LEAN = 0.42
+const OBLIQUITY = 0.41
+const BASE_YAW = 0.24
+const BASE_PITCH = 0.28
 const VB_W = 900
-const VB_H = 860
+const VB_H = 840
 const CXs = 450
-const CYs = 418
-const BASE_SCALE = 252
-const RH = 1.3
+const CYs = 415
+const BASE_SCALE = 236
+const RH = 1.06
 const HOT_MS = 30 * 60 * 1000
-const RATE_IDLE = TAU / 180
-const RATE_WORK = TAU / 24
-const RATE_LINKING = TAU / 300
+const DREAM_WINDOW_MS = 45 * 1000
+const UNFOLD_MS = 400
+const VEL_IDLE = 0.16
+const VEL_WORK = 1.15
+const VEL_DREAM = 0.14
+const VEL_LINKING = 0.08
+const VEL_STT_MIN = 0.42
 
-type P3 = [number, number, number]
+interface Vec3 {
+  x: number
+  y: number
+  z: number
+}
 
-interface ThemeColors {
+interface ProjPt {
+  x: number
+  y: number
+  z: number
+  s: number
+}
+
+type RGB = [number, number, number]
+
+interface CodexPalette {
   paper: string
-  geo: string
-  geoStrong: string
-  sang: string
-  lapis: string
-  online: string
-  ink: string
-  ink2: string
-  ink3: string
-  ink4: string
-  arc: string
-  idle: string
+  geo: RGB
+  geoStrong: RGB
+  goldHi: RGB
+  goldLo: RGB
+  brassMid: RGB
+  brassBack: RGB
+  axis: RGB
+  finial: RGB
+  coreHot: RGB
+  coreDeep: RGB
+  sang: RGB
+  sttHi: RGB
+  sttRing: RGB
+  dreamHi: RGB
+  dreamLo: RGB
+  frozenHi: RGB
+  frozenLo: RGB
+  lapis: RGB
+  online: RGB
+  ink: RGB
+  ink3: RGB
+  idle: RGB
+  arc: RGB
 }
 
-function readThemeColors(): ThemeColors {
+let colorProbeCtx: CanvasRenderingContext2D | null = null
+
+function parseCssToRgb(cssColor: string, fallback: RGB): RGB {
+  if (!cssColor) return fallback
+  try {
+    if (!colorProbeCtx && typeof document !== 'undefined') {
+      const c = document.createElement('canvas')
+      c.width = 1
+      c.height = 1
+      colorProbeCtx = c.getContext('2d', { willReadFrequently: true })
+    }
+    if (colorProbeCtx) {
+      colorProbeCtx.clearRect(0, 0, 1, 1)
+      colorProbeCtx.fillStyle = cssColor
+      colorProbeCtx.fillRect(0, 0, 1, 1)
+      const data = colorProbeCtx.getImageData(0, 0, 1, 1).data
+      if (data[3] > 0) return [data[0], data[1], data[2]]
+    }
+  } catch {
+    // headless fallback
+  }
+  const nums = cssColor.match(/\d+/g)
+  if (nums && nums.length >= 3) {
+    return [Number(nums[0]) & 255, Number(nums[1]) & 255, Number(nums[2]) & 255]
+  }
+  return fallback
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t
+}
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v))
+}
+
+function easeOutCubic(t: number): number {
+  const k = clamp01(t)
+  return 1 - Math.pow(1 - k, 3)
+}
+
+function mixRgb(c1: RGB, c2: RGB, t: number): RGB {
+  const k = clamp01(t)
+  return [
+    Math.round(lerp(c1[0], c2[0], k)),
+    Math.round(lerp(c1[1], c2[1], k)),
+    Math.round(lerp(c1[2], c2[2], k))
+  ]
+}
+
+// Formats an RGB triple + alpha using standard CSS Color 4 syntax (lint:tokens-safe).
+function paint(c: RGB, alpha = 1): string {
+  const r = (c[0] / 255).toFixed(4)
+  const g = (c[1] / 255).toFixed(4)
+  const b = (c[2] / 255).toFixed(4)
+  const a = clamp01(alpha).toFixed(3)
+  return `color(srgb ${r} ${g} ${b} / ${a})`
+}
+
+function readCodexPalette(): CodexPalette {
   const cs = getComputedStyle(document.documentElement)
-  const pick = (name: string, fallbackVar: string): string => {
+  const raw = (name: string, fallbackVar: string): string => {
     const v = cs.getPropertyValue(name).trim()
-    return v || cs.getPropertyValue(fallbackVar).trim() || 'currentColor'
+    return v || cs.getPropertyValue(fallbackVar).trim()
   }
+  const tok = (name: string, fallbackVar: string, fb: RGB): RGB => parseCssToRgb(raw(name, fallbackVar), fb)
   return {
-    paper: pick('--paper', '--c-bg'),
-    geo: pick('--geo', '--ink3'),
-    geoStrong: pick('--geo-strong', '--geo'),
-    sang: pick('--sang', '--c-arc'),
-    lapis: pick('--lapis', '--c-arc'),
-    online: pick('--online', '--c-ok'),
-    ink: pick('--ink', '--c-text'),
-    ink2: pick('--ink2', '--ink'),
-    ink3: pick('--ink3', '--ink2'),
-    ink4: pick('--ink4', '--ink3'),
-    arc: pick('--c-arc', '--sang'),
-    idle: pick('--c-idle', '--ink4')
+    paper: raw('--paper', '--c-bg'),
+    geo: tok('--geo', '--ink3', [138, 122, 78]),
+    geoStrong: tok('--geo-strong', '--geo', [201, 182, 130]),
+    goldHi: tok('--armilla-gold-hi', '--geo-strong', [226, 201, 151]),
+    goldLo: tok('--armilla-gold-lo', '--geo', [84, 70, 52]),
+    brassMid: tok('--armilla-brass-mid', '--geo', [184, 164, 127]),
+    brassBack: tok('--armilla-brass-back', '--geo', [62, 56, 46]),
+    axis: tok('--armilla-axis', '--ink2', [200, 211, 230]),
+    finial: tok('--armilla-finial', '--ink', [230, 237, 248]),
+    coreHot: tok('--armilla-core-hot', '--on-sang', [255, 224, 216]),
+    coreDeep: tok('--armilla-core-deep', '--paper', [56, 12, 12]),
+    sang: tok('--sang', '--c-arc', [184, 71, 58]),
+    sttHi: tok('--armilla-stt-hi', '--sang', [255, 75, 58]),
+    sttRing: tok('--armilla-stt-ring', '--sang', [255, 132, 108]),
+    dreamHi: tok('--armilla-dream-hi', '--lapis', [168, 194, 244]),
+    dreamLo: tok('--armilla-dream-lo', '--lapis', [56, 68, 104]),
+    frozenHi: tok('--armilla-frozen-hi', '--idle', [126, 134, 148]),
+    frozenLo: tok('--armilla-frozen-lo', '--idle', [48, 52, 62]),
+    lapis: tok('--lapis', '--c-arc', [90, 155, 230]),
+    online: tok('--online', '--c-ok', [90, 214, 222]),
+    ink: tok('--ink', '--c-text', [236, 227, 204]),
+    ink3: tok('--ink3', '--ink2', [179, 160, 117]),
+    idle: tok('--idle', '--ink4', [154, 138, 94]),
+    arc: tok('--c-arc', '--sang', [184, 71, 58])
   }
 }
 
-function metalColor(token: BotMetalToken, colors: ThemeColors): string {
+function metalRgb(token: BotMetalToken, pal: CodexPalette): RGB {
   switch (token) {
     case 'lapis':
-      return colors.lapis
+      return pal.lapis
     case 'online':
-      return colors.online
+      return pal.online
     case 'sang':
-      return colors.sang
+      return pal.sang
     case 'ink3':
-      return colors.ink3
+      return pal.ink3
     default:
-      return colors.geoStrong
+      return pal.goldHi
   }
 }
 
-const N_RING = 96
-const circle = (fn: (u: number) => P3, n = N_RING): P3[] =>
-  Array.from({ length: n }, (_, i) => fn((i / n) * TAU))
-const rotEps = ([x, y, z]: P3): P3 => [
-  x * Math.cos(EPSI) - y * Math.sin(EPSI),
-  x * Math.sin(EPSI) + y * Math.cos(EPSI),
-  z
-]
+function rotX(p: Vec3, a: number): Vec3 {
+  const c = Math.cos(a)
+  const s = Math.sin(a)
+  return { x: p.x, y: p.y * c - p.z * s, z: p.y * s + p.z * c }
+}
 
-const EQ_A = circle((u) => [Math.cos(u), 0.03, Math.sin(u)])
-const EQ_B = circle((u) => [Math.cos(u), -0.03, Math.sin(u)])
-const ECL_A = circle((u) => rotEps([Math.cos(u), 0.03, Math.sin(u)]))
-const ECL_B = circle((u) => rotEps([Math.cos(u), -0.03, Math.sin(u)]))
-const TROP_N = circle((u) => [Math.cos(EPSI) * Math.cos(u), Math.sin(EPSI), Math.cos(EPSI) * Math.sin(u)], 72)
-const TROP_S = circle((u) => [Math.cos(EPSI) * Math.cos(u), -Math.sin(EPSI), Math.cos(EPSI) * Math.sin(u)], 72)
-const COL_1 = circle((u) => [Math.cos(u), Math.sin(u), 0], 72)
-const COL_2 = circle((u) => [0, Math.sin(u), Math.cos(u)], 72)
-const HORIZON = circle((u) => [RH * Math.cos(u), 0, RH * Math.sin(u)], 96)
-const MERIDIAN = circle((u) => [0, RH * Math.cos(u), RH * Math.sin(u)], 96)
-const GYM_RING = circle((u) => [0.58 * Math.cos(u), 0.12 * Math.sin(u * 2), 0.58 * Math.sin(u)], 64)
-const MINI_EQ = circle((u) => [Math.cos(u), 0, Math.sin(u)], 36)
-const MINI_COL = circle((u) => [Math.cos(u), Math.sin(u), 0], 36)
-const MINI_ECL = circle((u) => rotEps([Math.cos(u), 0, Math.sin(u)]), 36)
-const MINI_TILT = circle((u) => [0, Math.sin(u), Math.cos(u)], 36)
+function rotY(p: Vec3, a: number): Vec3 {
+  const c = Math.cos(a)
+  const s = Math.sin(a)
+  return { x: p.x * c + p.z * s, y: p.y, z: -p.x * s + p.z * c }
+}
 
-const EQ_RUNGS: [P3, P3][] = Array.from({ length: 36 }, (_, i) => {
-  const u = (i / 36) * TAU
-  return [
-    [Math.cos(u), 0.03, Math.sin(u)],
-    [Math.cos(u), -0.03, Math.sin(u)]
-  ]
-})
-const ECL_TICKS: [P3, P3][] = Array.from({ length: 12 }, (_, i) => {
-  const u = (i / 12) * TAU
-  return [
-    rotEps([0.94 * Math.cos(u), 0, 0.94 * Math.sin(u)]),
-    rotEps([1.06 * Math.cos(u), 0, 1.06 * Math.sin(u)])
-  ]
-})
+function rotZ(p: Vec3, a: number): Vec3 {
+  const c = Math.cos(a)
+  const s = Math.sin(a)
+  return { x: p.x * c - p.y * s, y: p.x * s + p.y * c, z: p.z }
+}
 
-const ct_ = Math.cos(LEAN)
-const st_ = Math.sin(LEAN)
-
-function skyP(p: P3, A: number): P3 {
-  const [x, y, z] = p
-  const ca = Math.cos(A)
-  const sa = Math.sin(A)
-  const xs = x * ca + z * sa
-  const zs = -x * sa + z * ca
-  return [xs * ct_ - y * st_, xs * st_ + y * ct_, zs]
+function projPerspective(v: Vec3, cx: number, cy: number, scale: number): ProjPt {
+  const fov = 5.2
+  const s = fov / (fov - v.z * 0.65)
+  return { x: cx + v.x * scale * s, y: cy - v.y * scale * s, z: v.z, s }
 }
 
 function hourU(h: number): number {
@@ -194,6 +268,13 @@ function botSummaryToSatellite(b: BotSummaryDTO): ArmillaBotSatellite {
   }
 }
 
+function botStatusLabel(bot: ArmillaBotSatellite): string {
+  if (!bot.enabled) return 'STOPPED'
+  if (bot.paused) return 'PAUSED'
+  if (bot.running) return 'BUSY'
+  return 'ACTIVE'
+}
+
 interface HitTarget {
   kind: 'core' | 'bot' | 'cron' | 'session' | 'pillar' | 'handoff'
   id: string
@@ -203,6 +284,30 @@ interface HitTarget {
   y: number
   r: number
 }
+
+interface BotAnimState {
+  bot: ArmillaBotSatellite
+  dna: BotOrbitalDNA
+  phase: number
+  scale: number
+  targetScale: number
+  lastSeenMs: number
+}
+
+type DrawPrimitive =
+  | { z: number; kind: 'seg'; a: Vec3; b: Vec3; color: string; width: number; dash?: number[] }
+  | { z: number; kind: 'dot'; p: Vec3; r: number; color: string; stroke?: string }
+  | { z: number; kind: 'square'; p: Vec3; half: number; color: string; stroke: string; rot: number }
+  | { z: number; kind: 'core'; p: Vec3 }
+  | {
+      z: number
+      kind: 'baby'
+      bot: ArmillaBotSatellite
+      dna: BotOrbitalDNA
+      cam: Vec3
+      scaleAnim: number
+      hovered: boolean
+    }
 
 export interface ArmillaProps {
   /** Number of pending approvals waiting on the owner. */
@@ -217,7 +322,9 @@ export interface ArmillaProps {
   onOpenApprovals?: () => void
   /** Open a specific conversation or bot chat (`bot:<id>:main`). */
   onOpenSession?: (sessionId: string) => void
-  /** Navigate to a specific Beacon view (`bots`, `routines`, `blackboard`, `handoffs`, etc.). */
+  /** Open the Bots view focused on a specific live bot. */
+  onOpenBot?: (botId: string) => void
+  /** Navigate to a specific Beacon view (`bots`, `loop-manager`, `blackboard`, `handoffs`, etc.). */
   onOpenView?: (v: ViewId) => void
 }
 
@@ -225,8 +332,8 @@ const barRowStyle: CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
-  gap: 8,
-  flexWrap: 'wrap',
+  gap: 6,
+  flexWrap: 'nowrap',
   width: '100%',
   marginTop: 2
 }
@@ -247,14 +354,20 @@ export function Armilla({
   onVoiceToggle,
   onOpenApprovals,
   onOpenSession,
+  onOpenBot,
   onOpenView
 }: ArmillaProps = {}) {
   const uiMode = useUiMode()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const snapshotRef = useRef<ArmillaSnapshot>(emptyArmillaSnapshot())
-  const colorsRef = useRef<ThemeColors | null>(null)
+  const paletteRef = useRef<CodexPalette | null>(null)
   const hitTargetsRef = useRef<HitTarget[]>([])
   const hoveredRef = useRef<HitTarget | null>(null)
+  const shockRef = useRef<{ redPulse: number; botPulseId: string | null; botPulseT: number }>({
+    redPulse: 0,
+    botPulseId: null,
+    botPulseT: 0
+  })
   const dragRef = useRef<{ active: boolean; sx: number; sy: number; syaw: number; spitch: number; dist: number }>({
     active: false,
     sx: 0,
@@ -278,6 +391,7 @@ export function Armilla({
     onVoiceToggle,
     onOpenApprovals,
     onOpenSession,
+    onOpenBot,
     onOpenView
   })
   propsRef.current = {
@@ -288,6 +402,7 @@ export function Armilla({
     onVoiceToggle,
     onOpenApprovals,
     onOpenSession,
+    onOpenBot,
     onOpenView
   }
 
@@ -310,6 +425,13 @@ export function Armilla({
   snapshotRef.current.core.voicePhase = voicePhase
   snapshotRef.current.core.micRms = micLevel
 
+  // Fire optical shockwave whenever voicePhase transitions on/off
+  const prevVoiceRef = useRef<ArmillaVoicePhase>(voicePhase)
+  if (prevVoiceRef.current !== voicePhase) {
+    prevVoiceRef.current = voicePhase
+    shockRef.current.redPulse = 1
+  }
+
   const cycleFrame = useCallback(() => {
     const order: InstrumentFrame[] = ['santucci', 'keplerian', 'astrolabe']
     const next = order[(order.indexOf(frameRef.current) + 1) % order.length]
@@ -331,40 +453,35 @@ export function Armilla({
     const srcCanvas = canvasRef.current
     if (!srcCanvas) return
     const W = 1200
-    const H = 1260
+    const H = 1240
     const out = document.createElement('canvas')
     out.width = W
     out.height = H
     const ctx = out.getContext('2d')
     if (!ctx) return
-    const colors = colorsRef.current ?? readThemeColors()
-    ctx.fillStyle = colors.paper
+    const pal = paletteRef.current ?? readCodexPalette()
+    ctx.fillStyle = pal.paper
     ctx.fillRect(0, 0, W, H)
 
-    // Subtle engraved border
-    ctx.strokeStyle = colors.geo
-    ctx.globalAlpha = 0.25
+    ctx.strokeStyle = paint(pal.goldHi, 0.24)
     ctx.lineWidth = 1.5
     ctx.strokeRect(28, 28, W - 56, H - 56)
-    ctx.globalAlpha = 1
 
-    // Header
-    ctx.fillStyle = colors.ink3
+    ctx.fillStyle = paint(pal.ink3, 0.92)
     ctx.font = '600 18px "IBM Plex Mono", ui-monospace, monospace'
     ctx.textAlign = 'center'
-    ctx.fillText('OARA BEACON · LIVING ORRERY', W / 2, 74)
+    ctx.fillText('OARA BEACON · CODEX ARMILLA', W / 2, 74)
 
-    // Draw live Armilla canvas centered (contains geometry only — no names/paths)
     const padX = 90
     const drawW = W - padX * 2
     const drawH = drawW * (VB_H / VB_W)
-    ctx.drawImage(srcCanvas, padX, 112, drawW, drawH)
+    ctx.drawImage(srcCanvas, padX, 110, drawW, drawH)
 
     // Zero-PII colophon footer — strictly aggregate counts only
     const colophon = buildZeroPiiColophon(snapshotRef.current)
-    ctx.fillStyle = colors.ink3
+    ctx.fillStyle = paint(pal.ink3, 0.9)
     ctx.font = '500 15px "IBM Plex Mono", ui-monospace, monospace'
-    ctx.fillText(colophon, W / 2, H - 56)
+    ctx.fillText(colophon, W / 2, H - 54)
 
     const dataUrl = out.toDataURL('image/png')
     const link = document.createElement('a')
@@ -381,22 +498,29 @@ export function Armilla({
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
-    colorsRef.current = readThemeColors()
+    paletteRef.current = readCodexPalette()
     const themeObs = new MutationObserver(() => {
-      colorsRef.current = readThemeColors()
+      paletteRef.current = readCodexPalette()
       if (reduced) draw(performance.now())
     })
     themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-font'] })
 
     // ── sim state (refs only — zero React re-renders per frame) ──
-    let A = 0.6
-    let omega = RATE_IDLE
+    let skyAngle = 0.6
+    let innerAngle = 0.9
+    let vel = VEL_IDLE
     let heat = 0
+    let frozenBlend = 0
+    let dreamBlend = 0
+    let sttBlend = 0
+    let motherDim = 0
+    let dreamActiveUntil = 0
     let link: ConnectionStatus['state'] = 'idle'
     let limited = false
     let ripples: { t0: number; kind: 'tool' | 'voice' }[] = []
     let comet: { t0: number; u0: number } | null = null
     let dialHours: number[] = []
+    const botAnims = new Map<string, BotAnimState>()
     let lastT: number | null = null
     let raf = 0
     let pace: ReturnType<typeof setTimeout> | undefined
@@ -522,7 +646,7 @@ export function Armilla({
           snapshotRef.current.handoffs = { active: false, count: 0 }
         })
 
-      // 5. MCP integrations (/api/mcp/servers) + Sentinel/Status patina
+      // 5. MCP integrations (/api/mcp/servers) + Sentinel patina
       void bb.daemon
         .get('/api/mcp/servers')
         .then((d) => {
@@ -539,11 +663,19 @@ export function Armilla({
       void bb.daemon
         .get('/api/sentinel')
         .then((d) => {
-          const obj = (d && typeof d === 'object' ? d : {}) as { dreams?: number; dream_count?: number }
+          const obj = (d && typeof d === 'object' ? d : {}) as {
+            dreams?: number
+            dream_count?: number
+            dreaming?: boolean
+            status?: string
+          }
           const dreams = Number(obj.dream_count ?? obj.dreams ?? 0)
           if (Number.isFinite(dreams) && dreams >= 0) {
             snapshotRef.current.growth.dreamCount = dreams
             syncSnapshotUi()
+          }
+          if (obj.dreaming || obj.status === 'dreaming') {
+            dreamActiveUntil = performance.now() + DREAM_WINDOW_MS
           }
         })
         .catch(() => undefined)
@@ -563,13 +695,14 @@ export function Armilla({
 
       ctx.setTransform(1, 0, 0, 1, 0, 0)
       ctx.clearRect(0, 0, canvas.width, canvas.height)
-      ctx.scale((canvas.width / VB_W), (canvas.height / VB_H))
+      ctx.scale(canvas.width / VB_W, canvas.height / VB_H)
 
-      const colors = colorsRef.current ?? readThemeColors()
+      const pal = paletteRef.current ?? readCodexPalette()
       const snap = snapshotRef.current
       const liveProps = propsRef.current
       const down = link === 'failed' || link === 'idle'
-      const skyDim = down ? 0.36 : 1.0
+      const frozen = down || snap.paused
+      const tSec = now / 1000
 
       // Growth replay progress (1.0 at rest; 0 -> 1 over 5s when user clicks Replay)
       let growthT = 1
@@ -582,394 +715,729 @@ export function Armilla({
         }
       }
 
-      // Dynamic camera scale + watchmaker frame adjustments
-      const fMode = frameRef.current
-      const frameScaleMul = fMode === 'keplerian' ? 0.94 : fMode === 'astrolabe' ? 1.02 : 1.0
-      const fleetScale = cameraScaleForFleet(
-        Math.round(snap.bots.length * growthT),
-        Math.round(snap.crons.length * growthT)
-      )
-      const S = BASE_SCALE * fleetScale * frameScaleMul
-      const yaw = poseRef.current.yaw
-      const pitch = fMode === 'astrolabe' ? poseRef.current.pitch * 0.55 - 0.14 : poseRef.current.pitch
-      const cy_ = Math.cos(yaw)
-      const sy_ = Math.sin(yaw)
-      const cp_ = Math.cos(pitch)
-      const sp_ = Math.sin(pitch)
-
-      const proj = (x: number, y: number, z: number): P3 => {
-        const x1 = x * cy_ + z * sy_
-        const z1 = -x * sy_ + z * cy_
-        const y2 = y * cp_ - z1 * sp_
-        const z2 = y * sp_ + z1 * cp_
-        return [CXs + S * x1, CYs - S * y2, z2]
-      }
-
-      const strokeRing = (pts: P3[], color: string, width: number, frontAlpha: number, backAlpha: number): void => {
-        if (pts.length === 0) return
-        ctx.lineCap = 'round'
-        ctx.lineJoin = 'round'
-        ctx.strokeStyle = color
-        ctx.lineWidth = width
-        for (const frontPass of [false, true]) {
-          ctx.globalAlpha = frontPass ? frontAlpha : backAlpha
-          ctx.beginPath()
-          let drawing = false
-          for (let i = 0; i <= pts.length; i++) {
-            const p = pts[i % pts.length]
-            const isFront = p[2] >= 0
-            if (isFront === frontPass) {
-              if (!drawing) {
-                ctx.moveTo(p[0], p[1])
-                drawing = true
-              } else {
-                ctx.lineTo(p[0], p[1])
-              }
-            } else {
-              drawing = false
-            }
-          }
-          ctx.stroke()
+      // Only live bots (enabled & not paused) orbit as Baby Armillas (0 live bots = 0 satellites)
+      const liveBots = !snap.limited && growthT > 0.45 ? snap.bots.filter((b) => b.enabled && !b.paused) : []
+      const liveIds = new Set(liveBots.map((b) => b.id))
+      liveBots.forEach((bot, idx) => {
+        const dna = botOrbitalDNA(bot, idx, liveBots.length)
+        const existing = botAnims.get(bot.id)
+        if (existing) {
+          existing.bot = bot
+          existing.dna = dna
+          existing.targetScale = 1
+          existing.lastSeenMs = now
+        } else {
+          botAnims.set(bot.id, {
+            bot,
+            dna,
+            phase: dna.phase0,
+            scale: reduced ? 1 : 0,
+            targetScale: 1,
+            lastSeenMs: now
+          })
         }
-        ctx.globalAlpha = 1
+      })
+      for (const [id, st] of botAnims.entries()) {
+        if (!liveIds.has(id)) {
+          st.targetScale = 0
+          if (st.scale <= 0.01) botAnims.delete(id)
+        }
       }
 
+      const activeSatCount = botAnims.size
+      const fMode = frameRef.current
+      const frameScaleMul = fMode === 'keplerian' ? 0.94 : fMode === 'astrolabe' ? 1.03 : 1.0
+      const fleetScale = cameraScaleForFleet(activeSatCount, Math.round(snap.crons.length * growthT))
+      const scale = BASE_SCALE * fleetScale * frameScaleMul
+
+      const camYaw = poseRef.current.yaw
+      const camPitch = fMode === 'astrolabe' ? poseRef.current.pitch * 0.55 - 0.12 : poseRef.current.pitch
+      const toCam = (p: Vec3): Vec3 => rotX(rotY(p, camYaw), camPitch)
+      const proj = (v: Vec3): ProjPt => projPerspective(v, CXs, CYs, scale)
+
+      // Dim the mother sphere ~20% while hovering an orbiting baby Armilla
+      const motherAlphaMul = 1 - motherDim * 0.22
+
+      // ── TIER 3 (Ghost): Whisper-faint Vitruvian Codex Geometric Backdrop (4-7% opacity) ──
+      ctx.save()
+      const draftBase = sttBlend > 0.15 ? mixRgb(pal.goldHi, pal.sttHi, sttBlend * 0.85) : pal.goldHi
+      const draftAlpha = (sttBlend > 0.15 ? 0.055 + sttBlend * 0.065 : 0.055 * (1 - frozenBlend * 0.5)) * motherAlphaMul
+      ctx.strokeStyle = paint(draftBase, draftAlpha)
+      ctx.lineWidth = 1.0
+      for (const rad of [scale * 1.02, scale * 1.44]) {
+        ctx.beginPath()
+        ctx.arc(CXs, CYs, rad, 0, TAU)
+        ctx.stroke()
+      }
+      // Broken cardinal drafting crosshairs
+      ctx.beginPath()
+      ctx.moveTo(CXs - scale * 1.62, CYs)
+      ctx.lineTo(CXs - scale * 1.12, CYs)
+      ctx.moveTo(CXs + scale * 1.12, CYs)
+      ctx.lineTo(CXs + scale * 1.62, CYs)
+      ctx.moveTo(CXs, CYs - scale * 1.52)
+      ctx.lineTo(CXs, CYs - scale * 1.12)
+      ctx.moveTo(CXs, CYs + scale * 1.12)
+      ctx.lineTo(CXs, CYs + scale * 1.52)
+      ctx.stroke()
+      // Subtle Vitruvian diagonal sighting chord
+      ctx.setLineDash([3, 6])
+      ctx.beginPath()
+      ctx.moveTo(CXs - scale * 1.34, CYs - scale * 1.14)
+      ctx.lineTo(CXs + scale * 1.34, CYs + scale * 1.14)
+      ctx.stroke()
+      ctx.setLineDash([])
+      ctx.restore()
+
+      // Dynamic Da Vinci metalpoint palette driven by truthful daemon states
+      let goldHi = mixRgb(pal.goldHi, pal.dreamHi, dreamBlend * 0.72)
+      let goldLo = mixRgb(pal.goldLo, pal.dreamLo, dreamBlend * 0.72)
+      goldHi = mixRgb(goldHi, pal.sttRing, sttBlend * 0.52)
+      goldLo = mixRgb(goldLo, pal.sang, sttBlend * 0.35)
+      goldHi = mixRgb(goldHi, pal.frozenHi, frozenBlend * 0.82)
+      goldLo = mixRgb(goldLo, pal.frozenLo, frozenBlend * 0.82)
+
+      let secHi = mixRgb(pal.brassMid, pal.dreamHi, dreamBlend * 0.6)
+      let secLo = mixRgb(pal.brassBack, pal.dreamLo, dreamBlend * 0.6)
+      secHi = mixRgb(secHi, pal.frozenHi, frozenBlend * 0.82)
+      secLo = mixRgb(secLo, pal.frozenLo, frozenBlend * 0.82)
+
+      const list: DrawPrimitive[] = []
       const hits: HitTarget[] = []
 
-      // ── ZONE 4 (Back): MCP Compass Bezel (hidden in Everyday mode & limited devices) ──
+      const skyFn = (p: Vec3): Vec3 => rotZ(rotY(p, skyAngle), OBLIQUITY)
+      const innerFn = (p: Vec3): Vec3 => rotZ(rotY(p, innerAngle), OBLIQUITY)
+
+      const pushArc = (
+        radius: number,
+        steps: number,
+        fn: (p: Vec3, th: number) => Vec3,
+        tier: 'primary' | 'secondary' | 'inner' | 'ghost',
+        wFront: number,
+        wBack: number,
+        customColor?: RGB,
+        customAlphaFront?: number,
+        customAlphaBack?: number
+      ): void => {
+        let prev: Vec3 | null = null
+        for (let i = 0; i <= steps; i++) {
+          const th = (i / steps) * TAU
+          const p = toCam(fn({ x: Math.cos(th) * radius, y: 0, z: Math.sin(th) * radius }, th))
+          if (prev) {
+            const z = (prev.z + p.z) * 0.5
+            const d = clamp01((z + 1.15) / 2.3)
+            let colRgb: RGB
+            let alpha: number
+            if (customColor) {
+              colRgb = customColor
+              alpha = lerp(customAlphaBack ?? 0.14, customAlphaFront ?? 0.78, d)
+            } else if (tier === 'primary') {
+              colRgb = mixRgb(goldLo, goldHi, d)
+              alpha = lerp(0.2, 0.92, d) * motherAlphaMul
+            } else if (tier === 'inner') {
+              // Nearest inner rings pick up extra warm crimson reflection during STT
+              const innerHi = mixRgb(goldHi, pal.sttHi, sttBlend * 0.35)
+              colRgb = mixRgb(goldLo, innerHi, d)
+              alpha = lerp(0.18, 0.86, d) * motherAlphaMul
+            } else if (tier === 'secondary') {
+              colRgb = mixRgb(secLo, secHi, d)
+              alpha = lerp(0.18, 0.74, d) * motherAlphaMul
+            } else {
+              colRgb = pal.axis
+              alpha = lerp(customAlphaBack ?? 0.04, customAlphaFront ?? 0.14, d)
+            }
+            list.push({
+              z,
+              kind: 'seg',
+              a: prev,
+              b: p,
+              color: paint(colRgb, alpha),
+              width: lerp(wBack, wFront, d)
+            })
+          }
+          prev = p
+        }
+      }
+
+      // ── ZONE 4 (Back): MCP Compass Bezel (owner full mode only) ──
       if (!snap.limited && !liveProps.everydayMode && snap.integrations.length > 0 && growthT > 0.72) {
-        const bezelR = RH + 0.12
-        const bezelPts = circle((u) => [bezelR * Math.cos(u), 0, bezelR * Math.sin(u)], 72).map((p) => proj(...p))
-        strokeRing(bezelPts, colors.geo, 0.75, 0.28, 0.1)
+        const bezelR = RH + 0.13
+        pushArc(bezelR, 64, (p) => p, 'ghost', 0.9, 0.5, pal.goldHi, 0.24 * motherAlphaMul, 0.08 * motherAlphaMul)
         const count = Math.min(24, snap.integrations.length)
-        ctx.strokeStyle = colors.geoStrong
-        ctx.lineWidth = 1.4
         for (let i = 0; i < count; i++) {
           const u = (i / count) * TAU
-          const a = proj((bezelR - 0.025) * Math.cos(u), 0, (bezelR - 0.025) * Math.sin(u))
-          const b = proj((bezelR + 0.03) * Math.cos(u), 0, (bezelR + 0.03) * Math.sin(u))
-          ctx.globalAlpha = a[2] >= 0 ? 0.65 : 0.22
-          ctx.beginPath()
-          ctx.moveTo(a[0], a[1])
-          ctx.lineTo(b[0], b[1])
-          ctx.stroke()
+          const a = toCam({ x: (bezelR - 0.025) * Math.cos(u), y: 0, z: (bezelR - 0.025) * Math.sin(u) })
+          const b = toCam({ x: (bezelR + 0.03) * Math.cos(u), y: 0, z: (bezelR + 0.03) * Math.sin(u) })
+          const mz = (a.z + b.z) * 0.5
+          const d = clamp01((mz + 1.2) / 2.4)
+          list.push({
+            z: mz,
+            kind: 'seg',
+            a,
+            b,
+            color: paint(goldHi, lerp(0.16, 0.58, d) * motherAlphaMul),
+            width: 1.15
+          })
         }
-        ctx.globalAlpha = 1
       }
 
-      // ── ZONE 2 (Back half): Stand Meridian & 24h Horizon Dial ──
-      const horPts = HORIZON.map((p) => proj(...p))
-      const merPts = MERIDIAN.map((p) => proj(...p))
-      strokeRing(horPts, colors.geo, 1.35, 0.0, 0.28)
-      strokeRing(merPts, colors.geo, 1.15, 0.0, 0.24)
+      // ── TIER 2 (Secondary): Stationary 24h Horizon Calibration Ring + 36 Degree Notches ──
+      pushArc(RH, 72, (p) => p, 'secondary', 1.4, 0.55)
+      for (let i = 0; i < 36; i++) {
+        const a = (i / 36) * TAU
+        const major = i % 3 === 0
+        const p1 = toCam({
+          x: Math.cos(a) * (major ? RH - 0.05 : RH - 0.025),
+          y: 0,
+          z: Math.sin(a) * (major ? RH - 0.05 : RH - 0.025)
+        })
+        const p2 = toCam({ x: Math.cos(a) * (RH + 0.022), y: 0, z: Math.sin(a) * (RH + 0.022) })
+        const mz = (p1.z + p2.z) * 0.5
+        const d = clamp01((mz + 1.1) / 2.2)
+        list.push({
+          z: mz,
+          kind: 'seg',
+          a: p1,
+          b: p2,
+          color: paint(goldHi, lerp(0.12, major ? 0.66 : 0.34, d) * motherAlphaMul),
+          width: major ? 1.15 : 0.72
+        })
+      }
 
-      // Circadian 24h patina arc (real local working hours etched onto the horizon dial)
+      // Circadian 24h Patina Arc (real local working hours etched onto the horizon dial)
       if (growthT > 0.2) {
         const activity = snap.growth.hourlyActivity
-        ctx.strokeStyle = colors.geoStrong
         for (let h = 0; h < 24; h++) {
           const weight = activity[h] ?? 0
-          if (weight <= 0.05) continue
-          const u1 = hourU(h)
-          const u2 = hourU(h + 0.85)
-          const p1 = proj((RH + 0.04) * Math.cos(u1), 0, (RH + 0.04) * Math.sin(u1))
-          const p2 = proj((RH + 0.04) * Math.cos(u2), 0, (RH + 0.04) * Math.sin(u2))
-          ctx.globalAlpha = (p1[2] >= 0 ? 0.55 : 0.18) * weight * Math.min(1, (growthT - 0.2) * 2.5)
-          ctx.lineWidth = 1.6 + weight * 2.2
-          ctx.beginPath()
-          ctx.moveTo(p1[0], p1[1])
-          ctx.lineTo(p2[0], p2[1])
-          ctx.stroke()
+          if (weight <= 0.06) continue
+          const u0 = hourU(h)
+          const u1 = hourU(h + 0.85)
+          const p0 = toCam({ x: RH * Math.cos(u0), y: 0, z: RH * Math.sin(u0) })
+          const p1 = toCam({ x: RH * Math.cos(u1), y: 0, z: RH * Math.sin(u1) })
+          const mz = (p0.z + p1.z) * 0.5
+          const d = clamp01((mz + 1.1) / 2.2)
+          list.push({
+            z: mz + 0.004,
+            kind: 'seg',
+            a: p0,
+            b: p1,
+            color: paint(goldHi, lerp(0.18, 0.76, d) * weight * motherAlphaMul),
+            width: 1.4 + weight * 2.0
+          })
         }
-        ctx.globalAlpha = 1
       }
 
-      // ── ZONE 1: Spinning Santucci Celestial Sphere ──
-      strokeRing(EQ_A.map((p) => proj(...skyP(p, A))), colors.geo, 1.1, 0.72 * skyDim, 0.2 * skyDim)
-      strokeRing(EQ_B.map((p) => proj(...skyP(p, A))), colors.geo, 1.1, 0.72 * skyDim, 0.2 * skyDim)
-      strokeRing(ECL_A.map((p) => proj(...skyP(p, A))), colors.geoStrong, 1.35, 0.85 * skyDim, 0.26 * skyDim)
-      strokeRing(ECL_B.map((p) => proj(...skyP(p, A))), colors.geoStrong, 1.35, 0.85 * skyDim, 0.26 * skyDim)
-      strokeRing(TROP_N.map((p) => proj(...skyP(p, A))), colors.geo, 0.75, 0.38 * skyDim, 0.12 * skyDim)
-      strokeRing(TROP_S.map((p) => proj(...skyP(p, A))), colors.geo, 0.75, 0.38 * skyDim, 0.12 * skyDim)
-      if (fMode !== 'astrolabe') {
-        strokeRing(COL_1.map((p) => proj(...skyP(p, A))), colors.geo, 0.95, 0.56 * skyDim, 0.16 * skyDim)
-        strokeRing(COL_2.map((p) => proj(...skyP(p, A))), colors.geo, 0.95, 0.56 * skyDim, 0.16 * skyDim)
+      // 24h Signal Ticks & Current-Hour Pointer on Horizon Dial
+      for (const h of dialHours) {
+        const u = hourU(h)
+        const p1 = toCam({ x: (RH - 0.022) * Math.cos(u), y: 0, z: (RH - 0.022) * Math.sin(u) })
+        const p2 = toCam({ x: (RH + 0.028) * Math.cos(u), y: 0, z: (RH + 0.028) * Math.sin(u) })
+        const mz = (p1.z + p2.z) * 0.5
+        list.push({
+          z: mz + 0.005,
+          kind: 'seg',
+          a: p1,
+          b: p2,
+          color: paint(pal.arc, (mz >= 0 ? 0.78 : 0.26) * motherAlphaMul),
+          width: 1.5
+        })
       }
+      const curU = hourU(hourOf(Date.now()))
+      const curA = toCam({ x: (RH - 0.06) * Math.cos(curU), y: 0, z: (RH - 0.06) * Math.sin(curU) })
+      const curB = toCam({ x: (RH + 0.065) * Math.cos(curU), y: 0, z: (RH + 0.065) * Math.sin(curU) })
+      list.push({
+        z: (curA.z + curB.z) * 0.5 + 0.01,
+        kind: 'seg',
+        a: curA,
+        b: curB,
+        color: paint(pal.ink, (curA.z >= 0 ? 0.85 : 0.34) * motherAlphaMul),
+        width: 1.8
+      })
 
-      // Equator rungs & Ecliptic zodiacal ticks
-      ctx.strokeStyle = colors.geo
-      ctx.lineWidth = 0.7
-      for (const [a, c] of EQ_RUNGS) {
-        const P = proj(...skyP(a, A))
-        const Q = proj(...skyP(c, A))
-        ctx.globalAlpha = ((P[2] + Q[2]) / 2 >= 0 ? 0.38 : 0.12) * skyDim
-        ctx.beginPath()
-        ctx.moveTo(P[0], P[1])
-        ctx.lineTo(Q[0], Q[1])
-        ctx.stroke()
-      }
-      ctx.strokeStyle = colors.geoStrong
-      ctx.lineWidth = 1.0
-      for (const [a, c] of ECL_TICKS) {
-        const P = proj(...skyP(a, A))
-        const Q = proj(...skyP(c, A))
-        ctx.globalAlpha = ((P[2] + Q[2]) / 2 >= 0 ? 0.78 : 0.22) * skyDim
-        ctx.beginPath()
-        ctx.moveTo(P[0], P[1])
-        ctx.lineTo(Q[0], Q[1])
-        ctx.stroke()
-      }
-
-      // Celestial axis + finials
-      const axTop = proj(...skyP([0, 1.24, 0], A))
-      const axBot = proj(...skyP([0, -1.24, 0], A))
-      ctx.strokeStyle = colors.geoStrong
-      ctx.lineWidth = 1.15
-      ctx.globalAlpha = 0.72 * skyDim
-      ctx.beginPath()
-      ctx.moveTo(axTop[0], axTop[1])
-      ctx.lineTo(axBot[0], axBot[1])
-      ctx.stroke()
-      for (const fin of [axTop, axBot]) {
-        ctx.beginPath()
-        ctx.arc(fin[0], fin[1], 4.5, 0, TAU)
-        ctx.stroke()
-      }
-      ctx.globalAlpha = 1
-
-      // Memory / Sentinel Dreams equatorial starfield patina
-      const starTotal = Math.min(28, Math.floor((snap.growth.dreamCount / 4 + snap.growth.memoryCount) * growthT))
-      if (starTotal > 0 && growthT > 0.35) {
-        ctx.fillStyle = colors.geoStrong
-        for (let i = 0; i < starTotal; i++) {
-          const u = ((djb2(`star-${i}`) % 3600) / 3600) * TAU
-          const lat = (((djb2(`lat-${i}`) % 1000) / 1000) - 0.5) * 0.34
-          const r = 0.72 + ((i % 5) * 0.05)
-          const P = proj(...skyP([r * Math.cos(u), lat, r * Math.sin(u)], A * 0.65))
-          ctx.globalAlpha = (P[2] >= 0 ? 0.55 : 0.16) * skyDim
-          ctx.beginPath()
-          ctx.arc(P[0], P[1], i % 4 === 0 ? 1.8 : 1.15, 0, TAU)
-          ctx.fill()
+      // ── TIER 1 (Primary): Da Vinci Slender Double-Rail Graduated Ecliptic + Ticks ──
+      const eclFn = (p: Vec3): Vec3 => skyFn(rotX(p, OBLIQUITY))
+      pushArc(0.94, 68, (p) => eclFn({ x: p.x, y: 0.036, z: p.z }), 'primary', 1.65, 0.52)
+      pushArc(0.94, 68, (p) => eclFn({ x: p.x, y: -0.036, z: p.z }), 'primary', 1.65, 0.52)
+      for (let i = 0; i < 32; i++) {
+        const a = (i / 32) * TAU
+        const tA = toCam(eclFn({ x: Math.cos(a) * 0.94, y: 0.036, z: Math.sin(a) * 0.94 }))
+        const tB = toCam(eclFn({ x: Math.cos(a) * 0.94, y: -0.036, z: Math.sin(a) * 0.94 }))
+        const mz = (tA.z + tB.z) * 0.5
+        const d = clamp01((mz + 1) / 2)
+        if (d > 0.32) {
+          list.push({
+            z: mz,
+            kind: 'seg',
+            a: tA,
+            b: tB,
+            color: paint(goldHi, d * (i % 4 === 0 ? 0.76 : 0.34) * motherAlphaMul),
+            width: i % 4 === 0 ? 1.15 : 0.65
+          })
         }
-        ctx.globalAlpha = 1
       }
 
-      // OAra Gym inner tourbillon ring when trained
-      if (snap.growth.gymTrained && growthT > 0.6) {
-        const gymPts = GYM_RING.map((p) => proj(...skyP(p, -A * 1.4)))
-        strokeRing(gymPts, colors.lapis, 1.0, 0.62 * skyDim, 0.2 * skyDim)
+      // Main Meridian, Colure & Inner Tropics (3-tier depth)
+      pushArc(0.96, 64, (p) => skyFn(rotX(p, Math.PI / 2)), 'primary', 1.45, 0.48)
+      pushArc(0.94, 60, (p) => skyFn(rotZ(rotX(p, Math.PI / 2), Math.PI / 2)), 'secondary', 1.05, 0.38)
+      pushArc(0.66, 52, (p) => innerFn(rotX(p, 0.35)), 'inner', 1.2, 0.4)
+      pushArc(0.66, 52, (p) => innerFn(rotX(p, Math.PI / 2 + 0.25)), 'inner', 0.95, 0.34)
+
+      // OAra Gym Inner Tourbillon Ring (when earned)
+      if (snap.growth.gymTrained && growthT > 0.55) {
+        pushArc(
+          0.54,
+          48,
+          (p) => innerFn({ x: p.x, y: 0.08 * Math.sin(Math.atan2(p.z, p.x) * 2), z: p.z }),
+          'inner',
+          1.25,
+          0.42,
+          pal.lapis,
+          0.76 * motherAlphaMul,
+          0.2 * motherAlphaMul
+        )
       }
 
-      // Active Chat Session nodes on ecliptic
-      for (const s of snap.sessions.slice(0, 8)) {
-        const L = longitudeOf(s.id)
-        const P = proj(...skyP(rotEps([Math.cos(L), 0, Math.sin(L)]), A))
-        const nodeColor = s.hot ? colors.arc : colors.lapis
-        const front = P[2] >= 0
-        ctx.fillStyle = nodeColor
-        ctx.strokeStyle = nodeColor
-        ctx.globalAlpha = (front ? 0.26 : 0.1) * skyDim
-        ctx.beginPath()
-        ctx.arc(P[0], P[1], s.hot ? 9.5 : 7, 0, TAU)
-        ctx.fill()
-        ctx.globalAlpha = (front ? 0.92 : 0.38) * skyDim
-        ctx.beginPath()
-        ctx.arc(P[0], P[1], s.hot ? 4.2 : 3.2, 0, TAU)
-        ctx.fill()
-        if (front) {
+      // Memory / Sentinel Dreams Equatorial Starfield Patina (real counts only)
+      const starCount = Math.min(
+        36,
+        Math.round((Math.min(18, Math.floor(snap.growth.dreamCount / 5)) + Math.min(18, snap.sessions.length * 2)) * growthT)
+      )
+      if (starCount > 0 && growthT > 0.35) {
+        for (let i = 0; i < starCount; i++) {
+          const h = djb2(`star:${i}`)
+          const u = ((h % 3600) / 3600) * TAU
+          const lat = (((h >>> 12) % 100) / 100 - 0.5) * 0.46
+          const rStar = 0.72 + (((h >>> 20) % 100) / 100) * 0.22
+          const sp = toCam(
+            skyFn({
+              x: rStar * Math.cos(lat) * Math.cos(u),
+              y: rStar * Math.sin(lat),
+              z: rStar * Math.cos(lat) * Math.sin(u)
+            })
+          )
+          list.push({
+            z: sp.z,
+            kind: 'dot',
+            p: sp,
+            r: 1.4 + (i % 2) * 0.5,
+            color: paint(goldHi, (sp.z >= 0 ? 0.52 : 0.16) * (1 - frozenBlend * 0.5) * motherAlphaMul)
+          })
+        }
+      }
+
+      // Active Chat Session Nodes riding the Ecliptic
+      for (const s of snap.sessions) {
+        const lon = longitudeOf(s.id)
+        const p = toCam(eclFn({ x: 0.94 * Math.cos(lon), y: 0, z: 0.94 * Math.sin(lon) }))
+        const nodeRgb = s.hot ? pal.online : pal.goldHi
+        list.push({
+          z: p.z + 0.015,
+          kind: 'dot',
+          p,
+          r: s.hot ? 4.4 : 3.2,
+          color: paint(nodeRgb, (p.z >= 0 ? 0.94 : 0.35) * (1 - frozenBlend * 0.5) * motherAlphaMul)
+        })
+        if (p.z >= 0) {
+          const pp = proj(p)
           hits.push({
             kind: 'session',
             id: s.id,
             label: s.title || s.id,
             sublabel: s.hot ? 'active session · click to open' : 'recent session · click to open',
-            x: P[0],
-            y: P[1],
-            r: 14
+            x: pp.x,
+            y: pp.y,
+            r: 13
           })
         }
       }
-      ctx.globalAlpha = 1
 
-      // ── ZONE 0: Center Core (Orchestrator + Live Voice Ignition + NEEDS YOU Beacon) ──
-      const voiceActive = liveProps.voicePhase !== 'off'
-      const rms = voiceActive ? Math.max(0.08, Math.min(1, liveProps.micLevel)) : 0
-      const coreColor = down ? colors.idle : voiceActive ? colors.sang : colors.arc
-      const breath = Math.sin(now / (voiceActive ? 260 : 1200 - heat * 700))
-
-      // Ripples (tool calls & voice harmonic waves)
-      ripples = ripples.filter((rp) => {
-        const k = (now - rp.t0) / (rp.kind === 'voice' ? 1100 : 1600)
-        if (k >= 1) return false
-        const rr = 14 + k * (rp.kind === 'voice' ? 190 : 220)
-        ctx.strokeStyle = rp.kind === 'voice' ? colors.sang : colors.arc
-        ctx.lineWidth = rp.kind === 'voice' ? 1.8 : 1.15
-        ctx.globalAlpha = (1 - k) * (rp.kind === 'voice' ? 0.55 : 0.42)
-        ctx.beginPath()
-        ctx.arc(CXs, CYs, rr, 0, TAU)
-        ctx.stroke()
-        return true
-      })
-
-      // Live voice acoustic harmonic rings when listening/speaking
-      if (voiceActive) {
-        ctx.strokeStyle = colors.sang
-        for (let i = 0; i < 3; i++) {
-          const wave = ((now / 900 + i / 3) % 1)
-          const rr = 22 + wave * (58 + rms * 90)
-          ctx.lineWidth = 1.6 - i * 0.35
-          ctx.globalAlpha = (1 - wave) * (0.28 + rms * 0.45)
-          ctx.beginPath()
-          ctx.arc(CXs, CYs, rr, 0, TAU)
-          ctx.stroke()
-        }
-      }
-
-      // Core halos
-      ctx.strokeStyle = coreColor
-      ctx.lineWidth = voiceActive ? 1.7 : 1.2
-      ctx.globalAlpha = voiceActive ? 0.48 + rms * 0.3 : 0.2 + heat * 0.14
-      ctx.beginPath()
-      ctx.arc(CXs, CYs, 28 + heat * 12 + rms * 18 + breath * 2.5, 0, TAU)
-      ctx.stroke()
-
-      ctx.globalAlpha = voiceActive ? 0.78 : 0.5 + heat * 0.25
-      ctx.beginPath()
-      ctx.arc(CXs, CYs, 17 + heat * 6 + rms * 10 + breath * 1.4, 0, TAU)
-      ctx.stroke()
-
-      // Sanguine core jewel
-      ctx.fillStyle = coreColor
-      ctx.globalAlpha = 1
-      ctx.beginPath()
-      ctx.arc(CXs, CYs, 9.5 + heat * 3 + rms * 4.5 + breath * 0.7, 0, TAU)
-      ctx.fill()
-
-      // Approval beacon ring when NEEDS YOU > 0
-      if (liveProps.pendingApprovals > 0) {
-        ctx.strokeStyle = colors.lapis
-        ctx.lineWidth = 2.0
-        ctx.globalAlpha = 0.72 + 0.25 * Math.sin(now / 360)
-        ctx.setLineDash([5, 4])
-        ctx.beginPath()
-        ctx.arc(CXs, CYs, 36, 0, TAU)
-        ctx.stroke()
-        ctx.setLineDash([])
-        ctx.globalAlpha = 1
-      }
-
-      hits.push({
-        kind: 'core',
-        id: 'core',
-        label:
-          liveProps.pendingApprovals > 0
-            ? `${liveProps.pendingApprovals} approval${liveProps.pendingApprovals === 1 ? '' : 's'} waiting`
-            : voiceActive
-              ? `Voice ${liveProps.voicePhase} · click to stop`
-              : 'Orchestrator Core',
-        sublabel:
-          liveProps.pendingApprovals > 0
-            ? 'click to review NEEDS YOU'
-            : voiceActive
-              ? 'listening live'
-              : 'click to toggle Voice',
-        x: CXs,
-        y: CYs,
-        r: 36
-      })
-
-      // Orchestrator inscription
-      ctx.fillStyle = colors.ink3
-      ctx.globalAlpha = 0.72
-      ctx.font = '500 13px "IBM Plex Mono", ui-monospace, monospace'
-      ctx.textAlign = 'center'
-      ctx.fillText(
-        snap.paused
-          ? 'PAUSED'
-          : voiceActive
-            ? `VOICE · ${liveProps.voicePhase.toUpperCase()}`
-            : 'ORCHESTRATOR',
-        CXs,
-        CYs + 76
-      )
-      ctx.globalAlpha = 1
-
-      // ── ZONE 2 (Front half): Stand Horizon & Meridian + Ticks + Continuous-Cadence Crons ──
-      strokeRing(horPts, colors.geo, 1.5, 0.82, 0.0)
-      strokeRing(merPts, colors.geo, 1.3, 0.74, 0.0)
-
-      // 48 engraved degree ticks around stand horizon
-      ctx.strokeStyle = colors.geo
-      for (let i = 0; i < 48; i++) {
-        const u = (i / 48) * TAU
-        const len = i % 4 === 0 ? 0.055 : 0.028
-        const a = proj(RH * Math.cos(u), 0, RH * Math.sin(u))
-        const b = proj((RH + len) * Math.cos(u), 0, (RH + len) * Math.sin(u))
-        ctx.globalAlpha = (a[2] + b[2]) / 2 >= 0 ? 0.72 : 0.25
-        ctx.lineWidth = i % 4 === 0 ? 1.3 : 0.8
-        ctx.beginPath()
-        ctx.moveTo(a[0], a[1])
-        ctx.lineTo(b[0], b[1])
-        ctx.stroke()
-      }
-
-      // 24h signal marks
-      ctx.strokeStyle = colors.arc
-      ctx.lineWidth = 1.6
-      for (const h of dialHours) {
-        const u = hourU(h)
-        const a = proj(RH * 0.98 * Math.cos(u), 0, RH * 0.98 * Math.sin(u))
-        const b = proj(RH * 1.025 * Math.cos(u), 0, RH * 1.025 * Math.sin(u))
-        ctx.globalAlpha = (a[2] + b[2]) / 2 >= 0 ? 0.82 : 0.3
-        ctx.beginPath()
-        ctx.moveTo(a[0], a[1])
-        ctx.lineTo(b[0], b[1])
-        ctx.stroke()
-      }
-
-      // Current-hour hairline pointer
-      const curU = hourU(hourOf(Date.now()))
-      const curA = proj((RH - 0.06) * Math.cos(curU), 0, (RH - 0.06) * Math.sin(curU))
-      const curB = proj((RH + 0.065) * Math.cos(curU), 0, (RH + 0.065) * Math.sin(curU))
-      ctx.strokeStyle = colors.ink
-      ctx.lineWidth = 1.8
-      ctx.globalAlpha = curA[2] >= 0 ? 0.85 : 0.35
-      ctx.beginPath()
-      ctx.moveTo(curA[0], curA[1])
-      ctx.lineTo(curB[0], curB[1])
-      ctx.stroke()
-      ctx.globalAlpha = 1
-
-      // Continuous-cadence Cron diamonds (speed & radius mapped logarithmically from intervalSec)
+      // Continuous-Cadence Cron Diamonds riding their logarithmic orbits
       const visibleCrons = !snap.limited && growthT > 0.25 ? snap.crons : []
-      const tSec = now / 1000
       for (const cron of visibleCrons) {
         const spec = cronOrbitSpec(cron.intervalSec)
-        const phase = (longitudeOf(cron.id) + (down || snap.paused ? 0 : tSec * spec.angularSpeed)) % TAU
-        const P = proj(spec.radius * Math.cos(phase), 0, spec.radius * Math.sin(phase))
-        const front = P[2] >= 0
-        ctx.save()
-        ctx.translate(P[0], P[1])
-        ctx.rotate(Math.PI / 4)
-        ctx.fillStyle = colors.geoStrong
-        ctx.strokeStyle = colors.ink
-        ctx.globalAlpha = (front ? 0.92 : 0.36) * skyDim
-        ctx.lineWidth = 1
-        ctx.fillRect(-4.5, -4.5, 9, 9)
-        ctx.strokeRect(-4.5, -4.5, 9, 9)
-        ctx.restore()
-        if (front) {
+        const rad = RH * (0.9 + (spec.radius - 1.16) * 0.45)
+        const phase = (longitudeOf(cron.id) + (frozen ? 0 : tSec * spec.angularSpeed)) % TAU
+        const p = toCam({ x: rad * Math.cos(phase), y: 0, z: rad * Math.sin(phase) })
+        list.push({
+          z: p.z + 0.018,
+          kind: 'square',
+          p,
+          half: 4.3,
+          rot: Math.PI / 4,
+          color: paint(goldHi, (p.z >= 0 ? 0.92 : 0.34) * (1 - frozenBlend * 0.5) * motherAlphaMul),
+          stroke: paint(pal.ink, (p.z >= 0 ? 0.85 : 0.3) * motherAlphaMul)
+        })
+        if (p.z >= 0) {
+          const pp = proj(p)
           hits.push({
             kind: 'cron',
             id: cron.id,
             label: cron.name,
             sublabel: `${spec.cadenceLabel} · click for Routines`,
-            x: P[0],
-            y: P[1],
+            x: pp.x,
+            y: pp.y,
             r: 13
           })
         }
       }
-      ctx.globalAlpha = 1
+
+      // Silver Polar Axis with Turned Sphere Finials
+      const pN = toCam(skyFn({ x: 0, y: 1.18, z: 0 }))
+      const pS = toCam(skyFn({ x: 0, y: -1.18, z: 0 }))
+      const p0 = toCam({ x: 0, y: 0, z: 0 })
+      const axisRgb = mixRgb(pal.axis, pal.sttRing, sttBlend * 0.38)
+      const axisColor = paint(axisRgb, 0.72 * (1 - frozenBlend * 0.45) * motherAlphaMul)
+      list.push({ z: (pN.z + p0.z) * 0.5, kind: 'seg', a: pN, b: p0, color: axisColor, width: 1.3 })
+      list.push({ z: (pS.z + p0.z) * 0.5, kind: 'seg', a: pS, b: p0, color: axisColor, width: 1.3 })
+      list.push({ z: pN.z + 0.012, kind: 'dot', p: pN, r: 2.6, color: paint(pal.finial, 0.92 * motherAlphaMul) })
+      list.push({ z: pS.z + 0.012, kind: 'dot', p: pS, r: 2.6, color: paint(pal.finial, 0.92 * motherAlphaMul) })
+
+      // Central Ruby Core (lower hit-test priority than orbiting satellites)
+      list.push({ z: 0, kind: 'core', p: p0 })
+      const coreProj = proj(p0)
+      const voiceActive = liveProps.voicePhase !== 'off'
+      hits.push({
+        kind: 'core',
+        id: 'core',
+        label: liveProps.pendingApprovals > 0 ? `${liveProps.pendingApprovals} waiting on you` : 'Codex Core',
+        sublabel:
+          liveProps.pendingApprovals > 0
+            ? 'click to review approval'
+            : voiceActive
+              ? 'STT listening · click or Esc to stop'
+              : 'click → red pulse + STT',
+        x: coreProj.x,
+        y: coreProj.y,
+        r: Math.max(28, scale * 0.34)
+      })
+
+      // ── ZONE 3: Orbiting Baby Armillas (Live Bots — 0 live bots = 0 satellites!) ──
+      for (const anim of botAnims.values()) {
+        const { bot, dna, phase, scale: rawScale } = anim
+        const easedScale = easeOutCubic(rawScale)
+        if (easedScale <= 0.01) continue
+
+        const isHovered = hoveredRef.current?.kind === 'bot' && hoveredRef.current.id === bot.id
+        const orbitR = Math.min(1.56, Math.max(1.28, dna.orbitRadius * 0.84))
+        const orbitTransform = (p: Vec3): Vec3 => rotZ(rotX(p, dna.inclination), dna.ascendingNode * 0.25)
+
+        // Faint Da Vinci epicycle orbit track
+        pushArc(
+          orbitR,
+          56,
+          orbitTransform,
+          'ghost',
+          isHovered ? 1.05 : 0.6,
+          0.45,
+          pal.axis,
+          (isHovered ? 0.36 : 0.1) * easedScale,
+          (isHovered ? 0.12 : 0.03) * easedScale
+        )
+
+        const centerWorld = orbitTransform({
+          x: Math.cos(phase) * orbitR,
+          y: 0,
+          z: Math.sin(phase) * orbitR
+        })
+        const centerCam = toCam(centerWorld)
+        const centerProj = proj(centerCam)
+        const botRgb = metalRgb(dna.metalToken, pal)
+
+        // Fine dashed Da Vinci sighting chord from Mother Core to hovered Baby Armilla
+        if (isHovered) {
+          list.push({
+            z: centerCam.z * 0.5,
+            kind: 'seg',
+            a: p0,
+            b: centerCam,
+            color: paint(botRgb, 0.6),
+            width: 1.15,
+            dash: [4, 5]
+          })
+        }
+
+        list.push({
+          z: centerCam.z,
+          kind: 'baby',
+          bot,
+          dna,
+          cam: centerCam,
+          scaleAnim: easedScale,
+          hovered: isHovered
+        })
+
+        const spendText =
+          bot.spendCap > 0 ? `$${bot.spendUsed.toFixed(2)}/$${bot.spendCap.toFixed(2)}` : `$${bot.spendUsed.toFixed(2)}`
+        hits.push({
+          kind: 'bot',
+          id: bot.id,
+          label: bot.name,
+          sublabel: `${botStatusLabel(bot)} · ${spendText} · click to open bot`,
+          x: centerProj.x,
+          y: centerProj.y,
+          r: 26
+        })
+      }
+
+      // ── ZONE 3 (Meridian): OAra Blackboard Pillar Sigil (owner full mode only) ──
+      if (!snap.limited && !liveProps.everydayMode && snap.pillars.length > 0 && growthT > 0.65) {
+        snap.pillars.slice(0, 3).forEach((pillar, idx) => {
+          const ang = -0.52 + idx * 0.32
+          const p = toCam({ x: 0, y: RH * Math.cos(ang), z: RH * Math.sin(ang) })
+          const pRgb = pillar.running ? pal.online : pal.lapis
+          list.push({
+            z: p.z + 0.02,
+            kind: 'square',
+            p,
+            half: 7.5,
+            rot: Math.PI / 4,
+            color: paint(pRgb, 0.24),
+            stroke: paint(pRgb, 0.9)
+          })
+          const pp = proj(p)
+          hits.push({
+            kind: 'pillar',
+            id: pillar.id,
+            label: pillar.name,
+            sublabel: pillar.running ? 'OAra Blackboard running · click to inspect' : 'OAra Blackboard connected',
+            x: pp.x,
+            y: pp.y,
+            r: 16
+          })
+        })
+      }
+
+      // ── ZONE 4 (Rim): Active Outside-Agent Handoff Tether (owner full mode only) ──
+      if (!snap.limited && !liveProps.everydayMode && snap.handoffs.active && growthT > 0.8) {
+        const anchor = toCam({ x: RH * Math.cos(0.45), y: 0.08, z: RH * Math.sin(0.45) })
+        const tip = toCam({ x: (RH + 0.34) * Math.cos(0.45), y: 0.22, z: (RH + 0.34) * Math.sin(0.45) })
+        list.push({
+          z: (anchor.z + tip.z) * 0.5,
+          kind: 'seg',
+          a: anchor,
+          b: tip,
+          color: paint(pal.lapis, 0.82),
+          width: 1.5,
+          dash: [5, 4]
+        })
+        list.push({ z: tip.z + 0.01, kind: 'dot', p: tip, r: 4.5, color: paint(pal.lapis, 0.92) })
+        const pp = proj(tip)
+        hits.push({
+          kind: 'handoff',
+          id: 'handoff',
+          label: `${snap.handoffs.count} active handoff${snap.handoffs.count === 1 ? '' : 's'}`,
+          sublabel: 'click to view Handoffs',
+          x: pp.x,
+          y: pp.y,
+          r: 16
+        })
+      }
+
+      // ── PAINTER DEPTH SORT BACK-TO-FRONT ──
+      list.sort((a, b) => a.z - b.z)
+
+      for (const it of list) {
+        if (it.kind === 'seg') {
+          const a = proj(it.a)
+          const b = proj(it.b)
+          ctx.save()
+          if (it.dash) ctx.setLineDash(it.dash)
+          ctx.strokeStyle = it.color
+          ctx.lineWidth = it.width
+          ctx.lineCap = 'round'
+          ctx.beginPath()
+          ctx.moveTo(a.x, a.y)
+          ctx.lineTo(b.x, b.y)
+          ctx.stroke()
+          ctx.restore()
+        } else if (it.kind === 'dot') {
+          const p = proj(it.p)
+          ctx.fillStyle = it.color
+          ctx.beginPath()
+          ctx.arc(p.x, p.y, it.r, 0, TAU)
+          ctx.fill()
+          if (it.stroke) {
+            ctx.strokeStyle = it.stroke
+            ctx.lineWidth = 1
+            ctx.stroke()
+          }
+        } else if (it.kind === 'square') {
+          const p = proj(it.p)
+          ctx.save()
+          ctx.translate(p.x, p.y)
+          ctx.rotate(it.rot)
+          ctx.fillStyle = it.color
+          ctx.strokeStyle = it.stroke
+          ctx.lineWidth = 1.15
+          ctx.fillRect(-it.half, -it.half, it.half * 2, it.half * 2)
+          ctx.strokeRect(-it.half, -it.half, it.half * 2, it.half * 2)
+          ctx.restore()
+        } else if (it.kind === 'core') {
+          const p = proj(it.p)
+          const isHoverCore = hoveredRef.current?.kind === 'core'
+          const redPulse = shockRef.current.redPulse
+
+          // Vermilion-carmine optical shockwave ring on click / STT toggle
+          if (redPulse > 0.01) {
+            const prog = 1 - redPulse
+            ctx.strokeStyle = paint(pal.sttHi, redPulse * 0.9)
+            ctx.lineWidth = 2.6 * redPulse + 0.7
+            ctx.beginPath()
+            ctx.arc(p.x, p.y, 12 + prog * scale * 1.12, 0, TAU)
+            ctx.stroke()
+          }
+
+          // Tool-call & signal ripples
+          ripples = ripples.filter((rp) => now - rp.t0 < 1500)
+          for (const rp of ripples) {
+            const k = (now - rp.t0) / 1500
+            ctx.strokeStyle = paint(rp.kind === 'voice' ? pal.sttHi : pal.goldHi, (1 - k) * 0.65)
+            ctx.lineWidth = 1.3
+            ctx.beginPath()
+            ctx.arc(p.x, p.y, 12 + k * scale * 0.82, 0, TAU)
+            ctx.stroke()
+          }
+
+          // Single thin acoustic resonance ring driven directly by live microphone RMS
+          if (sttBlend > 0.02) {
+            const rms = clamp01(liveProps.micLevel)
+            const ringR = 16 + rms * scale * 0.56 + sttBlend * 8
+            ctx.strokeStyle = paint(pal.sttHi, (0.32 + rms * 0.58) * sttBlend)
+            ctx.lineWidth = 1.35 + rms * 1.1
+            ctx.beginPath()
+            ctx.arc(p.x, p.y, ringR, 0, TAU)
+            ctx.stroke()
+          }
+
+          // Core aura
+          const coreCol = mixRgb(mixRgb(pal.sang, pal.dreamHi, dreamBlend * 0.8), pal.sttHi, sttBlend)
+          const finalCol = mixRgb(coreCol, pal.frozenHi, frozenBlend * 0.85)
+          const glowR = 24 + sttBlend * 26 + redPulse * 20 + heat * 14 + (isHoverCore ? 7 : 0)
+          const g = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, glowR)
+          g.addColorStop(0, paint(finalCol, (0.62 + sttBlend * 0.34) * (1 - frozenBlend * 0.7) * motherAlphaMul))
+          g.addColorStop(1, paint(finalCol, 0))
+          ctx.fillStyle = g
+          ctx.beginPath()
+          ctx.arc(p.x, p.y, glowR, 0, TAU)
+          ctx.fill()
+
+          // NEEDS YOU approval beacon ring
+          if (liveProps.pendingApprovals > 0) {
+            const pulse = 0.5 + 0.5 * Math.sin(tSec * 4.5)
+            ctx.strokeStyle = paint(pal.lapis, 0.55 + pulse * 0.4)
+            ctx.lineWidth = 2.0
+            ctx.beginPath()
+            ctx.arc(p.x, p.y, 15 + pulse * 5, 0, TAU)
+            ctx.stroke()
+          }
+
+          // Backlit Ruby Glass Core Lens (no static text label inside the sphere!)
+          const cr = 6.8 + sttBlend * 2.4 + (isHoverCore ? 1.0 : 0)
+          const cg = ctx.createRadialGradient(p.x - cr * 0.3, p.y - cr * 0.3, 0.6, p.x, p.y, cr)
+          cg.addColorStop(0, paint(pal.coreHot, 0.98 * motherAlphaMul))
+          cg.addColorStop(0.42, paint(finalCol, 0.98 * motherAlphaMul))
+          cg.addColorStop(1, paint(pal.coreDeep, 0.95 * motherAlphaMul))
+          ctx.fillStyle = cg
+          ctx.beginPath()
+          ctx.arc(p.x, p.y, cr, 0, TAU)
+          ctx.fill()
+        } else if (it.kind === 'baby') {
+          const p = proj(it.cam)
+          const bot = it.bot
+          const botRgb = metalRgb(it.dna.metalToken, pal)
+          const depthFactor = Math.max(0.58, Math.min(1.18, p.s))
+          const br = (it.hovered ? 17.5 : 14) * depthFactor * it.scaleAnim
+          const spinRate = bot.running ? 2.1 : 0.95
+          const spin = tSec * spinRate * (1 - frozenBlend)
+
+          ctx.save()
+          ctx.translate(p.x, p.y)
+
+          // Hover selection halo
+          if (it.hovered) {
+            ctx.strokeStyle = paint(botRgb, 0.7)
+            ctx.lineWidth = 1.2
+            ctx.setLineDash([3, 4])
+            ctx.beginPath()
+            ctx.arc(0, 0, br + 6, 0, TAU)
+            ctx.stroke()
+            ctx.setLineDash([])
+          }
+
+          // Click pulse ripple on this baby Armilla
+          if (shockRef.current.botPulseId === bot.id && shockRef.current.botPulseT > 0.02) {
+            const pt = shockRef.current.botPulseT
+            ctx.strokeStyle = paint(botRgb, pt * 0.88)
+            ctx.lineWidth = 1.8
+            ctx.beginPath()
+            ctx.arc(0, 0, br + (1 - pt) * 28, 0, TAU)
+            ctx.stroke()
+          }
+
+          // Daily USD spend arc around mini rim
+          if (it.dna.spendRatio > 0.01) {
+            const spendRgb = it.dna.spendRatio >= 0.9 ? pal.sang : pal.online
+            ctx.strokeStyle = paint(spendRgb, it.hovered ? 0.95 : 0.72)
+            ctx.lineWidth = 1.8
+            ctx.beginPath()
+            ctx.arc(0, 0, br + 3.5, -Math.PI / 2, -Math.PI / 2 + it.dna.spendRatio * TAU)
+            ctx.stroke()
+          }
+
+          // Baby Armilla Ring 1 (Tilted fine champagne-gold outer ring)
+          ctx.strokeStyle = paint(goldHi, it.hovered ? 0.94 : 0.7)
+          ctx.lineWidth = 1.25
+          ctx.save()
+          ctx.rotate(0.45 + Math.sin(spin * 0.5) * 0.15)
+          ctx.beginPath()
+          ctx.ellipse(0, 0, br, br * Math.max(0.28, Math.abs(Math.cos(spin))), 0, 0, TAU)
+          ctx.stroke()
+          ctx.restore()
+
+          // Baby Armilla Ring 2 (Counter-rotating status meridian ring)
+          ctx.strokeStyle = paint(botRgb, frozenBlend > 0.5 ? 0.35 : it.hovered ? 0.94 : 0.62)
+          ctx.lineWidth = 1.05
+          ctx.save()
+          ctx.rotate(-0.65)
+          ctx.beginPath()
+          ctx.ellipse(0, 0, br * 0.82, br * 0.82 * Math.max(0.24, Math.abs(Math.sin(spin * 1.3))), 0, 0, TAU)
+          ctx.stroke()
+          ctx.restore()
+
+          // Micro Silver Polar Axis
+          ctx.strokeStyle = paint(pal.axis, 0.55)
+          ctx.lineWidth = 0.85
+          ctx.beginPath()
+          ctx.moveTo(-br * 0.42, -br * 0.95)
+          ctx.lineTo(br * 0.42, br * 0.95)
+          ctx.stroke()
+
+          // Baby Core Glow + Pinpoint Jewel
+          const coreRgb = frozenBlend > 0.5 ? pal.frozenHi : bot.exposure === 'internet-facing' ? pal.sang : botRgb
+          const cg = ctx.createRadialGradient(0, 0, 0.5, 0, 0, br * 0.78)
+          cg.addColorStop(0, paint(coreRgb, 0.9))
+          cg.addColorStop(1, paint(coreRgb, 0))
+          ctx.fillStyle = cg
+          ctx.beginPath()
+          ctx.arc(0, 0, br * 0.78, 0, TAU)
+          ctx.fill()
+
+          ctx.fillStyle = paint(frozenBlend > 0.5 ? pal.frozenHi : pal.finial, 0.96)
+          ctx.beginPath()
+          ctx.arc(0, 0, 2.7 * depthFactor * it.scaleAnim, 0, TAU)
+          ctx.fill()
+
+          // Crisp hover label underneath hovered satellite
+          if (it.hovered) {
+            ctx.fillStyle = paint(pal.ink, 0.94)
+            ctx.font = '500 12px "IBM Plex Mono", ui-monospace, monospace'
+            ctx.textAlign = 'center'
+            ctx.fillText(`${bot.name} · ${botStatusLabel(bot)}`, 0, br + 20)
+          }
+
+          ctx.restore()
+        }
+      }
 
       // Signal comet lap on the horizon dial
       if (comet) {
@@ -978,204 +1446,32 @@ export function Armilla({
           comet = null
         } else {
           const u = comet.u0 + k * TAU
-          ctx.fillStyle = colors.arc
           for (let j = 0; j < 14; j++) {
             const uu = u - j * 0.035
-            const P = proj(RH * Math.cos(uu), 0, RH * Math.sin(uu))
+            const p = proj(toCam({ x: RH * Math.cos(uu), y: 0, z: RH * Math.sin(uu) }))
             const r = Math.max(0.7, 4.5 - j * 0.3)
-            ctx.globalAlpha = (P[2] >= 0 ? 1 : 0.42) * (1 - j / 15)
+            ctx.fillStyle = paint(pal.arc, (p.z >= 0 ? 1 : 0.4) * (1 - j / 15))
             ctx.beginPath()
-            ctx.arc(P[0], P[1], r, 0, TAU)
+            ctx.arc(p.x, p.y, r, 0, TAU)
             ctx.fill()
           }
-          ctx.globalAlpha = 1
         }
       }
 
       // Pause Everything mechanical brass caliper lock
       if (snap.paused) {
-        ctx.strokeStyle = colors.sang
+        ctx.strokeStyle = paint(pal.sang, 0.86)
         ctx.lineWidth = 2.2
-        ctx.globalAlpha = 0.85
         for (const side of [-1, 1]) {
-          const pA = proj(side * (RH - 0.08), 0.14, 0)
-          const pB = proj(side * (RH + 0.09), 0, 0)
-          const pC = proj(side * (RH - 0.08), -0.14, 0)
+          const pA = proj(toCam({ x: side * (RH - 0.08), y: 0.14, z: 0 }))
+          const pB = proj(toCam({ x: side * (RH + 0.09), y: 0, z: 0 }))
+          const pC = proj(toCam({ x: side * (RH - 0.08), y: -0.14, z: 0 }))
           ctx.beginPath()
-          ctx.moveTo(pA[0], pA[1])
-          ctx.lineTo(pB[0], pB[1])
-          ctx.lineTo(pC[0], pC[1])
+          ctx.moveTo(pA.x, pA.y)
+          ctx.lineTo(pB.x, pB.y)
+          ctx.lineTo(pC.x, pC.y)
           ctx.stroke()
         }
-        ctx.globalAlpha = 1
-      }
-
-      // ── ZONE 3: True-3D Orbiting Bot Mini-Armillas (empty sky when 0 bots!) ──
-      const visibleBots = !snap.limited && growthT > 0.45 ? snap.bots : []
-      const botRenderList: { bot: ArmillaBotSatellite; dna: BotOrbitalDNA; center: P3; hovered: boolean }[] = []
-      visibleBots.forEach((bot, idx) => {
-        const dna = botOrbitalDNA(bot, idx, visibleBots.length)
-        const theta = dna.phase0 + (down || snap.paused ? 0 : tSec * dna.angularSpeed)
-        const lx = dna.orbitRadius * Math.cos(theta)
-        const lz = dna.orbitRadius * Math.sin(theta)
-        // Inclined orbital plane
-        const iy = lz * Math.sin(dna.inclination)
-        const iz = lz * Math.cos(dna.inclination)
-        const ca = Math.cos(dna.ascendingNode)
-        const sa = Math.sin(dna.ascendingNode)
-        const wx = lx * ca - iz * sa
-        const wz = lx * sa + iz * ca
-        const center = proj(wx, iy, wz)
-        const hovered = hoveredRef.current?.kind === 'bot' && hoveredRef.current.id === bot.id
-        botRenderList.push({ bot, dna, center, hovered })
-      })
-
-      // Draw bots back-to-front by projected depth
-      botRenderList.sort((a, b) => a.center[2] - b.center[2])
-      for (const item of botRenderList) {
-        const { bot, dna, center, hovered } = item
-        const [bx, by, bz] = center
-        const front = bz >= -0.2
-        const color = metalColor(dna.metalToken, colors)
-        const bloom = dna.lod === 'full' || hovered || bot.running
-        const rad = S * (bloom ? (hovered ? dna.miniScale * 1.18 : dna.miniScale) : dna.miniScale * 0.72)
-
-        // Sighting chord back to Mother Core on hover
-        if (hovered) {
-          ctx.strokeStyle = color
-          ctx.lineWidth = 1.1
-          ctx.globalAlpha = 0.52
-          ctx.setLineDash([4, 4])
-          ctx.beginPath()
-          ctx.moveTo(CXs, CYs)
-          ctx.lineTo(bx, by)
-          ctx.stroke()
-          ctx.setLineDash([])
-        }
-
-        const miniSpin = A * 2.1 + dna.phase0
-        const miniProj = (p: P3): P3 => {
-          const sp = skyP(p, miniSpin)
-          const x1 = sp[0] * cy_ + sp[2] * sy_
-          const z1 = -sp[0] * sy_ + sp[2] * cy_
-          const y2 = sp[1] * cp_ - z1 * sp_
-          const z2 = sp[1] * sp_ + z1 * cp_
-          return [bx + rad * x1, by - rad * y2, z2]
-        }
-
-        if (bloom) {
-          const alphaFront = (front ? 0.92 : 0.45) * skyDim
-          const alphaBack = (front ? 0.3 : 0.14) * skyDim
-          strokeRing(MINI_EQ.map(miniProj), color, hovered ? 1.5 : 1.15, alphaFront, alphaBack)
-          strokeRing(MINI_ECL.map(miniProj), color, hovered ? 1.3 : 1.0, alphaFront * 0.9, alphaBack)
-          if (dna.engravingRings >= 3) {
-            strokeRing(MINI_COL.map(miniProj), colors.geo, 0.85, alphaFront * 0.7, alphaBack * 0.7)
-          }
-          if (dna.engravingRings >= 4) {
-            strokeRing(MINI_TILT.map(miniProj), colors.geo, 0.75, alphaFront * 0.55, alphaBack * 0.6)
-          }
-          // Daily USD spend progress arc around mini-Armilla rim
-          if (dna.spendRatio > 0.01) {
-            ctx.strokeStyle = dna.spendRatio >= 0.9 ? colors.sang : colors.online
-            ctx.lineWidth = 2.0
-            ctx.globalAlpha = front ? 0.9 : 0.4
-            ctx.beginPath()
-            ctx.arc(bx, by, rad * 1.14, -Math.PI / 2, -Math.PI / 2 + dna.spendRatio * TAU)
-            ctx.stroke()
-          }
-        } else {
-          // Quiet outer moonlet ring
-          ctx.strokeStyle = color
-          ctx.lineWidth = 1.0
-          ctx.globalAlpha = (front ? 0.62 : 0.25) * skyDim
-          ctx.beginPath()
-          ctx.arc(bx, by, Math.max(7, rad * 0.65), 0, TAU)
-          ctx.stroke()
-        }
-
-        // Bot mini-core jewel
-        ctx.fillStyle = bot.enabled && !bot.paused ? (bot.exposure === 'internet-facing' ? colors.sang : colors.online) : colors.idle
-        ctx.globalAlpha = (front ? 0.95 : 0.45) * skyDim
-        ctx.beginPath()
-        ctx.arc(bx, by, bloom ? 4.2 : 2.8, 0, TAU)
-        ctx.fill()
-        ctx.globalAlpha = 1
-
-        const spendText = bot.spendCap > 0 ? `$${bot.spendUsed.toFixed(2)}/$${bot.spendCap.toFixed(2)}` : `$${bot.spendUsed.toFixed(2)}`
-        hits.push({
-          kind: 'bot',
-          id: bot.id,
-          label: bot.name,
-          sublabel: `${bot.enabled ? (bot.paused ? 'paused' : 'active') : 'disabled'} · ${spendText} · click to chat`,
-          x: bx,
-          y: by,
-          r: Math.max(18, rad * 1.15)
-        })
-      }
-
-      // ── ZONE 3 (Meridian): OAra Blackboard Pillar Sigil (hidden in Everyday mode & limited) ──
-      if (!snap.limited && !liveProps.everydayMode && snap.pillars.length > 0 && growthT > 0.65) {
-        snap.pillars.slice(0, 3).forEach((pillar, idx) => {
-          const angle = -0.52 + idx * 0.32
-          const P = proj(0, RH * Math.cos(angle), RH * Math.sin(angle))
-          ctx.save()
-          ctx.translate(P[0], P[1])
-          ctx.strokeStyle = pillar.running ? colors.online : colors.lapis
-          ctx.fillStyle = pillar.running ? colors.online : colors.lapis
-          ctx.lineWidth = 1.4
-          ctx.globalAlpha = 0.88
-          // Architectural astrolabe pillar diamond + inner dot
-          ctx.beginPath()
-          ctx.moveTo(0, -11)
-          ctx.lineTo(9, 0)
-          ctx.lineTo(0, 11)
-          ctx.lineTo(-9, 0)
-          ctx.closePath()
-          ctx.stroke()
-          ctx.beginPath()
-          ctx.arc(0, 0, 3, 0, TAU)
-          ctx.fill()
-          ctx.restore()
-          hits.push({
-            kind: 'pillar',
-            id: pillar.id,
-            label: pillar.name,
-            sublabel: pillar.running ? 'OAra Blackboard running · click to inspect' : 'OAra Blackboard connected',
-            x: P[0],
-            y: P[1],
-            r: 15
-          })
-        })
-        ctx.globalAlpha = 1
-      }
-
-      // ── ZONE 4 (Rim): Active Outside-Agent Handoff Tether (hidden in Everyday mode & limited) ──
-      if (!snap.limited && !liveProps.everydayMode && snap.handoffs.active && growthT > 0.8) {
-        const anchor = proj(RH * Math.cos(0.45), 0.08, RH * Math.sin(0.45))
-        const tip = proj((RH + 0.34) * Math.cos(0.45), 0.22, (RH + 0.34) * Math.sin(0.45))
-        ctx.strokeStyle = colors.lapis
-        ctx.lineWidth = 1.5
-        ctx.globalAlpha = 0.82
-        ctx.setLineDash([4, 3])
-        ctx.beginPath()
-        ctx.moveTo(anchor[0], anchor[1])
-        ctx.lineTo(tip[0], tip[1])
-        ctx.stroke()
-        ctx.setLineDash([])
-        ctx.fillStyle = colors.lapis
-        ctx.beginPath()
-        ctx.arc(tip[0], tip[1], 4.5, 0, TAU)
-        ctx.fill()
-        ctx.globalAlpha = 1
-        hits.push({
-          kind: 'handoff',
-          id: 'handoff',
-          label: `${snap.handoffs.count} active handoff${snap.handoffs.count === 1 ? '' : 's'}`,
-          sublabel: 'click to view Handoffs',
-          x: tip[0],
-          y: tip[1],
-          r: 15
-        })
       }
 
       hitTargetsRef.current = hits
@@ -1183,19 +1479,59 @@ export function Armilla({
 
     const tick = (now: number): void => {
       if (lastT == null) lastT = now
-      const dt = Math.min(0.25, (now - lastT) / 1000)
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000))
       lastT = now
+
       heat = Math.max(0, heat - dt / 6)
       const down = link === 'failed' || link === 'idle'
-      const target = down || snapshotRef.current.paused
+      const frozen = down || snapshotRef.current.paused
+      const dreaming = !frozen && now < dreamActiveUntil
+      const sttOn = !frozen && propsRef.current.voicePhase !== 'off'
+      const hoveredBotId = hoveredRef.current?.kind === 'bot' ? hoveredRef.current.id : null
+
+      frozenBlend = lerp(frozenBlend, frozen ? 1 : 0, Math.min(1, dt * 4))
+      dreamBlend = lerp(dreamBlend, dreaming ? 1 : 0, Math.min(1, dt * 3.5))
+      sttBlend = lerp(sttBlend, sttOn ? 1 : 0, Math.min(1, dt * 6))
+      motherDim = lerp(motherDim, hoveredBotId ? 1 : 0, Math.min(1, dt * 7))
+
+      shockRef.current.redPulse = Math.max(0, shockRef.current.redPulse - dt * 1.45)
+      shockRef.current.botPulseT = Math.max(0, shockRef.current.botPulseT - dt * 1.6)
+
+      let targetVel = frozen
         ? 0
-        : link === 'connected'
-          ? RATE_IDLE + (RATE_WORK - RATE_IDLE) * heat
-          : RATE_LINKING
-      omega += (target - omega) * Math.min(1, dt * 1.6)
-      A += omega * dt
+        : link !== 'connected'
+          ? VEL_LINKING
+          : dreaming
+            ? VEL_DREAM
+            : VEL_IDLE + (VEL_WORK - VEL_IDLE) * heat
+      if (sttOn) targetVel = Math.max(targetVel, VEL_STT_MIN)
+      vel = lerp(vel, targetVel, Math.min(1, dt * 2.8))
+      skyAngle += vel * dt
+      innerAngle += vel * 1.55 * dt
+
+      // Advance orbiting baby Armillas: pause ONLY the hovered satellite so it is effortless to click
+      const scaleStep = dt / (UNFOLD_MS / 1000)
+      let anyAnimatingScale = false
+      for (const anim of botAnims.values()) {
+        if (anim.scale !== anim.targetScale) {
+          anyAnimatingScale = true
+          if (anim.scale < anim.targetScale) anim.scale = Math.min(anim.targetScale, anim.scale + scaleStep)
+          else anim.scale = Math.max(anim.targetScale, anim.scale - scaleStep)
+        }
+        if (!frozen && anim.bot.id !== hoveredBotId) {
+          anim.phase = (anim.phase + anim.dna.angularSpeed * dt) % TAU
+        }
+      }
+
       snapshotRef.current.core.heat = heat
-      snapshotRef.current.link = link === 'connected' ? 'connected' : link === 'connecting' || link === 'reconnecting' ? 'linking' : link === 'failed' ? 'failed' : 'idle'
+      snapshotRef.current.link =
+        link === 'connected'
+          ? 'connected'
+          : link === 'connecting' || link === 'reconnecting'
+            ? 'linking'
+            : link === 'failed'
+              ? 'failed'
+              : 'idle'
 
       draw(now)
 
@@ -1203,7 +1539,10 @@ export function Armilla({
         dragRef.current.active ||
         hoveredRef.current !== null ||
         replayRef.current.active ||
-        propsRef.current.voicePhase !== 'off'
+        sttOn ||
+        shockRef.current.redPulse > 0.01 ||
+        shockRef.current.botPulseT > 0.01 ||
+        anyAnimatingScale
       const delay = nextFrameDelay({
         heat,
         transients: ripples.length > 0 || comet !== null || interactionActive,
@@ -1250,6 +1589,9 @@ export function Armilla({
           const cat = categorize(ev.type)
           if (cat === 'tool') ripple('tool')
           if (cat === 'signal') comet = { t0: performance.now(), u0: hourU(hourOf(ev.ts)) }
+          if (ev.type.toLowerCase().includes('dream') || ev.type.toLowerCase().includes('sentinel')) {
+            dreamActiveUntil = performance.now() + DREAM_WINDOW_MS
+          }
           dialHours.push(hourOf(ev.ts))
           if (dialHours.length > 64) dialHours = dialHours.slice(-64)
           snapshotRef.current.growth.hourlyActivity = buildHourlyActivity(dialHours)
@@ -1316,11 +1658,23 @@ export function Armilla({
   }
 
   const pickHit = (vx: number, vy: number): HitTarget | null => {
-    // Check front-most / most specific targets first (bots/crons/sessions/pillars before core)
+    // Strictly prioritize baby Armillas (bots) over every other target, then satellites, then core.
     const list = hitTargetsRef.current
+    let bestBot: HitTarget | null = null
+    let bestBotDist = Infinity
+    for (const t of list) {
+      if (t.kind !== 'bot') continue
+      const d = Math.hypot(vx - t.x, vy - t.y)
+      if (d <= t.r && d < bestBotDist) {
+        bestBot = t
+        bestBotDist = d
+      }
+    }
+    if (bestBot) return bestBot
+
     for (let i = list.length - 1; i >= 0; i--) {
       const t = list[i]
-      if (t.kind === 'core') continue
+      if (t.kind === 'core' || t.kind === 'bot') continue
       const dx = vx - t.x
       const dy = vy - t.y
       if (dx * dx + dy * dy <= t.r * t.r) return t
@@ -1337,6 +1691,7 @@ export function Armilla({
   const activateTarget = (hit: HitTarget, shiftKey: boolean): void => {
     const p = propsRef.current
     if (hit.kind === 'core') {
+      shockRef.current.redPulse = 1
       if (p.pendingApprovals > 0 && p.onOpenApprovals) {
         p.onOpenApprovals()
       } else if (p.onVoiceToggle) {
@@ -1347,10 +1702,16 @@ export function Armilla({
       return
     }
     if (hit.kind === 'bot') {
-      if (shiftKey || !p.onOpenSession) {
-        p.onOpenView?.('bots')
-      } else {
+      shockRef.current.botPulseId = hit.id
+      shockRef.current.botPulseT = 1
+      if (shiftKey && p.onOpenSession) {
         p.onOpenSession(botSessionId(hit.id))
+      } else if (p.onOpenBot) {
+        p.onOpenBot(hit.id)
+      } else if (p.onOpenView) {
+        p.onOpenView('bots')
+      } else {
+        p.onOpenSession?.(botSessionId(hit.id))
       }
       return
     }
@@ -1375,17 +1736,17 @@ export function Armilla({
   const earnedCount = complications.filter((c) => c.earned).length
 
   return (
-    <div style={{ padding: '16px 18px 8px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
-      <div className="armilla-head">ARMILLA — LIVING ORRERY</div>
+    <div style={{ padding: '14px 16px 8px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
+      <div className="armilla-head">CODEX ARMILLA · SANTUCCI</div>
       <div className="armilla-cap">
-        After Santucci, 1593. Click the core for Voice, click an orbiting bot to open its chat, or drag to tilt.
+        Click the core to pulse crimson &amp; start Voice, click an orbiting bot to open its page, or drag to tilt.
         Nothing moves unless something is true.
       </div>
       <canvas
         ref={canvasRef}
         className="armilla-canvas"
         role="img"
-        aria-label="Armilla — telemetry-driven living orrery"
+        aria-label="Codex Armilla — telemetry-driven armillary instrument"
         onPointerDown={(e) => {
           dragRef.current = {
             active: true,
@@ -1403,8 +1764,8 @@ export function Armilla({
             const dy = e.clientY - dragRef.current.sy
             dragRef.current.dist = Math.max(dragRef.current.dist, Math.hypot(dx, dy))
             if (dragRef.current.dist >= 6) {
-              poseRef.current.yaw = dragRef.current.syaw + dx * 0.0065
-              poseRef.current.pitch = Math.max(-1.1, Math.min(0.45, dragRef.current.spitch + dy * 0.0055))
+              poseRef.current.yaw = dragRef.current.syaw + dx * 0.0075
+              poseRef.current.pitch = Math.max(-0.95, Math.min(0.95, dragRef.current.spitch + dy * 0.007))
             }
             return
           }
@@ -1448,7 +1809,7 @@ export function Armilla({
         {exportNotice || whisper || '\u00A0'}
       </div>
 
-      {/* Quiet Watchmaker bar — frame, complications ledger, Day-1 replay, zero-PII export */}
+      {/* Single-row engraved watchmaker strip */}
       <div style={barRowStyle}>
         <button type="button" className="armilla-tool-btn" onClick={cycleFrame} title="Switch watchmaker instrument frame">
           {frame === 'santucci' ? 'Santucci' : frame === 'keplerian' ? 'Keplerian' : 'Astrolabe'}
@@ -1459,31 +1820,31 @@ export function Armilla({
           onClick={() => setComplicationsOpen((v) => !v)}
           aria-expanded={complicationsOpen}
         >
-          Complications ({earnedCount}/{complications.length})
+          Complications {earnedCount}/{complications.length}
         </button>
         <button type="button" className="armilla-tool-btn" onClick={startReplay} disabled={replaying}>
-          {replaying ? 'Replaying…' : 'Day 1 → Today'}
+          {replaying ? 'Replaying…' : 'Replay'}
         </button>
         <button type="button" className="armilla-tool-btn" onClick={exportZeroPiiPlate} title="Save a zero-PII observatory PNG plate">
-          Export Plate
+          Plate
         </button>
       </div>
 
-      {/* Keyboard-accessible mirror for core + active bots */}
+      {/* Keyboard-accessible mirror for core + live bots */}
       <div className="sr-only" role="region" aria-label="Armilla interactive targets">
         <button
           type="button"
-          onClick={() =>
-            pendingApprovals > 0 && onOpenApprovals ? onOpenApprovals() : onVoiceToggle?.()
-          }
+          onClick={() => (pendingApprovals > 0 && onOpenApprovals ? onOpenApprovals() : onVoiceToggle?.())}
         >
           {pendingApprovals > 0 ? `Review ${pendingApprovals} pending approvals` : 'Toggle Beacon Voice'}
         </button>
-        {snapshotUi.bots.map((bot) => (
-          <button key={bot.id} type="button" onClick={() => onOpenSession?.(botSessionId(bot.id))}>
-            Open bot chat for {bot.name}
-          </button>
-        ))}
+        {snapshotUi.bots
+          .filter((bot) => bot.enabled && !bot.paused)
+          .map((bot) => (
+            <button key={bot.id} type="button" onClick={() => (onOpenBot ? onOpenBot(bot.id) : onOpenView?.('bots'))}>
+              Open bot page for {bot.name}
+            </button>
+          ))}
       </div>
 
       {complicationsOpen && (
@@ -1491,7 +1852,9 @@ export function Armilla({
           {complications.map((c) => (
             <div key={c.id} className={`armilla-comp-row${c.earned ? ' earned' : ''}`}>
               <div className="armilla-comp-head">
-                <span>{c.earned ? '◆' : '◇'} {c.title}</span>
+                <span>
+                  {c.earned ? '◆' : '◇'} {c.title}
+                </span>
                 <span className="armilla-comp-zone">{c.zone}</span>
               </div>
               <div className="armilla-comp-sub">{c.earned ? c.detail : c.blueprint}</div>

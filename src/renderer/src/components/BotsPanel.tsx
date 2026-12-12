@@ -360,9 +360,11 @@ interface PendingGrantPromoteConfirm {
 }
 
 export function BotsPanel({
-  onOpenSession
+  onOpenSession,
+  initialSelectedId
 }: {
   onOpenSession?: (sessionId: string) => void
+  initialSelectedId?: string | null
 } = {}) {
   const [roster, setRoster] = useState<BotsRosterDTO | null>(null)
   const [loading, setLoading] = useState(true)
@@ -377,8 +379,8 @@ export function BotsPanel({
   const [tagFilter, setTagFilter] = useState<string | null>(null)
   const [groupByGroup, setGroupByGroup] = useState(true)
 
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const selectedIdRef = useRef<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId ?? null)
+  const selectedIdRef = useRef<string | null>(initialSelectedId ?? null)
   const rosterReqRef = useRef(0)
   const detailReqRef = useRef(0)
   const [detail, setDetail] = useState<BotDetailDTO | null>(null)
@@ -413,6 +415,12 @@ export function BotsPanel({
   const [runResult, setRunResult] = useState<BotRunResultDTO | null>(null)
 
   selectedIdRef.current = selectedId
+
+  useEffect(() => {
+    if (!initialSelectedId) return
+    setSelectedId(initialSelectedId)
+    selectedIdRef.current = initialSelectedId
+  }, [initialSelectedId])
 
   const clearBotTransientState = useCallback(() => {
     setConfirmRevokeBotId(null)

@@ -182,6 +182,22 @@
   --lapis-text: #6292bb;
   --online-text: #46aa8d;
   --idle-text: #a7996e;
+
+  /* ===== Codex Armilla metalpoint palette (Da Vinci / Santucci 3-tier rendering) ===== */
+  --armilla-gold-hi: #e2c997; /* champagne antique-gold primary front arcs */
+  --armilla-gold-lo: #544634; /* quiet cool-bronze primary back hairlines */
+  --armilla-brass-mid: #b8a47f; /* secondary rings & horizon front */
+  --armilla-brass-back: #3e382e; /* secondary rings back */
+  --armilla-axis: #c8d3e6; /* silver polar axis */
+  --armilla-finial: #e6edf8; /* turned needle-and-sphere finial highlight */
+  --armilla-core-hot: #ffe0d8; /* ruby core specular highlight */
+  --armilla-core-deep: #380c0c; /* ruby core deep enamel shadow */
+  --armilla-stt-hi: #ff4b3a; /* vermilion-carmine optical shockwave & active STT glow */
+  --armilla-stt-ring: #ff846c; /* warm crimson reflection washed onto nearest inner rings */
+  --armilla-dream-hi: #a8c2f4; /* Sentinel dream cool silver-indigo shift */
+  --armilla-dream-lo: #384468; /* Sentinel dream back depth tone */
+  --armilla-frozen-hi: #7e8694; /* frozen desaturated metal */
+  --armilla-frozen-lo: #30343e; /* frozen back depth tone */
 }
 
 /* ===== LVX (light / vellum) — neutral overrides; accents stay shared =====
@@ -232,6 +248,21 @@
   /* Text on the filled accent. AERVGO/LVX inherited NOX's parchment, which does not survive
      this plate's fill — measured, not assumed (scripts/check-contrast.mjs). */
   --on-sang: #f6f1e6;
+  /* Codex Armilla metalpoint tuned for light vellum */
+  --armilla-gold-hi: #755b2f;
+  --armilla-gold-lo: #c9bca4;
+  --armilla-brass-mid: #8c7652;
+  --armilla-brass-back: #d8cebc;
+  --armilla-axis: #526072;
+  --armilla-finial: #2d3748;
+  --armilla-core-hot: #fff0ec;
+  --armilla-core-deep: #6b1d17;
+  --armilla-stt-hi: #d1382c;
+  --armilla-stt-ring: #c44a3d;
+  --armilla-dream-hi: #42639c;
+  --armilla-dream-lo: #b4c3dc;
+  --armilla-frozen-hi: #787f8a;
+  --armilla-frozen-lo: #c4c9d1;
 }
 
 /* ===== NIGREDO (dark) — The Camera Obscura. The sealed room: near-absolute black, neutral
@@ -531,6 +562,21 @@
   --lapis-text: #7a5440;
   --online-text: #315d78;
   --idle-text: #545a4f;
+  /* Codex Armilla metalpoint tuned for GLAVCVM light plate */
+  --armilla-gold-hi: #485e54;
+  --armilla-gold-lo: #b5bfb9;
+  --armilla-brass-mid: #64786f;
+  --armilla-brass-back: #cbd2ce;
+  --armilla-axis: #3c4b45;
+  --armilla-finial: #232a27;
+  --armilla-core-hot: #fff0ec;
+  --armilla-core-deep: #5e1d17;
+  --armilla-stt-hi: #c43d30;
+  --armilla-stt-ring: #b84a3e;
+  --armilla-dream-hi: #3a6f8f;
+  --armilla-dream-lo: #aec2cf;
+  --armilla-frozen-hi: #6c7570;
+  --armilla-frozen-lo: #bfc6c2;
 }
 
 /* ===== AETHER (light) — The Frost Codex. Moonstone and steel; the codex etched in glass.
@@ -577,6 +623,21 @@
   --lapis-text: #963e33;
   --online-text: #255c4d;
   --idle-text: #48564e;
+  /* Codex Armilla metalpoint tuned for AETHER light plate */
+  --armilla-gold-hi: #3d5668;
+  --armilla-gold-lo: #b2bec7;
+  --armilla-brass-mid: #587082;
+  --armilla-brass-back: #c7d1d8;
+  --armilla-axis: #2d4252;
+  --armilla-finial: #1f2b35;
+  --armilla-core-hot: #fff0ec;
+  --armilla-core-deep: #6b1d17;
+  --armilla-stt-hi: #c83a2d;
+  --armilla-stt-ring: #bc4b3f;
+  --armilla-dream-hi: #38658a;
+  --armilla-dream-lo: #a8bed1;
+  --armilla-frozen-hi: #6d7b85;
+  --armilla-frozen-lo: #bec7ce;
 }
 
 /* ── Base behaviors every component inherits ───────────────────────────────── */

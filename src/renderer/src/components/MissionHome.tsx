@@ -8,9 +8,9 @@ import { MissionTopBar } from './MissionTopBar'
 
 const LEGEND: { key: string; what: string }[] = [
   { key: 'CORE', what: 'click for Voice · rate = live heat' },
-  { key: 'ORBITS', what: 'mini-armillas = bots · click to chat' },
+  { key: 'ORBITS', what: 'mini-armillas = live bots · click to open' },
   { key: 'DIAL', what: 'cadence loops + 24h circadian arc' },
-  { key: 'FROZEN', what: 'sky dims when link drops or paused' }
+  { key: 'FROZEN', what: 'sky brakes cleanly when link drops or paused' }
 ]
 
 export function MissionHome({
@@ -21,6 +21,7 @@ export function MissionHome({
   onNewChat,
   onOpenView,
   onOpenSession,
+  onOpenBot,
   voicePhase,
   micLevel,
   onVoiceToggle
@@ -34,6 +35,7 @@ export function MissionHome({
   onNewChat: () => void
   onOpenView: (v: ViewId) => void
   onOpenSession?: (sessionId: string) => void
+  onOpenBot?: (botId: string) => void
   voicePhase?: ArmillaVoicePhase
   micLevel?: number
   onVoiceToggle?: () => void
@@ -53,6 +55,7 @@ export function MissionHome({
               approvals.length > 0 && onShowApproval ? () => onShowApproval(approvals[0].requestId) : undefined
             }
             onOpenSession={onOpenSession}
+            onOpenBot={onOpenBot}
             onOpenView={onOpenView}
           />
           <dl className="armilla-legend" aria-label="How to read the armilla">
