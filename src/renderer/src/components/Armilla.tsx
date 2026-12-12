@@ -328,16 +328,6 @@ export interface ArmillaProps {
   onOpenView?: (v: ViewId) => void
 }
 
-const barRowStyle: CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  gap: 6,
-  flexWrap: 'nowrap',
-  width: '100%',
-  marginTop: 2
-}
-
 const whisperStyle: CSSProperties = {
   minHeight: 18,
   fontFamily: 'var(--font-mono)',
@@ -414,16 +404,40 @@ export function Armilla({
     }
   })
   const [whisper, setWhisper] = useState('')
+  const [menuOpen, setMenuOpen] = useState(false)
   const [complicationsOpen, setComplicationsOpen] = useState(false)
   const [replaying, setReplaying] = useState(false)
   const [exportNotice, setExportNotice] = useState('')
   const [snapshotUi, setSnapshotUi] = useState<ArmillaSnapshot>(emptyArmillaSnapshot)
+  const menuWrapRef = useRef<HTMLDivElement>(null)
 
   frameRef.current = frame
   snapshotRef.current.everydayMode = uiMode === 'everyday'
   snapshotRef.current.core.pendingApprovals = pendingApprovals
   snapshotRef.current.core.voicePhase = voicePhase
   snapshotRef.current.core.micRms = micLevel
+
+  // Close the Observatory popover on outside click or Escape
+  useEffect(() => {
+    if (!menuOpen) return
+    const onDown = (e: PointerEvent): void => {
+      if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) {
+        setMenuOpen(false)
+      }
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setMenuOpen(false)
+      }
+    }
+    window.addEventListener('pointerdown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('pointerdown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [menuOpen])
 
   // Fire optical shockwave whenever voicePhase transitions on/off
   const prevVoiceRef = useRef<ArmillaVoicePhase>(voicePhase)
@@ -432,9 +446,7 @@ export function Armilla({
     shockRef.current.redPulse = 1
   }
 
-  const cycleFrame = useCallback(() => {
-    const order: InstrumentFrame[] = ['santucci', 'keplerian', 'astrolabe']
-    const next = order[(order.indexOf(frameRef.current) + 1) % order.length]
+  const selectFrame = useCallback((next: InstrumentFrame) => {
     frameRef.current = next
     setFrame(next)
     try {
@@ -1740,8 +1752,97 @@ export function Armilla({
   const earnedCount = complications.filter((c) => c.earned).length
 
   return (
-    <div style={{ padding: '14px 16px 8px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
-      <div className="armilla-head">CODEX ARMILLA · SANTUCCI</div>
+    <div style={{ padding: '14px 16px 8px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5, position: 'relative' }}>
+      <div className="armilla-header-row" ref={menuWrapRef}>
+        <div className="armilla-head">CODEX ARMILLA · SANTUCCI</div>
+        <button
+          type="button"
+          className="armilla-menu-trigger"
+          aria-label="Observatory options"
+          aria-expanded={menuOpen}
+          aria-haspopup="menu"
+          title="Observatory options (frame, complications, replay, plate)"
+          onClick={() => setMenuOpen((v) => !v)}
+        >
+          ···
+        </button>
+
+        {menuOpen && (
+          <div className="armilla-popover" role="menu" aria-label="Observatory options">
+            <div className="armilla-popover-section">
+              <div className="armilla-popover-label">Instrument frame</div>
+              <div className="armilla-frame-group" role="group" aria-label="Instrument frame">
+                {(['santucci', 'keplerian', 'astrolabe'] as InstrumentFrame[]).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    className={`armilla-frame-opt${frame === f ? ' active' : ''}`}
+                    aria-pressed={frame === f}
+                    onClick={() => selectFrame(f)}
+                  >
+                    {f === 'santucci' ? 'Santucci' : f === 'keplerian' ? 'Keplerian' : 'Astrolabe'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="armilla-popover-divider" />
+
+            <button
+              type="button"
+              role="menuitem"
+              className="armilla-popover-item"
+              aria-expanded={complicationsOpen}
+              onClick={() => setComplicationsOpen((v) => !v)}
+            >
+              <span>Complications ({earnedCount}/{complications.length})</span>
+              <span className="armilla-popover-chevron">{complicationsOpen ? '▴' : '▾'}</span>
+            </button>
+
+            {complicationsOpen && (
+              <div className="armilla-complications" role="region" aria-label="Armilla complications">
+                {complications.map((c) => (
+                  <div key={c.id} className={`armilla-comp-row${c.earned ? ' earned' : ''}`}>
+                    <div className="armilla-comp-head">
+                      <span>
+                        {c.earned ? '◆' : '◇'} {c.title}
+                      </span>
+                      <span className="armilla-comp-zone">{c.zone}</span>
+                    </div>
+                    <div className="armilla-comp-sub">{c.earned ? c.detail : c.blueprint}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <button
+              type="button"
+              role="menuitem"
+              className="armilla-popover-item"
+              disabled={replaying}
+              onClick={() => {
+                startReplay()
+                setMenuOpen(false)
+              }}
+            >
+              <span>{replaying ? 'Replaying Day 1 → Today…' : 'Replay Day 1 → Today'}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              className="armilla-popover-item"
+              onClick={() => {
+                exportZeroPiiPlate()
+                setMenuOpen(false)
+              }}
+            >
+              <span>Export Zero-PII Plate (.png)</span>
+            </button>
+          </div>
+        )}
+      </div>
+
       <div className="armilla-cap">
         Click the core to pulse crimson &amp; start Voice, click an orbiting bot to open its page, or drag to tilt.
         Nothing moves unless something is true.
@@ -1751,7 +1852,12 @@ export function Armilla({
         className="armilla-canvas"
         role="img"
         aria-label="Codex Armilla — telemetry-driven armillary instrument"
+        onContextMenu={(e) => {
+          e.preventDefault()
+          setMenuOpen(true)
+        }}
         onPointerDown={(e) => {
+          if (e.button !== 0) return
           dragRef.current = {
             active: true,
             sx: e.clientX,
@@ -1781,6 +1887,7 @@ export function Armilla({
           e.currentTarget.style.cursor = hit ? 'pointer' : 'grab'
         }}
         onPointerUp={(e) => {
+          if (e.button !== 0) return
           const wasDrag = dragRef.current.dist >= 6
           dragRef.current.active = false
           if (e.currentTarget.hasPointerCapture(e.pointerId)) {
@@ -1813,27 +1920,6 @@ export function Armilla({
         {exportNotice || whisper || '\u00A0'}
       </div>
 
-      {/* Single-row engraved watchmaker strip */}
-      <div style={barRowStyle}>
-        <button type="button" className="armilla-tool-btn" onClick={cycleFrame} title="Switch watchmaker instrument frame">
-          {frame === 'santucci' ? 'Santucci' : frame === 'keplerian' ? 'Keplerian' : 'Astrolabe'}
-        </button>
-        <button
-          type="button"
-          className="armilla-tool-btn"
-          onClick={() => setComplicationsOpen((v) => !v)}
-          aria-expanded={complicationsOpen}
-        >
-          Complications {earnedCount}/{complications.length}
-        </button>
-        <button type="button" className="armilla-tool-btn" onClick={startReplay} disabled={replaying}>
-          {replaying ? 'Replaying…' : 'Replay'}
-        </button>
-        <button type="button" className="armilla-tool-btn" onClick={exportZeroPiiPlate} title="Save a zero-PII observatory PNG plate">
-          Plate
-        </button>
-      </div>
-
       {/* Keyboard-accessible mirror for core + live bots */}
       <div className="sr-only" role="region" aria-label="Armilla interactive targets">
         <button
@@ -1850,22 +1936,6 @@ export function Armilla({
             </button>
           ))}
       </div>
-
-      {complicationsOpen && (
-        <div className="armilla-complications" role="region" aria-label="Armilla complications">
-          {complications.map((c) => (
-            <div key={c.id} className={`armilla-comp-row${c.earned ? ' earned' : ''}`}>
-              <div className="armilla-comp-head">
-                <span>
-                  {c.earned ? '◆' : '◇'} {c.title}
-                </span>
-                <span className="armilla-comp-zone">{c.zone}</span>
-              </div>
-              <div className="armilla-comp-sub">{c.earned ? c.detail : c.blueprint}</div>
-            </div>
-          ))}
-        </div>
-      )}
     </div>
   )
 }
