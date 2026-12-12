@@ -165,6 +165,14 @@ import {
   TASKBAR_OVERLAY_16,
   TASKBAR_OVERLAY_32
 } from './tray-icon'
+import {
+  LASSO_TRAY_TEMPLATE_16,
+  LASSO_TRAY_TEMPLATE_32,
+  LASSO_TRAY_COLOR_16,
+  LASSO_TRAY_COLOR_32,
+  LASSO_TRAY_REC_16,
+  LASSO_TRAY_REC_32
+} from './lasso-tray-icon'
 import { ambientApprovalSignal } from '@shared/approval-signal'
 import {
   CLOSE_MODE_KEY,
@@ -183,6 +191,10 @@ import {
 } from '@shared/notification-prefs'
 import { loadWindowState, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, trackWindowState } from './window-state'
 import { installContextMenu } from './context-menu'
+import { registerLassoHandlers, type LassoController } from './lasso-ipc'
+import { registerSkillRecordHandlers, type SkillRecorder } from './skill-record-ipc'
+import { isLoopbackApiBase } from '@shared/skill-record'
+import { classifyLassoDestination, lassoHostedBlockedReason, type LassoDestination, type LassoHandoff } from '@shared/lasso'
 import { badgeCount, displayedBadgeCount } from '@shared/badge'
 import { applyPins, askHelloOverTls, installPinning, isConnectionMismatch, onPinMismatch, pinnedFetch } from './tls-pin'
 import { pinnedEdit } from '@shared/pinned-edit'
@@ -724,6 +736,7 @@ function bringUpConnection(gw: GatewayConfig, knownFp: string | null = null, kno
   connection.on('stream', onStreamFrame)
   connection.on('gatewayEvent', (ev) => {
     projects.onGatewayEvent(ev as { type?: string; payload?: unknown })
+    skillRecorder?.onDaemonSignal(ev as { type?: string; payload?: unknown })
     // A pairing frame names a device and an address. The watcher takes it, and it goes nowhere else: not the activity feed, not a notification.
     if (pairingWatcher.takesFrame(ev.type, ev.payload, typeof ev.ts === 'number' ? ev.ts / 1000 : undefined)) return
     streamBatcher.push({ c: 'gw', ev })
@@ -1509,6 +1522,13 @@ function buildAppMenu(): void {
   // accelerator here: the global shortcut already answers that chord, and a second handler on the
   // same keys would open the box and close it again.
   const captureItem: Electron.MenuItemConstructorOptions = { id: 'quick-capture', label: 'Quick Capture', click: toggleCaptureWindow }
+  const lassoItem: Electron.MenuItemConstructorOptions = {
+    id: 'screen-lasso',
+    label: 'Screen Lasso',
+    click: () => {
+      void lassoController?.start()
+    }
+  }
   const isMac = process.platform === 'darwin'
   // The About panel (role 'about') shows the name, version and Info.plist's copyright line. The credits
   // say where the license and the open-source notices are: the panel cannot link to a file.
@@ -1523,6 +1543,7 @@ function buildAppMenu(): void {
               { type: 'separator' },
               settingsItem,
               captureItem,
+              lassoItem,
               { type: 'separator' },
               { role: 'hide' },
               { role: 'hideOthers' },
@@ -1756,6 +1777,27 @@ function createWindow(): void {
 // A spotlight-style always-on-top mini composer. Same renderer + preload (hash-routed #capture),
 // so it rides the existing bridge — broadcast() already reaches every window with stream frames.
 let captureWindow: BrowserWindow | null = null
+let lassoController: LassoController | null = null
+let lassoTray: Tray | null = null
+let lassoTrayRecording = false
+let skillRecorder: SkillRecorder | null = null
+let pendingLassoHandoff: LassoHandoff | null = null
+
+function deliverLassoToQuickCapture(handoff: LassoHandoff, pos: { x: number; y: number }): void {
+  pendingLassoHandoff = handoff
+  if (!captureWindow || captureWindow.isDestroyed()) createCaptureWindow()
+  const win = captureWindow!
+  const silent = handoff.mode === 'chat' && handoff.autoSend && handoff.delivery === 'silent-copy'
+  win.setPosition(pos.x, pos.y, false)
+  if (!silent) {
+    win.show()
+    win.focus()
+  }
+  if (!win.webContents.isLoading()) {
+    pendingLassoHandoff = null
+    win.webContents.send(IPC.CAPTURE_HANDOFF, handoff)
+  }
+}
 
 function createCaptureWindow(): void {
   const win = new BrowserWindow({
@@ -1948,6 +1990,26 @@ function trayMenu(): Electron.Menu {
     ...trayUpdateLine(),
     { type: 'separator' },
     { label: 'Open Beacon', click: showWindow, accelerator: SUMMON_ACCELERATOR },
+    ...(skillRecorder?.isRecording()
+      ? ([
+          {
+            label: '● Stop Skill Recording',
+            click: () => {
+              void skillRecorder?.stop()
+            }
+          }
+        ] as Electron.MenuItemConstructorOptions[])
+      : ([
+          {
+            label: 'Screen Lasso',
+            click: () => {
+              void lassoController?.start()
+            },
+            ...(lassoController?.getPrefs().prefs.accelerator
+              ? { accelerator: lassoController.getPrefs().prefs.accelerator }
+              : {})
+          }
+        ] as Electron.MenuItemConstructorOptions[])),
     {
       label: 'Settings…',
       click: () => {
@@ -1978,6 +2040,117 @@ function buildTrayIcon(attention = false): Electron.NativeImage {
   icon.addRepresentation({ scaleFactor: 2, buffer: Buffer.from(b32, 'base64') })
   if (mac) icon.setTemplateImage(true)
   return icon
+}
+
+function buildLassoTrayIcon(recording = false): Electron.NativeImage {
+  const mac = process.platform === 'darwin'
+  const [b16, b32] = recording
+    ? [LASSO_TRAY_REC_16, LASSO_TRAY_REC_32]
+    : mac
+      ? [LASSO_TRAY_TEMPLATE_16, LASSO_TRAY_TEMPLATE_32]
+      : [LASSO_TRAY_COLOR_16, LASSO_TRAY_COLOR_32]
+  const icon = nativeImage.createFromBuffer(Buffer.from(b16, 'base64'))
+  icon.addRepresentation({ scaleFactor: 2, buffer: Buffer.from(b32, 'base64') })
+  // Only use macOS template tinting when idle; when recording keep the sanguine red center dot visible.
+  if (mac && !recording) icon.setTemplateImage(true)
+  return icon
+}
+
+function lassoTrayMenu(): Electron.Menu {
+  const recording = skillRecorder?.isRecording() === true
+  const accel = lassoController?.getPrefs().prefs.accelerator ?? ''
+  return Menu.buildFromTemplate([
+    recording
+      ? {
+          label: 'Stop Skill Recording',
+          click: () => {
+            void skillRecorder?.stop()
+          }
+        }
+      : {
+          label: 'Screen Lasso (Window / Box)',
+          click: () => {
+            void lassoController?.start()
+          },
+          ...(accel ? { accelerator: accel } : {})
+        },
+    {
+      label: 'Record Skill Region…',
+      enabled: !recording,
+      click: () => {
+        void lassoController?.start({ mode: 'record' })
+      }
+    },
+    {
+      label: 'Box-to-Act (Computer Use)…',
+      enabled: !recording,
+      click: () => {
+        void lassoController?.start({ mode: 'act' })
+      }
+    },
+    { type: 'separator' },
+    {
+      label: 'Lasso Settings & Micro-Soul Deck…',
+      click: () => {
+        showWindow()
+        mainWindow?.webContents.send(IPC.OPEN_SETTINGS, 'lasso')
+      }
+    },
+    {
+      label: process.platform === 'darwin' ? 'Unpin from Menu Bar' : 'Unpin from Top Bar',
+      click: () => {
+        lassoController?.setPinTrayIcon(false)
+      }
+    }
+  ])
+}
+
+/** Pin or unpin the dedicated 1-click Screen Lasso icon in the macOS menu bar / Linux top bar. */
+function syncLassoTray(): void {
+  const pinned = lassoController?.getPrefs().prefs.pinTrayIcon === true
+  if (!pinned) {
+    if (lassoTray && !lassoTray.isDestroyed()) lassoTray.destroy()
+    lassoTray = null
+    lassoTrayRecording = false
+    return
+  }
+  const recording = skillRecorder?.isRecording() === true
+  const tooltip = recording
+    ? 'Beacon Screen Lasso — Recording skill (click to stop)'
+    : 'Beacon Screen Lasso — Click to capture window, box, or Micro-Soul action'
+  if (!lassoTray || lassoTray.isDestroyed()) {
+    try {
+      lassoTray = new Tray(buildLassoTrayIcon(recording))
+      lassoTrayRecording = recording
+      lassoTray.setToolTip(tooltip)
+      if (process.platform === 'darwin') {
+        // macOS: left-click triggers Screen Lasso immediately (1-click replacement for screenshot tools);
+        // right-click opens mode & settings menu.
+        lassoTray.on('click', () => {
+          void lassoController?.start()
+        })
+        lassoTray.on('right-click', () => lassoTray?.popUpContextMenu(lassoTrayMenu()))
+      } else {
+        // Linux (Waybar / StatusNotifier / GNOME / KDE) & Windows: attach persistent menu so
+        // AppIndicator panels show 1-click actions, while tray-click platforms also fire start().
+        lassoTray.setContextMenu(lassoTrayMenu())
+        lassoTray.on('click', () => {
+          void lassoController?.start()
+        })
+      }
+    } catch (err) {
+      console.error('[lasso-tray] creation failed (no display?):', (err as Error).message)
+    }
+    return
+  }
+  lassoTray.setToolTip(tooltip)
+  if (recording !== lassoTrayRecording) {
+    lassoTray.setImage(buildLassoTrayIcon(recording))
+    lassoTrayRecording = recording
+  }
+  if (process.platform !== 'darwin') {
+    lassoTray.setContextMenu(lassoTrayMenu())
+  }
 }
 
 function createTray(): void {
@@ -2738,8 +2911,132 @@ app.whenReady().then(() => {
     if (typeof sessionId === 'string' && sessionId) showSession(sessionId)
     else showWindow()
   })
+  handleFromShell(IPC.CAPTURE_PENDING_HANDOFF, (e) => {
+    if (!fromCaptureWindow(e.sender)) return null
+    const h = pendingLassoHandoff
+    pendingLassoHandoff = null
+    return h
+  })
+
+  const resolveActiveModelDestination = async (): Promise<LassoDestination> => {
+    if (!connection) return classifyLassoDestination(null)
+    try {
+      const res = (await connection.getDaemon('/api/model')) as {
+        running?: { provider?: unknown; model?: unknown; kind?: unknown }
+      } | null
+      if (res?.running && typeof res.running === 'object') {
+        return classifyLassoDestination(res.running)
+      }
+    } catch {
+      // Older daemons (< #737) may not expose /api/model; fall back to /api/status.
+    }
+    try {
+      const st = (await connection.getDaemon('/api/status')) as {
+        provider?: unknown
+        model?: unknown
+        kind?: unknown
+      } | null
+      if (st && typeof st === 'object') {
+        return classifyLassoDestination(st)
+      }
+    } catch {
+      // Fail closed when active model cannot be verified.
+    }
+    return classifyLassoDestination(null)
+  }
+
+  const checkVideoHostedGuard = async (): Promise<{ allowed: boolean; error?: string }> => {
+    const allowHosted = lassoController?.getPrefs().prefs.allowHostedCaptures === true
+    let dest: LassoDestination | null = null
+    if (connection) {
+      try {
+        const cfg = (await connection.getDaemon('/api/config')) as {
+          learning?: { video_ingest?: { vision_model?: { provider?: unknown; model?: unknown; kind?: unknown } } }
+        } | null
+        const vm = cfg?.learning?.video_ingest?.vision_model
+        if (vm && typeof vm === 'object' && (vm.provider || vm.model)) {
+          dest = classifyLassoDestination(vm)
+        }
+      } catch {
+        // Fall through to active model check (which itself fails closed).
+      }
+    }
+    const resolved = dest ?? (await resolveActiveModelDestination())
+    const blocked = lassoHostedBlockedReason(resolved, allowHosted)
+    return blocked ? { allowed: false, error: blocked } : { allowed: true }
+  }
+
+  skillRecorder = registerSkillRecordHandlers({
+    writeDaemon: async (path, body) => {
+      const conn = connection
+      if (!conn) throw new Error('Beacon is not connected to Prometheus.')
+      return conn.writeDaemon(path, body, 'POST')
+    },
+    uploadDaemonVideo: async (bytes, filename, mimeType) => {
+      const conn = connection
+      if (!conn) throw new Error('Beacon is not connected to Prometheus.')
+      return conn.uploadVideoIngest(bytes, filename, mimeType)
+    },
+    isLocalDaemon: () => {
+      const base = connection?.getApiBase()
+      return base ? isLoopbackApiBase(base) : true
+    },
+    getRecordPrefs: () => {
+      const p = lassoController?.getPrefs().prefs
+      return {
+        recordMicAudio: p?.recordMicAudio === true,
+        revealRecordingOnStop: p?.revealRecordingOnStop !== false
+      }
+    },
+    checkVideoHostedGuard,
+    broadcast,
+    onStateChanged: () => {
+      updateTray()
+      syncLassoTray()
+    },
+    openMainWindow: showWindow
+  })
+
+  lassoController = registerLassoHandlers({
+    getSetting: (key) => {
+      const raw = repo?.getSetting(key)
+      if (!raw) return null
+      try {
+        return JSON.parse(raw)
+      } catch {
+        return null
+      }
+    },
+    setSetting: (key, value) => {
+      repo?.setSetting(key, JSON.stringify(value))
+    },
+    hideTransientWindows: () => {
+      if (hudWindow && !hudWindow.isDestroyed() && hudWindow.isVisible()) hudWindow.hide()
+      if (captureWindow && !captureWindow.isDestroyed() && captureWindow.isVisible()) captureWindow.hide()
+    },
+    deliverToQuickCapture: deliverLassoToQuickCapture,
+    openSettingsAtLasso: () => {
+      showWindow()
+      mainWindow?.webContents.send(IPC.OPEN_SETTINGS, 'lasso')
+    },
+    openSession: (sessionId?: string) => {
+      if (sessionId) showSession(sessionId)
+      else showWindow()
+    },
+    startSkillRecording: (displayBounds, rect) =>
+      skillRecorder?.startRegion(displayBounds, rect) ?? Promise.resolve({ ok: false, error: 'skill recorder unavailable' }),
+    isRecordingSkill: () => skillRecorder?.isRecording() === true,
+    stopSkillRecording: () =>
+      skillRecorder?.stop() ?? Promise.resolve({ ok: false, error: 'skill recorder unavailable' }),
+    onPrefsChanged: () => {
+      updateTray()
+      syncLassoTray()
+    },
+    getActiveDestination: resolveActiveModelDestination
+  })
 
   createTray()
+  syncLassoTray()
   buildAppMenu()
 
   // Auto-update: gated on app.isPackaged inside; dev builds report 'disabled'. Broadcasts every
@@ -2884,6 +3181,7 @@ app.whenReady().then(() => {
   } catch (err) {
     console.warn('[main] quick-capture registration failed:', (err as Error).message)
   }
+  lassoController?.refreshShortcut()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -2901,6 +3199,12 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   isQuitting = true
+  skillRecorder?.dispose()
+  lassoController?.dispose()
+  if (lassoTray && !lassoTray.isDestroyed()) {
+    lassoTray.destroy()
+    lassoTray = null
+  }
   streamBatcher.dispose() // frames still buffered go to the windows before they close
   // Terminal pane: the ptys live in main and outlive windows, so quit is the one place they die.
   const shells = killAllTerminals()

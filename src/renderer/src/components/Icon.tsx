@@ -55,6 +55,7 @@ export type IconName =
   | 'panel'
   | 'wrench'
   | 'bot'
+  | 'lasso'
 
 const PATHS: Record<IconName, ReactNode> = {
   // Git (session list and header). Three shapes, so the state is never told by colour alone:
@@ -360,6 +361,16 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M20 14h2" />
       <path d="M15 13v2" />
       <path d="M9 13v2" />
+    </>
+  ),
+  lasso: (
+    <>
+      <path d="M4 8V5a1 1 0 0 1 1-1h3" />
+      <path d="M16 4h3a1 1 0 0 1 1 1v3" />
+      <path d="M20 16v3a1 1 0 0 1-1 1h-3" />
+      <path d="M8 20H5a1 1 0 0 1-1-1v-3" />
+      <path d="M10 12h4" />
+      <path d="M12 10v4" />
     </>
   )
 }

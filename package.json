@@ -33,6 +33,8 @@
     "smoke:os-entry": "ELECTRON_RUN_AS_NODE=1 electron out/main/os-entry-smoke.js",
     "smoke:saved-prompts": "ELECTRON_RUN_AS_NODE=1 electron out/main/saved-prompts-smoke.js",
     "smoke:quick-capture": "ELECTRON_RUN_AS_NODE=1 electron out/main/quick-capture-smoke.js",
+    "smoke:lasso": "ELECTRON_RUN_AS_NODE=1 electron out/main/lasso-smoke.js",
+    "smoke:skill-record": "ELECTRON_RUN_AS_NODE=1 electron out/main/skill-record-smoke.js",
     "smoke:ui-mode": "ELECTRON_RUN_AS_NODE=1 electron out/main/ui-mode-smoke.js",
     "smoke:at-references": "ELECTRON_RUN_AS_NODE=1 electron out/main/at-references-smoke.js",
     "smoke:parts": "ELECTRON_RUN_AS_NODE=1 electron out/main/parts-smoke.js",

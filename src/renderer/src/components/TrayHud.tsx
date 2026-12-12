@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ApprovalRequest, ConnectionStatus } from '@shared/ipc'
+import { formatRecordElapsed, idleSkillRecordState, type SkillRecordState } from '@shared/skill-record'
 import { fmtUptime, type AgentStatusDTO } from '@shared/daemon-api'
 import { eventRowTs, type EventRow } from '@shared/gateway-events'
 
@@ -35,6 +36,8 @@ export function TrayHud() {
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([])
   const [outboxFailed, setOutboxFailed] = useState(0)
   const [lastEvent, setLastEvent] = useState<{ label: string; ts: number } | null>(null)
+  const [recState, setRecState] = useState<SkillRecordState>(idleSkillRecordState)
+  const [nowMs, setNowMs] = useState(() => Date.now())
 
   useEffect(() => {
     const b = window.beacon
@@ -57,6 +60,8 @@ export function TrayHud() {
         .catch(() => undefined)
     }
     load()
+    void b.skillRecord.state().then(setRecState).catch(() => undefined)
+    const offRec = b.skillRecord.onChanged(setRecState)
     const iv = setInterval(load, POLL_MS)
     const offStatus = b.connection.onStatus(setConn)
     const onKey = (e: KeyboardEvent): void => {
@@ -69,9 +74,16 @@ export function TrayHud() {
     return () => {
       clearInterval(iv)
       offStatus()
+      offRec()
       window.removeEventListener('keydown', onKey)
     }
   }, [])
+
+  useEffect(() => {
+    if (recState.status !== 'recording') return
+    const iv = setInterval(() => setNowMs(Date.now()), 1000)
+    return () => clearInterval(iv)
+  }, [recState.status])
 
   const needs = approvals.length + (outboxFailed > 0 ? 1 : 0)
 
@@ -121,22 +133,59 @@ export function TrayHud() {
         {lastEvent ? `last: ${lastEvent.label} · ${rel(lastEvent.ts)}` : 'no recent signals'}
       </div>
 
-      <button
-        style={{
-          marginTop: 'auto',
-          font: 'inherit',
-          fontSize: 13,
-          padding: '8px 12px',
-          borderRadius: 'var(--r-2)',
-          border: '1px solid var(--c-line)',
-          background: 'var(--c-inset)',
-          color: 'var(--c-text)',
-          cursor: 'pointer'
-        }}
-        onClick={() => window.beacon?.capture.openMain('')}
-      >
-        Open Beacon
-      </button>
+      <div style={{ marginTop: 'auto', display: 'flex', gap: 8 }}>
+        {recState.status === 'recording' ? (
+          <button
+            style={{
+              flex: 1,
+              font: 'inherit',
+              fontSize: 12,
+              padding: '8px 10px',
+              borderRadius: 'var(--r-2)',
+              border: '1px solid var(--c-err)',
+              background: 'var(--c-err)',
+              color: 'var(--on-sang)',
+              cursor: 'pointer'
+            }}
+            onClick={() => void window.beacon?.skillRecord.stop()}
+          >
+            Stop Rec ({formatRecordElapsed(recState.startedAt ?? nowMs, nowMs)})
+          </button>
+        ) : (
+          <button
+            style={{
+              flex: 1,
+              font: 'inherit',
+              fontSize: 12,
+              padding: '8px 10px',
+              borderRadius: 'var(--r-2)',
+              border: '1px solid var(--sang)',
+              background: 'var(--sang)',
+              color: 'var(--on-sang)',
+              cursor: 'pointer'
+            }}
+            onClick={() => void window.beacon?.lasso.start()}
+          >
+            Screen Lasso
+          </button>
+        )}
+        <button
+          style={{
+            flex: 1,
+            font: 'inherit',
+            fontSize: 12,
+            padding: '8px 10px',
+            borderRadius: 'var(--r-2)',
+            border: '1px solid var(--c-line)',
+            background: 'var(--c-inset)',
+            color: 'var(--c-text)',
+            cursor: 'pointer'
+          }}
+          onClick={() => window.beacon?.capture.openMain('')}
+        >
+          Open Beacon
+        </button>
+      </div>
     </div>
   )
 }

@@ -10,6 +10,7 @@ import type { EventRow } from '@shared/gateway-events'
 import { isAllowedDaemonPath, refusalCode } from '@shared/daemon-api'
 import { rawToApproval, type RawApprovalPush } from '@shared/approval-push'
 import { doorRefusal, type BindingWire, type DoorOutcome } from '@shared/computer-door'
+import { SKILL_RECORD_UPLOAD_MAX_BYTES } from '@shared/skill-record'
 import { extractText } from './text'
 
 // Client-side ceiling for one artifact download (the daemon's own cap is 1 GiB).
@@ -632,6 +633,33 @@ export class RestClient {
       throw new Error(`HTTP ${res.status}: ${opts.method ?? 'GET'} ${path}${body ? ` — ${body}` : ''}`)
     }
     return res
+  }
+
+  /** POST /api/learning/video-ingest/upload — multipart upload of a local screen recording to a
+   *  remote Prometheus host (owner-only). Carries the daemon bearer token with redirect refusal. */
+  async uploadVideoIngest(bytes: Uint8Array, filename: string, mimeType = 'video/quicktime', timeoutMs = 120_000): Promise<unknown> {
+    if (bytes.byteLength > SKILL_RECORD_UPLOAD_MAX_BYTES) {
+      throw new Error(
+        `Video file is too large to upload (${(bytes.byteLength / (1024 * 1024)).toFixed(1)} MiB; max ${Math.round(SKILL_RECORD_UPLOAD_MAX_BYTES / (1024 * 1024))} MiB).`
+      )
+    }
+    const form = new FormData()
+    const part: Uint8Array<ArrayBuffer> =
+      bytes.buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+        ? (bytes as Uint8Array<ArrayBuffer>)
+        : bytes.slice()
+    form.append('file', new Blob([part], { type: mimeType }), filename)
+    const res = await this.send(`${this.apiBase}/api/learning/video-ingest/upload`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: form,
+      signal: AbortSignal.timeout(timeoutMs)
+    })
+    if (!res.ok) {
+      const body = await safeText(res)
+      throw new Error(`HTTP ${res.status}: POST /api/learning/video-ingest/upload${body ? ` — ${body}` : ''}`)
+    }
+    return readJsonCapped(res)
   }
 
   /** GET /api/pair/requests: who is waiting for this Prometheus's owner to say yes. Owner only; a device that was itself approved is told 403. */
