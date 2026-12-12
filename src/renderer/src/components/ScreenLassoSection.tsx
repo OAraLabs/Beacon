@@ -343,6 +343,24 @@ export function ScreenLassoSection() {
           />
           Notify when copied
         </label>
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--c-text)' }}>
+          <input
+            type="checkbox"
+            checked={prefs.recordMicAudio}
+            disabled={saving}
+            onChange={(e) => void persist({ ...prefs, recordMicAudio: e.target.checked })}
+          />
+          Record mic narration with SkillForge (macOS)
+        </label>
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--c-text)' }}>
+          <input
+            type="checkbox"
+            checked={prefs.revealRecordingOnStop}
+            disabled={saving}
+            onChange={(e) => void persist({ ...prefs, revealRecordingOnStop: e.target.checked })}
+          />
+          Reveal saved recording in Finder when done
+        </label>
       </div>
 
       {/* Starter Micro-Soul Templates */}

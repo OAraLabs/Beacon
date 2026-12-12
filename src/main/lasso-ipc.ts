@@ -212,6 +212,8 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
         defaultDelivery: prefs.defaultDelivery,
         notifyOnCopy: prefs.notifyOnCopy,
         pinTrayIcon: prefs.pinTrayIcon,
+        recordMicAudio: prefs.recordMicAudio,
+        revealRecordingOnStop: prefs.revealRecordingOnStop,
         presets: prefs.presets.map((p) => ({ ...p, ...(p.soul ? { soul: { ...p.soul } } : {}) }))
       },
       shortcutRegistered: prefs.accelerator.length > 0 && registeredAccel === prefs.accelerator

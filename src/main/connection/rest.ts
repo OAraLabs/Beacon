@@ -611,6 +611,24 @@ export class RestClient {
     return res
   }
 
+  /** POST /api/learning/video-ingest/upload — multipart upload of a local screen recording to a
+   *  remote Prometheus host (owner-only). Carries the daemon bearer token with redirect refusal. */
+  async uploadVideoIngest(bytes: Uint8Array, filename: string, mimeType = 'video/quicktime', timeoutMs = 120_000): Promise<unknown> {
+    const form = new FormData()
+    form.append('file', new Blob([new Uint8Array(bytes)], { type: mimeType }), filename)
+    const res = await this.send(`${this.apiBase}/api/learning/video-ingest/upload`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: form,
+      signal: AbortSignal.timeout(timeoutMs)
+    })
+    if (!res.ok) {
+      const body = await safeText(res)
+      throw new Error(`HTTP ${res.status}: POST /api/learning/video-ingest/upload${body ? ` — ${body}` : ''}`)
+    }
+    return readJsonCapped(res)
+  }
+
   /** GET /api/pair/requests: who is waiting for this Prometheus's owner to say yes. Owner only; a device that was itself approved is told 403. */
   async listPairRequests(): Promise<PairListReply> {
     const res = await this.send(`${this.apiBase}/api/pair/requests`, { headers: this.headers(), signal: AbortSignal.timeout(8_000) })

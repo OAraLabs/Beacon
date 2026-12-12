@@ -188,6 +188,7 @@ export function SkillsPanel() {
   const [seen, setSeen] = useState(false)
   const [recOpen, setRecOpen] = useState(false)
   const [recState, setRecState] = useState<SkillRecordState>(idleSkillRecordState)
+  const [recordMicAudio, setRecordMicAudio] = useState(false)
   const [urlInput, setUrlInput] = useState('')
   const [nowMs, setNowMs] = useState(() => Date.now())
   const { open: openPreview } = usePreview()
@@ -275,8 +276,37 @@ export function SkillsPanel() {
     const b = window.beacon
     if (!b) return
     void b.skillRecord.state().then(setRecState).catch(() => undefined)
+    void b.lasso
+      .getPrefs()
+      .then((snap) => {
+        if (mountedRef.current) setRecordMicAudio(Boolean(snap.prefs.recordMicAudio))
+      })
+      .catch(() => undefined)
     return b.skillRecord.onChanged(setRecState)
   }, [])
+
+  useEffect(() => {
+    if (recState.status === 'queued') {
+      poll()
+    }
+    if (recState.draftId) {
+      poll()
+      setSection('drafts')
+    }
+  }, [recState.status, recState.draftId, poll])
+
+  const toggleRecordMicAudio = async (checked: boolean): Promise<void> => {
+    setRecordMicAudio(checked)
+    const b = window.beacon
+    if (!b) return
+    try {
+      const snap = await b.lasso.getPrefs()
+      const next = await b.lasso.setPrefs({ ...snap.prefs, recordMicAudio: checked })
+      if (mountedRef.current) setRecordMicAudio(Boolean(next.prefs.recordMicAudio))
+    } catch {
+      // ignore
+    }
+  }
 
   useEffect(() => {
     if (recState.status !== 'recording') return
@@ -374,6 +404,26 @@ export function SkillsPanel() {
               >
                 Recordings folder
               </button>
+              <label
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  fontSize: 12,
+                  color: 'var(--c-text-dim)',
+                  cursor: recBusy ? 'not-allowed' : 'pointer',
+                  whiteSpace: 'nowrap'
+                }}
+                title="Record voice narration alongside the screen clip (macOS)"
+              >
+                <input
+                  type="checkbox"
+                  checked={recordMicAudio}
+                  disabled={recBusy}
+                  onChange={(e) => void toggleRecordMicAudio(e.target.checked)}
+                />
+                Mic narration
+              </label>
               <input
                 type="url"
                 style={urlInputStyle(recBusy)}

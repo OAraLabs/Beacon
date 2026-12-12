@@ -3,8 +3,8 @@
 
 import type { LassoBounds, LassoRect } from './lasso'
 
-export const SKILL_RECORD_MAX_AGE_MS = 24 * 60 * 60 * 1000
-export const RECORD_PILL_W = 296
+export const SKILL_RECORD_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
+export const RECORD_PILL_W = 312
 export const RECORD_PILL_H = 44
 export const SKILL_RECORD_COUNTDOWN_START = 3
 export const SKILL_RECORD_COUNTDOWN_STEP_MS = 750
@@ -23,6 +23,9 @@ export interface SkillRecordState {
   region?: LassoRect
   detail?: string
   source?: string
+  withAudio?: boolean
+  draftId?: string
+  draftTitle?: string
 }
 
 export type SkillRecordActionResult =
@@ -34,12 +37,64 @@ export function idleSkillRecordState(): SkillRecordState {
 }
 
 /** Build exact argv for macOS `/usr/sbin/screencapture` (never through a shell). */
-export function buildScreencaptureRegionArgs(displayBounds: LassoBounds, selection: LassoRect, outPath: string): string[] {
+export function buildScreencaptureRegionArgs(
+  displayBounds: LassoBounds,
+  selection: LassoRect,
+  outPath: string,
+  opts?: { audio?: boolean }
+): string[] {
   const x = Math.round(displayBounds.x + selection.x)
   const y = Math.round(displayBounds.y + selection.y)
   const w = Math.max(16, Math.round(selection.width))
   const h = Math.max(16, Math.round(selection.height))
-  return ['-v', '-x', '-R', `${x},${y},${w},${h}`, outPath]
+  return opts?.audio ? ['-v', '-g', '-x', '-R', `${x},${y},${w},${h}`, outPath] : ['-v', '-x', '-R', `${x},${y},${w},${h}`, outPath]
+}
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
+
+/** True when Beacon's connected Prometheus API runs on this same machine (shares local disk). */
+export function isLoopbackApiBase(apiBase: string): boolean {
+  try {
+    const u = new URL(apiBase)
+    return LOOPBACK_HOSTS.has(u.hostname.toLowerCase())
+  } catch {
+    return false
+  }
+}
+
+export interface SkillRecordDaemonSignal {
+  kind: 'skill_draft_created' | 'video_ingest_failed'
+  title?: string
+  detail?: string
+  draftId?: string
+  source?: string
+}
+
+/** Decode Prometheus WS frames (direct or wrapped in sentinel_signal) for video-ingest completion. */
+export function extractSkillRecordSignal(ev: { type?: string; payload?: unknown }): SkillRecordDaemonSignal | null {
+  if (!ev || typeof ev !== 'object') return null
+  let kind = typeof ev.type === 'string' ? ev.type : ''
+  let payload = ev.payload && typeof ev.payload === 'object' ? (ev.payload as Record<string, unknown>) : null
+  if (kind === 'sentinel_signal' && payload && typeof payload.kind === 'string') {
+    kind = payload.kind
+    payload = payload.payload && typeof payload.payload === 'object' ? (payload.payload as Record<string, unknown>) : payload
+  }
+  if (kind !== 'skill_draft_created' && kind !== 'video_ingest_failed') return null
+  const rawDetail =
+    typeof payload?.detail === 'string' && payload.detail.trim()
+      ? payload.detail.trim()
+      : typeof payload?.error === 'string' && payload.error.trim()
+        ? payload.error.trim()
+        : typeof payload?.summary === 'string' && payload.summary.trim()
+          ? payload.summary.trim()
+          : undefined
+  return {
+    kind,
+    title: typeof payload?.title === 'string' ? payload.title.trim() : undefined,
+    detail: rawDetail,
+    draftId: typeof payload?.draft_id === 'string' ? payload.draft_id.trim() : undefined,
+    source: typeof payload?.source === 'string' ? payload.source.trim() : undefined
+  }
 }
 
 export function skillRecordingFilename(epochMs: number): string {

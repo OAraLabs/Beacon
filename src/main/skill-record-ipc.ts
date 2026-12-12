@@ -1,6 +1,6 @@
 import { BrowserWindow, Notification, dialog, screen, shell } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { chmod, mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join, resolve as resolvePath } from 'node:path'
 import { IPC } from '@shared/ipc'
@@ -13,6 +13,7 @@ import {
   RECORD_PILL_W,
   SKILL_RECORD_MAX_AGE_MS,
   buildScreencaptureRegionArgs,
+  extractSkillRecordSignal,
   formatIngestStatusMessage,
   idleSkillRecordState,
   placeRecordPillOutside,
@@ -28,11 +29,17 @@ import { adoptShellWindow, handleFromShell, loadShellPage, shellPreload } from '
 export interface SkillRecordDeps {
   /** Submit a JSON write to the connected Prometheus daemon (/api/learning/video-ingest). */
   writeDaemon: (path: string, body: unknown) => Promise<unknown>
+  /** Multipart upload a local video recording to a remote Prometheus daemon (/api/learning/video-ingest/upload). */
+  uploadDaemonVideo?: (bytes: Uint8Array, filename: string, mimeType?: string) => Promise<unknown>
+  /** True when the connected Prometheus daemon runs on this same machine (shares local filesystem). */
+  isLocalDaemon?: () => boolean
+  /** Read current Lasso recording preferences (mic narration & reveal-on-stop). */
+  getRecordPrefs?: () => { recordMicAudio: boolean; revealRecordingOnStop: boolean }
   /** Broadcast state updates to every open Beacon window. */
   broadcast: (channel: string, payload: unknown) => void
   /** Refresh tray menu / badge when recording starts or stops. */
   onStateChanged?: (state: SkillRecordState) => void
-  /** Bring Beacon main window forward when clicking a "Recording queued" notification. */
+  /** Bring Beacon main window forward when clicking a "Recording queued" / "Draft ready" notification. */
   openMainWindow?: () => void
 }
 
@@ -42,6 +49,7 @@ export interface SkillRecorder {
   startRegion: (displayBounds: LassoBounds, rect: LassoRect) => Promise<SkillRecordActionResult>
   stop: () => Promise<SkillRecordActionResult>
   cancel: () => Promise<SkillRecordActionResult>
+  onDaemonSignal: (ev: { type?: string; payload?: unknown }) => void
   dispose: () => void
 }
 
@@ -171,11 +179,33 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
     deps.onStateChanged?.(next)
   }
 
-  async function submitToPrometheus(source: string, savedLocalFile?: string): Promise<SkillRecordActionResult> {
-    emit({ status: 'submitting', source, detail: 'Sending recording to Prometheus…' })
-    const fileLabel = savedLocalFile ? basename(savedLocalFile) : basename(source)
+  function mimeForVideoPath(filePath: string): string {
+    const lower = filePath.toLowerCase()
+    if (lower.endsWith('.mp4') || lower.endsWith('.m4v')) return 'video/mp4'
+    if (lower.endsWith('.webm')) return 'video/webm'
+    if (lower.endsWith('.mkv')) return 'video/x-matroska'
+    return 'video/quicktime'
+  }
+
+  async function submitToPrometheus(
+    source: string,
+    opts?: { savedLocalFile?: string; isLocalFile?: boolean }
+  ): Promise<SkillRecordActionResult> {
+    const isRemoteUpload =
+      opts?.isLocalFile === true &&
+      deps.isLocalDaemon?.() === false &&
+      typeof deps.uploadDaemonVideo === 'function'
+
+    emit({
+      status: 'submitting',
+      source,
+      detail: isRemoteUpload ? 'Uploading recording to remote Prometheus…' : 'Sending recording to Prometheus…'
+    })
+    const fileLabel = opts?.savedLocalFile ? basename(opts.savedLocalFile) : basename(source)
     try {
-      const resp = await deps.writeDaemon('/api/learning/video-ingest', { source })
+      const resp = isRemoteUpload
+        ? await deps.uploadDaemonVideo!(await readFile(source), basename(source), mimeForVideoPath(source))
+        : await deps.writeDaemon('/api/learning/video-ingest', { source })
       const msg = formatIngestStatusMessage(resp)
       emit({ status: 'queued', source, detail: msg })
       showRecordNotice('Skill recording saved & queued', `${fileLabel} · ${msg}`, () => deps.openMainWindow?.())
@@ -184,11 +214,14 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
       const rawMsg = err instanceof Error ? err.message : String(err)
       const detail = rawMsg.includes('503')
         ? 'Saved locally, but Prometheus video ingestion is disabled or missing a vision model (learning.video_ingest).'
-        : rawMsg
+        : isRemoteUpload && rawMsg.includes('404')
+          ? 'Saved locally, but the connected remote Prometheus does not yet expose /api/learning/video-ingest/upload.'
+          : rawMsg
       emit({ status: 'error', source, detail })
-      if (savedLocalFile) {
+      if (opts?.savedLocalFile) {
+        const localCopy = opts.savedLocalFile
         showRecordNotice('Recording saved to folder', `${fileLabel} · ${detail}`, () => {
-          shell.showItemInFolder(savedLocalFile)
+          shell.showItemInFolder(localCopy)
         })
       }
       return { ok: false, error: detail, state }
@@ -209,7 +242,8 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
       const dir = await ensurePrivateRecordingsDir()
       void pruneOldRecordings(Date.now())
       const outPath = join(dir, skillRecordingFilename(Date.now()))
-      const argv = buildScreencaptureRegionArgs(displayBounds, rect, outPath)
+      const withAudio = deps.getRecordPrefs?.().recordMicAudio === true
+      const argv = buildScreencaptureRegionArgs(displayBounds, rect, outPath, { audio: withAudio })
       const proc = spawn('/usr/sbin/screencapture', argv, { stdio: 'ignore' })
       child = proc
       activeFilePath = outPath
@@ -241,7 +275,8 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
         startedAt: Date.now(),
         region: { ...rect },
         source: outPath,
-        detail: 'Recording selected area…'
+        withAudio,
+        detail: withAudio ? 'Recording selected area + mic narration…' : 'Recording selected area…'
       })
       openPillWindow(displayBounds, rect)
       return { ok: true, state }
@@ -300,9 +335,11 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
     }
     await chmod(filePath, 0o600).catch(() => undefined)
     lastSavedFilePath = filePath
-    // Immediately reveal the saved .mov artifact in Finder / file manager so the user sees it right away.
-    shell.showItemInFolder(filePath)
-    return submitToPrometheus(filePath, filePath)
+    // Reveal the saved .mov artifact in Finder / file manager when enabled (default on).
+    if (deps.getRecordPrefs?.().revealRecordingOnStop !== false) {
+      shell.showItemInFolder(filePath)
+    }
+    return submitToPrometheus(filePath, { savedLocalFile: filePath, isLocalFile: true })
   }
 
   async function cancel(): Promise<SkillRecordActionResult> {
@@ -340,7 +377,7 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
       emit({ status: 'error', detail: valid.error })
       return { ok: false, error: valid.error, state }
     }
-    return submitToPrometheus(valid.source)
+    return submitToPrometheus(valid.source, { isLocalFile: valid.kind === 'file' })
   }
 
   async function ingestUrl(rawUrl: unknown): Promise<SkillRecordActionResult> {
@@ -350,7 +387,7 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
       emit({ status: 'error', detail: error })
       return { ok: false, error, state }
     }
-    return submitToPrometheus(valid.source)
+    return submitToPrometheus(valid.source, { isLocalFile: false })
   }
 
   async function openFolder(): Promise<{ ok: boolean; error?: string }> {
@@ -382,12 +419,39 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
   handleFromShell(IPC.SKILL_RECORD_OPEN_FOLDER, async () => openFolder())
   handleFromShell(IPC.SKILL_RECORD_REVEAL, async (_e, filePath?: unknown) => revealRecording(filePath))
 
+  function onDaemonSignal(ev: { type?: string; payload?: unknown }): void {
+    const sig = extractSkillRecordSignal(ev)
+    if (!sig) return
+    if (sig.kind === 'skill_draft_created') {
+      const title = sig.title || 'New recorded skill'
+      emit({
+        ...state,
+        status: 'queued',
+        draftId: sig.draftId,
+        draftTitle: title,
+        detail: `Skill draft ready: ${title} — review & accept in Skills.`
+      })
+      showRecordNotice('Skill draft ready', `${title} — click to review & install in Beacon → Skills`, () =>
+        deps.openMainWindow?.()
+      )
+    } else if (sig.kind === 'video_ingest_failed') {
+      const detail = sig.detail || 'Video ingestion did not produce a skill draft.'
+      emit({
+        ...state,
+        status: 'error',
+        detail: `Video-to-skill failed: ${detail}`
+      })
+      showRecordNotice('Video-to-skill did not finish', detail, () => deps.openMainWindow?.())
+    }
+  }
+
   return {
     getState: () => state,
     isRecording: () => child !== null && state.status === 'recording',
     startRegion,
     stop,
     cancel,
+    onDaemonSignal,
     dispose: () => {
       closePillWindow()
       if (child) {

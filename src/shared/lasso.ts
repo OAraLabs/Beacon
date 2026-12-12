@@ -125,6 +125,10 @@ export interface LassoPrefs {
   notifyOnCopy: boolean
   /** Pin a dedicated 1-click Screen Lasso icon in the OS top menu bar / system tray (macOS & Linux). */
   pinTrayIcon: boolean
+  /** Capture default microphone narration when recording a skill region (macOS screencapture -g). */
+  recordMicAudio: boolean
+  /** Reveal the saved .mov file in Finder / file manager when a skill recording stops. */
+  revealRecordingOnStop: boolean
   presets: LassoPreset[]
 }
 
@@ -369,6 +373,8 @@ export function defaultLassoPrefs(): LassoPrefs {
     defaultDelivery: 'silent-copy',
     notifyOnCopy: true,
     pinTrayIcon: true,
+    recordMicAudio: false,
+    revealRecordingOnStop: true,
     presets: DEFAULT_LASSO_PRESETS.map(clonePreset)
   }
 }
@@ -460,6 +466,8 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
     : 'silent-copy'
   const notifyOnCopy = obj.notifyOnCopy !== false
   const pinTrayIcon = obj.pinTrayIcon !== false
+  const recordMicAudio = obj.recordMicAudio === true
+  const revealRecordingOnStop = obj.revealRecordingOnStop !== false
 
   if (!Array.isArray(obj.presets) || obj.presets.length === 0) {
     return {
@@ -468,6 +476,8 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
       defaultDelivery,
       notifyOnCopy,
       pinTrayIcon,
+      recordMicAudio,
+      revealRecordingOnStop,
       presets: DEFAULT_LASSO_PRESETS.map(clonePreset)
     }
   }
@@ -512,10 +522,21 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
       defaultDelivery,
       notifyOnCopy,
       pinTrayIcon,
+      recordMicAudio,
+      revealRecordingOnStop,
       presets: DEFAULT_LASSO_PRESETS.map(clonePreset)
     }
   }
-  return { accelerator, windowHighlight, defaultDelivery, notifyOnCopy, pinTrayIcon, presets: cleaned }
+  return {
+    accelerator,
+    windowHighlight,
+    defaultDelivery,
+    notifyOnCopy,
+    pinTrayIcon,
+    recordMicAudio,
+    revealRecordingOnStop,
+    presets: cleaned
+  }
 }
 
 /** Up to LASSO_BAR_MAX_PINNED presets shown directly on the floating pill bar. */

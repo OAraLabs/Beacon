@@ -192,6 +192,7 @@ import { loadWindowState, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, trackWindowState 
 import { installContextMenu } from './context-menu'
 import { registerLassoHandlers, type LassoController } from './lasso-ipc'
 import { registerSkillRecordHandlers, type SkillRecorder } from './skill-record-ipc'
+import { isLoopbackApiBase } from '@shared/skill-record'
 import type { LassoHandoff } from '@shared/lasso'
 import { badgeCount, displayedBadgeCount } from '@shared/badge'
 import { applyPins, askHelloOverTls, installPinning, isConnectionMismatch, onPinMismatch, pinnedFetch } from './tls-pin'
@@ -734,6 +735,7 @@ function bringUpConnection(gw: GatewayConfig, knownFp: string | null = null, kno
   connection.on('stream', onStreamFrame)
   connection.on('gatewayEvent', (ev) => {
     projects.onGatewayEvent(ev as { type?: string; payload?: unknown })
+    skillRecorder?.onDaemonSignal(ev as { type?: string; payload?: unknown })
     // A pairing frame names a device and an address. The watcher takes it, and it goes nowhere else: not the activity feed, not a notification.
     if (pairingWatcher.takesFrame(ev.type, ev.payload, typeof ev.ts === 'number' ? ev.ts / 1000 : undefined)) return
     streamBatcher.push({ c: 'gw', ev })
@@ -2916,6 +2918,22 @@ app.whenReady().then(() => {
       const conn = connection
       if (!conn) throw new Error('Beacon is not connected to Prometheus.')
       return conn.writeDaemon(path, body, 'POST')
+    },
+    uploadDaemonVideo: async (bytes, filename, mimeType) => {
+      const conn = connection
+      if (!conn) throw new Error('Beacon is not connected to Prometheus.')
+      return conn.uploadVideoIngest(bytes, filename, mimeType)
+    },
+    isLocalDaemon: () => {
+      const base = connection?.getApiBase()
+      return base ? isLoopbackApiBase(base) : true
+    },
+    getRecordPrefs: () => {
+      const p = lassoController?.getPrefs().prefs
+      return {
+        recordMicAudio: p?.recordMicAudio === true,
+        revealRecordingOnStop: p?.revealRecordingOnStop !== false
+      }
     },
     broadcast,
     onStateChanged: () => {

@@ -82,6 +82,19 @@ export function RecordPill() {
         <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, fontWeight: 600, color: 'var(--c-text)' }}>
           REC {elapsed}
         </span>
+        {recState.withAudio ? (
+          <span
+            style={{
+              fontFamily: 'var(--font-mono)',
+              fontSize: 10,
+              color: 'var(--c-text-dim)',
+              whiteSpace: 'nowrap'
+            }}
+            title="Microphone narration enabled"
+          >
+            · Mic
+          </span>
+        ) : null}
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <button style={noDragBtn(true, busy)} disabled={busy} onClick={handleStop} title="Stop recording, save .mov & send to Prometheus">

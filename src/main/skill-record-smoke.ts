@@ -14,9 +14,12 @@ import {
   CACHEDIR_TAG_TEXT,
   RECORD_PILL_H,
   RECORD_PILL_W,
+  SKILL_RECORD_MAX_AGE_MS,
   buildScreencaptureRegionArgs,
+  extractSkillRecordSignal,
   formatIngestStatusMessage,
   formatRecordElapsed,
+  isLoopbackApiBase,
   placeRecordPillOutside,
   skillRecordingFilename,
   validateVideoSource
@@ -40,6 +43,41 @@ check(argv[3] === '1540,51,640,401', 'screencapture argv translates selection in
 
 const tinyArgv = buildScreencaptureRegionArgs({ x: 0, y: 0, width: 1440, height: 900 }, { x: 10, y: 10, width: 4, height: 4 }, '/tmp/t.mov')
 check(tinyArgv[3] === '10,10,16,16', 'screencapture argv enforces minimum 16x16 region')
+
+const audioArgv = buildScreencaptureRegionArgs(
+  { x: 0, y: 0, width: 1440, height: 900 },
+  { x: 20, y: 30, width: 400, height: 300 },
+  '/tmp/a.mov',
+  { audio: true }
+)
+assert.deepEqual(audioArgv, ['-v', '-g', '-x', '-R', '20,30,400,300', '/tmp/a.mov'])
+check(audioArgv.includes('-g'), 'screencapture argv includes -g when mic narration is enabled')
+check(SKILL_RECORD_MAX_AGE_MS === 7 * 24 * 60 * 60 * 1000, 'local recording retention window is 7 days')
+
+// 1b. Loopback vs remote daemon detection + WebSocket signal parsing
+check(isLoopbackApiBase('http://127.0.0.1:8080'), '127.0.0.1 daemon is treated as local')
+check(isLoopbackApiBase('https://localhost:8443'), 'localhost daemon is treated as local')
+check(isLoopbackApiBase('http://[::1]:8080'), 'IPv6 ::1 daemon is treated as local')
+check(!isLoopbackApiBase('https://my-computer.local:8080'), 'remote mDNS daemon triggers multipart upload')
+check(!isLoopbackApiBase('http://192.168.1.20:8080'), 'remote LAN daemon triggers multipart upload')
+
+const draftSig = extractSkillRecordSignal({
+  type: 'sentinel_signal',
+  payload: { kind: 'skill_draft_created', draft_id: 'd-42', title: 'Triage Zendesk Ticket' }
+})
+check(
+  draftSig?.kind === 'skill_draft_created' && draftSig.draftId === 'd-42' && draftSig.title === 'Triage Zendesk Ticket',
+  'extracts sentinel_signal-wrapped skill_draft_created event'
+)
+const failSig = extractSkillRecordSignal({
+  type: 'video_ingest_failed',
+  payload: { error: 'vision_model not configured' }
+})
+check(
+  failSig?.kind === 'video_ingest_failed' && failSig.detail === 'vision_model not configured',
+  'extracts direct video_ingest_failed event'
+)
+check(extractSkillRecordSignal({ type: 'chat_chunk', payload: {} }) === null, 'ignores unrelated gateway events')
 
 // 2. Video source validation
 const urlOk = validateVideoSource('https://example.com/walkthrough.mp4')
@@ -78,6 +116,10 @@ check(ipcSrc.includes('CACHEDIR.TAG') && ipcSrc.includes('.nobackup') && ipcSrc.
 check(ipcSrc.includes('adoptShellWindow(win)') && ipcSrc.includes("setWindowOpenHandler(() => ({ action: 'deny' }))"), 'floating recording pill window is adopted and denies window.open')
 check(ipcSrc.includes('sandbox: true') && ipcSrc.includes('contextIsolation: true') && ipcSrc.includes('nodeIntegration: false'), 'floating recording pill runs sandboxed with contextIsolation')
 check(ipcSrc.includes('isConfinedRecordingPath(') && ipcSrc.includes('shell.showItemInFolder('), 'reveals saved recordings strictly inside RECORDINGS_ROOT')
+check(ipcSrc.includes('uploadDaemonVideo') && ipcSrc.includes('onDaemonSignal'), 'skill-record-ipc wires remote multipart upload fallback and live WS signal listener')
+
+const mainSrc = readFileSync(resolve('src/main/index.ts'), 'utf8')
+check(mainSrc.includes('skillRecorder?.onDaemonSignal(') && mainSrc.includes('uploadVideoIngest('), 'main index wires gatewayEvent -> skillRecorder.onDaemonSignal and uploadVideoIngest')
 
 const overlaySrc = readFileSync(resolve('src/renderer/src/components/LassoOverlay.tsx'), 'utf8')
 check(overlaySrc.includes('lasso-record-countdown') && overlaySrc.includes('SKILL_RECORD_COUNTDOWN_START'), 'LassoOverlay renders 3-2-1 countdown inside selected region before recording')
