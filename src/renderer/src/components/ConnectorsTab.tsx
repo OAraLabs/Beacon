@@ -23,7 +23,6 @@ import {
   filterConnectorCatalog,
   findInstalledForPreset,
   initialPresetDraft,
-  presetCommandPreview,
   presetProblem,
   presetServerBody,
   type ConnectorCategory,
@@ -273,13 +272,7 @@ function PresetSetupSheet({
   }, [preset])
 
   const clearSecrets = (): void => {
-    setDraft((prev) => {
-      const nextEnv = { ...prev.env }
-      for (const f of preset.envFields ?? []) {
-        if (f.secret) nextEnv[f.key] = ''
-      }
-      return { ...prev, token: '', env: nextEnv }
-    })
+    setDraft((prev) => ({ ...prev, token: '' }))
   }
 
   const close = (): void => {
@@ -298,9 +291,7 @@ function PresetSetupSheet({
     setBusy(true)
     setNote(`Connecting ${preset.name}… Prometheus initializes the server before answering.`)
     const body = presetServerBody(preset, draft)
-    const hadSecret =
-      (preset.kind === 'url' && !!draft.token.trim()) ||
-      (preset.envFields ?? []).some((f) => f.secret && !!(draft.env[f.key] ?? '').trim())
+    const hadSecret = !!draft.token.trim()
     try {
       const r = (await window.beacon?.daemon.write(MCP_SERVERS_PATH, body, 'POST')) as { error?: string; applies?: string } | null
       clearSecrets()
@@ -328,7 +319,6 @@ function PresetSetupSheet({
 
   const hint: CSSProperties = { fontSize: 11, color: 'var(--c-text-dim)', lineHeight: 1.45 }
   const fieldLabel: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, color: 'var(--c-text-dim)' }
-  const previewCmd = presetCommandPreview(preset, draft)
 
   return (
     <div
@@ -373,7 +363,7 @@ function PresetSetupSheet({
                 color: 'var(--c-text-dim)'
               }}
             >
-              {preset.kind === 'url' ? `remote · ${preset.transport ?? 'streamable-http'}` : 'local · runs on Prometheus'}
+              remote · {preset.transport}
             </span>
           </div>
           <div style={{ fontSize: 12, color: 'var(--c-text-dim)', marginTop: 2 }}>{preset.tagline}</div>
@@ -403,114 +393,55 @@ function PresetSetupSheet({
           />
         </label>
 
-        {preset.kind === 'url' ? (
-          <label style={fieldLabel}>
-            <span>Endpoint URL</span>
-            {preset.urlEditable ? (
-              <input
-                style={{ ...input, fontFamily: MONO }}
-                value={draft.url}
-                onChange={(e) => setDraft((p) => ({ ...p, url: e.target.value }))}
-                aria-label="Preset server address"
-                spellCheck={false}
-                autoCapitalize="off"
-              />
-            ) : (
-              <div
-                style={{
-                  ...input,
-                  fontFamily: MONO,
-                  color: 'var(--c-text-dim)',
-                  overflowWrap: 'anywhere'
-                }}
-              >
-                {preset.url}
-              </div>
-            )}
-          </label>
-        ) : null}
+        <label style={fieldLabel}>
+          <span>Endpoint URL</span>
+          {preset.urlEditable ? (
+            <input
+              style={{ ...input, fontFamily: MONO }}
+              value={draft.url}
+              onChange={(e) => setDraft((p) => ({ ...p, url: e.target.value }))}
+              aria-label="Preset server address"
+              spellCheck={false}
+              autoCapitalize="off"
+            />
+          ) : (
+            <div
+              style={{
+                ...input,
+                fontFamily: MONO,
+                color: 'var(--c-text-dim)',
+                overflowWrap: 'anywhere'
+              }}
+            >
+              {preset.url}
+            </div>
+          )}
+        </label>
       </div>
 
-      {preset.kind === 'url' ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <label style={fieldLabel}>
-            <span>
-              {preset.headerName && preset.headerName !== DEFAULT_TOKEN_HEADER ? `${preset.headerName}` : 'API key / Bearer token'}
-              {preset.tokenRequired ? '' : ' (optional)'}
-            </span>
-            <input
-              style={input}
-              type="password"
-              placeholder={preset.tokenPlaceholder ?? 'Paste token'}
-              value={draft.token}
-              onChange={(e) => setDraft((p) => ({ ...p, token: e.target.value }))}
-              aria-label="Preset token"
-              autoComplete="new-password"
-              spellCheck={false}
-            />
-          </label>
-          {preset.tokenHint ? <div style={hint}>{preset.tokenHint}</div> : null}
-          <div style={hint}>
-            Sent once to Prometheus ({preset.headerName ?? DEFAULT_TOKEN_HEADER}) and kept write-only in Prometheus’s store; Beacon never stores or echoes it.
-            {preset.oauthCapable ? ' Browser OAuth 2.1 sign-in is coming next.' : ''}
-          </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <label style={fieldLabel}>
+          <span>
+            {preset.headerName && preset.headerName !== DEFAULT_TOKEN_HEADER ? `${preset.headerName}` : 'API key / Bearer token'}
+            {preset.tokenRequired ? '' : ' (optional)'}
+          </span>
+          <input
+            style={input}
+            type="password"
+            placeholder={preset.tokenPlaceholder ?? 'Paste token'}
+            value={draft.token}
+            onChange={(e) => setDraft((p) => ({ ...p, token: e.target.value }))}
+            aria-label="Preset token"
+            autoComplete="new-password"
+            spellCheck={false}
+          />
+        </label>
+        {preset.tokenHint ? <div style={hint}>{preset.tokenHint}</div> : null}
+        <div style={hint}>
+          Sent once to Prometheus ({preset.headerName ?? DEFAULT_TOKEN_HEADER}) and kept write-only in Prometheus’s store; Beacon never stores or echoes it.
+          {preset.oauthCapable ? ' Browser OAuth 2.1 sign-in is coming next.' : ''}
         </div>
-      ) : (
-        <>
-          {(preset.argFields ?? []).map((f) => (
-            <label key={f.id} style={fieldLabel}>
-              <span>
-                {f.label}
-                {f.required ? '' : ' (optional)'}
-              </span>
-              <input
-                style={{ ...input, fontFamily: MONO }}
-                placeholder={f.placeholder}
-                value={draft.args[f.id] ?? ''}
-                onChange={(e) => setDraft((p) => ({ ...p, args: { ...p.args, [f.id]: e.target.value } }))}
-                aria-label={f.label}
-                spellCheck={false}
-              />
-              {f.hint ? <span style={hint}>{f.hint}</span> : null}
-            </label>
-          ))}
-
-          {(preset.envFields ?? []).map((f) => (
-            <label key={f.key} style={fieldLabel}>
-              <span>
-                {f.label} <span style={{ fontFamily: MONO, color: 'var(--c-text-faint)' }}>({f.key})</span>
-              </span>
-              <input
-                style={input}
-                type={f.secret ? 'password' : 'text'}
-                placeholder={f.placeholder ?? ''}
-                value={draft.env[f.key] ?? ''}
-                onChange={(e) => setDraft((p) => ({ ...p, env: { ...p.env, [f.key]: e.target.value } }))}
-                aria-label={f.label}
-                autoComplete={f.secret ? 'new-password' : 'off'}
-                spellCheck={false}
-              />
-              {f.hint ? <span style={hint}>{f.hint}</span> : null}
-            </label>
-          ))}
-
-          <div
-            style={{
-              fontFamily: MONO,
-              fontSize: 11,
-              color: 'var(--c-text-dim)',
-              background: 'var(--c-inset)',
-              border: '1px solid var(--c-line)',
-              borderRadius: 6,
-              padding: '6px 9px',
-              overflowWrap: 'anywhere'
-            }}
-          >
-            <span style={{ color: 'var(--c-text-faint)' }}>$ </span>
-            {previewCmd}
-          </div>
-        </>
-      )}
+      </div>
 
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <button style={accentBtn(busy)} disabled={busy} onClick={() => void submit()}>
@@ -824,7 +755,7 @@ export function ConnectorsTab({ initial, reload }: { initial: unknown; reload: (
             <div>
               <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-text)' }}>Connector Gallery</div>
               <div style={{ fontSize: 11, color: 'var(--c-text-dim)', marginTop: 2 }}>
-                Verified local-first and remote MCP servers — pick one to pre-fill its setup.
+                Verified remote MCP servers — pick one to pre-fill its setup.
               </div>
             </div>
             <input
@@ -923,10 +854,10 @@ export function ConnectorsTab({ initial, reload }: { initial: unknown; reload: (
                                 fontSize: 9,
                                 textTransform: 'uppercase',
                                 letterSpacing: 'var(--track-caps)',
-                                color: preset.kind === 'command' ? 'var(--c-ok-text)' : 'var(--c-text-faint)'
+                                color: 'var(--c-text-faint)'
                               }}
                             >
-                              {preset.kind === 'command' ? 'local' : preset.oauthCapable ? 'remote · oauth soon' : 'remote'}
+                              {preset.oauthCapable ? 'remote · oauth soon' : 'remote'}
                             </span>
                           </div>
                           <div style={{ fontSize: 11.5, color: 'var(--c-text-dim)', lineHeight: 1.4, marginTop: 3 }}>

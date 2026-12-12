@@ -1,13 +1,11 @@
 /**
- * Curated MCP Connectors gallery — pure catalog + validation + request-body builders.
+ * Curated remote MCP Connectors gallery — pure catalog + validation + request-body builders.
  * Zero React, zero Node, zero network calls.
  *
- * Every preset maps directly onto Prometheus's existing `POST /api/mcp/servers` contract
- * (`@shared/connectors`):
- * - Remote URL presets use `streamable-http` or `sse` with optional write-only auth headers
- *   (and `oauthCapable` metadata ready for upcoming OAuth 2.1 / PKCE sign-in).
- * - Local-first stdio presets run on the Prometheus host (`npx` / `uvx`) with secrets passed
- *   strictly through `env` (write-only in Prometheus's 0600 store), NEVER in `args`.
+ * Every preset in this catalog is a remote URL MCP server (`streamable-http` or `sse`) that maps
+ * directly onto Prometheus's `POST /api/mcp/servers` contract (`@shared/connectors`). No local
+ * host processes are launched by gallery presets; custom commands stay under the manual
+ * "Add server" form.
  */
 
 import {
@@ -19,7 +17,7 @@ import {
 } from './connectors'
 import type { ServiceIconId } from './service-icons'
 
-export type ConnectorCategory = 'local' | 'productivity' | 'developer' | 'data' | 'design'
+export type ConnectorCategory = 'productivity' | 'developer' | 'data' | 'design'
 
 export interface ConnectorCategoryMeta {
   id: ConnectorCategory
@@ -29,14 +27,9 @@ export interface ConnectorCategoryMeta {
 
 export const CONNECTOR_CATEGORIES: readonly ConnectorCategoryMeta[] = [
   {
-    id: 'local',
-    title: 'Local-First & Host Tools',
-    subtitle: 'Runs directly on your Prometheus machine — no cloud account required.'
-  },
-  {
     id: 'productivity',
     title: 'Workspace & Productivity',
-    subtitle: 'Notes, issues, docs, team chat, and home automation.'
+    subtitle: 'Notes, issues, docs, and home automation.'
   },
   {
     id: 'developer',
@@ -46,7 +39,7 @@ export const CONNECTOR_CATEGORIES: readonly ConnectorCategoryMeta[] = [
   {
     id: 'data',
     title: 'Databases & Search',
-    subtitle: 'Query local or hosted databases and search the web.'
+    subtitle: 'Hosted databases and semantic web search.'
   },
   {
     id: 'design',
@@ -55,26 +48,6 @@ export const CONNECTOR_CATEGORIES: readonly ConnectorCategoryMeta[] = [
   }
 ]
 
-export interface ConnectorArgField {
-  id: string
-  label: string
-  /** Optional CLI flag prepended before the value (e.g. '--db-path' or '--repository'). */
-  flag?: string
-  placeholder: string
-  required: boolean
-  hint?: string
-}
-
-export interface ConnectorEnvField {
-  key: string
-  label: string
-  placeholder?: string
-  /** True for API keys/tokens/URIs with credentials — rendered masked and cleared immediately after POST. */
-  secret: boolean
-  required: boolean
-  hint?: string
-}
-
 export interface ConnectorPreset {
   /** Default server name (matches Prometheus `^[A-Za-z0-9_-]{1,64}$`). */
   id: string
@@ -82,121 +55,22 @@ export interface ConnectorPreset {
   tagline: string
   category: ConnectorCategory
   icon: ServiceIconId
-  kind: 'url' | 'command'
-  /** Official URL for remote MCP servers. Editable in the setup sheet when `urlEditable` is true. */
-  url?: string
+  kind: 'url'
+  /** Official endpoint URL for the remote MCP server. Editable when `urlEditable` is true. */
+  url: string
   urlEditable?: boolean
-  transport?: UrlTransport
+  transport: UrlTransport
   headerName?: string
-  tokenRequired?: boolean
+  tokenRequired: boolean
   tokenPlaceholder?: string
   tokenHint?: string
   /** True when the remote server supports MCP OAuth 2.1 (ready for 1-click browser sign-in). */
   oauthCapable?: boolean
-  /** Command + fixed leading args for stdio MCP servers. */
-  command?: string
-  baseArgs?: readonly string[]
-  /** Non-secret dynamic arguments appended to `baseArgs` (paths, repo dirs, etc.). */
-  argFields?: readonly ConnectorArgField[]
-  /** Environment variables passed to the stdio server (stored write-only in Prometheus). */
-  envFields?: readonly ConnectorEnvField[]
   docsUrl: string
   keywords: readonly string[]
 }
 
 export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = [
-  // ── Local-First & Host Tools ──────────────────────────────────────────────
-  {
-    id: 'filesystem',
-    name: 'Filesystem',
-    tagline: 'Read, search, and manage files inside a chosen folder on your Prometheus host.',
-    category: 'local',
-    icon: 'files',
-    kind: 'command',
-    command: 'npx',
-    baseArgs: ['-y', '@modelcontextprotocol/server-filesystem'],
-    argFields: [
-      {
-        id: 'root',
-        label: 'Allowed directory (on Prometheus host)',
-        placeholder: '~/Documents',
-        required: true,
-        hint: 'Only this directory and its subfolders are exposed to the server.'
-      }
-    ],
-    docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem',
-    keywords: ['files', 'folder', 'local', 'disk', 'documents', 'obsidian', 'vault']
-  },
-  {
-    id: 'git',
-    name: 'Git Repository',
-    tagline: 'Inspect branches, diffs, commit history, and status in a local git repo.',
-    category: 'local',
-    icon: 'gitlab',
-    kind: 'command',
-    command: 'uvx',
-    baseArgs: ['mcp-server-git'],
-    argFields: [
-      {
-        id: 'repo',
-        label: 'Repository path (on Prometheus host)',
-        flag: '--repository',
-        placeholder: '~/projects/my-repo',
-        required: true
-      }
-    ],
-    docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/git',
-    keywords: ['git', 'repo', 'diff', 'commits', 'branches', 'local']
-  },
-  {
-    id: 'playwright',
-    name: 'Playwright Browser',
-    tagline: 'Navigate pages, click, fill forms, and inspect live UI in a local browser.',
-    category: 'local',
-    icon: 'browser',
-    kind: 'command',
-    command: 'npx',
-    baseArgs: ['-y', '@playwright/mcp'],
-    docsUrl: 'https://github.com/microsoft/playwright-mcp',
-    keywords: ['browser', 'web', 'automation', 'chrome', 'testing', 'playwright', 'local']
-  },
-  {
-    id: 'fetch',
-    name: 'Web Fetch',
-    tagline: 'Fetch web pages and convert HTML documentation into clean Markdown.',
-    category: 'local',
-    icon: 'browser',
-    kind: 'command',
-    command: 'uvx',
-    baseArgs: ['mcp-server-fetch'],
-    docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/fetch',
-    keywords: ['web', 'http', 'fetch', 'markdown', 'docs', 'scrape', 'local']
-  },
-  {
-    id: 'memory',
-    name: 'Knowledge Graph Memory',
-    tagline: 'Local entity-and-relation graph memory persisted on the Prometheus host.',
-    category: 'local',
-    icon: 'memory',
-    kind: 'command',
-    command: 'npx',
-    baseArgs: ['-y', '@modelcontextprotocol/server-memory'],
-    docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/memory',
-    keywords: ['memory', 'graph', 'notes', 'knowledge', 'local']
-  },
-  {
-    id: 'time',
-    name: 'Time & Timezones',
-    tagline: 'Accurate local clocks and IANA timezone conversions on the host.',
-    category: 'local',
-    icon: 'cron',
-    kind: 'command',
-    command: 'uvx',
-    baseArgs: ['mcp-server-time'],
-    docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/time',
-    keywords: ['time', 'clock', 'timezone', 'schedule', 'local']
-  },
-
   // ── Workspace & Productivity ──────────────────────────────────────────────
   {
     id: 'notion',
@@ -247,38 +121,9 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = [
     keywords: ['jira', 'confluence', 'atlassian', 'tickets', 'wiki', 'tasks']
   },
   {
-    id: 'slack',
-    name: 'Slack',
-    tagline: 'Read channels, search threads, and post updates to your Slack workspace.',
-    category: 'productivity',
-    icon: 'slack',
-    kind: 'command',
-    command: 'npx',
-    baseArgs: ['-y', '@modelcontextprotocol/server-slack'],
-    envFields: [
-      {
-        key: 'SLACK_BOT_TOKEN',
-        label: 'Slack Bot Token',
-        placeholder: 'xoxb-…',
-        secret: true,
-        required: true,
-        hint: 'Bot User OAuth Token from your Slack app (kept write-only by Prometheus).'
-      },
-      {
-        key: 'SLACK_TEAM_ID',
-        label: 'Workspace Team ID',
-        placeholder: 'T01234567',
-        secret: false,
-        required: true
-      }
-    ],
-    docsUrl: 'https://github.com/modelcontextprotocol/servers-archived/tree/main/src/slack',
-    keywords: ['slack', 'chat', 'channels', 'messages', 'team']
-  },
-  {
     id: 'home-assistant',
     name: 'Home Assistant',
-    tagline: 'Inspect sensors, rooms, and trigger automations on your local Home Assistant.',
+    tagline: 'Inspect sensors, rooms, and trigger automations on your Home Assistant instance.',
     category: 'productivity',
     icon: 'home',
     kind: 'url',
@@ -287,9 +132,9 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = [
     transport: 'sse',
     tokenRequired: true,
     tokenPlaceholder: 'Long-Lived Access Token',
-    tokenHint: 'Enable the Model Context Protocol Server integration in Home Assistant and paste a Long-Lived Access Token. Update the URL to your LAN IP or HTTPS address.',
+    tokenHint: 'Enable the Model Context Protocol Server integration in Home Assistant and paste a Long-Lived Access Token. If Home Assistant runs on another machine, use https or your tailnet address.',
     docsUrl: 'https://www.home-assistant.io/integrations/mcp_server/',
-    keywords: ['home', 'assistant', 'smart home', 'lights', 'iot', 'local', 'automation']
+    keywords: ['home', 'assistant', 'smart home', 'lights', 'iot', 'automation']
   },
 
   // ── Developer & Cloud ─────────────────────────────────────────────────────
@@ -374,49 +219,6 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = [
 
   // ── Databases & Search ────────────────────────────────────────────────────
   {
-    id: 'sqlite',
-    name: 'SQLite',
-    tagline: 'Inspect schemas and run SQL queries against a local SQLite database.',
-    category: 'data',
-    icon: 'database',
-    kind: 'command',
-    command: 'uvx',
-    baseArgs: ['mcp-server-sqlite'],
-    argFields: [
-      {
-        id: 'db',
-        label: 'SQLite file path (on Prometheus host)',
-        flag: '--db-path',
-        placeholder: '~/data/app.db',
-        required: true
-      }
-    ],
-    docsUrl: 'https://github.com/modelcontextprotocol/servers-archived/tree/main/src/sqlite',
-    keywords: ['sqlite', 'sql', 'database', 'db', 'local', 'query']
-  },
-  {
-    id: 'postgres',
-    name: 'PostgreSQL',
-    tagline: 'Inspect schemas, explain plans, and query PostgreSQL safely.',
-    category: 'data',
-    icon: 'database',
-    kind: 'command',
-    command: 'uvx',
-    baseArgs: ['postgres-mcp', '--access-mode=restricted'],
-    envFields: [
-      {
-        key: 'DATABASE_URI',
-        label: 'PostgreSQL connection URI',
-        placeholder: 'postgresql://user:pass@localhost:5432/mydb',
-        secret: true,
-        required: true,
-        hint: 'Stored write-only in Prometheus env (never placed in command arguments). Runs in restricted read-only mode by default.'
-      }
-    ],
-    docsUrl: 'https://github.com/crystaldba/postgres-mcp',
-    keywords: ['postgres', 'postgresql', 'sql', 'database', 'db', 'query']
-  },
-  {
     id: 'supabase',
     name: 'Supabase',
     tagline: 'Manage Supabase tables, SQL queries, edge functions, and logs.',
@@ -447,27 +249,6 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = [
     tokenHint: 'Leave blank for default rate limits or paste an Exa key for higher quota.',
     docsUrl: 'https://docs.exa.ai/reference/exa-mcp',
     keywords: ['search', 'web', 'research', 'exa', 'semantic']
-  },
-  {
-    id: 'brave-search',
-    name: 'Brave Search',
-    tagline: 'Independent web and local search via the Brave Search API.',
-    category: 'data',
-    icon: 'browser',
-    kind: 'command',
-    command: 'npx',
-    baseArgs: ['-y', '@modelcontextprotocol/server-brave-search'],
-    envFields: [
-      {
-        key: 'BRAVE_API_KEY',
-        label: 'Brave Search API Key',
-        placeholder: 'BSA…',
-        secret: true,
-        required: true
-      }
-    ],
-    docsUrl: 'https://github.com/modelcontextprotocol/servers-archived/tree/main/src/brave-search',
-    keywords: ['search', 'web', 'brave', 'research']
   },
 
   // ── Design & Commerce ─────────────────────────────────────────────────────
@@ -509,21 +290,13 @@ export interface PresetDraft {
   name: string
   url: string
   token: string
-  args: Record<string, string>
-  env: Record<string, string>
 }
 
 export function initialPresetDraft(preset: ConnectorPreset): PresetDraft {
-  const args: Record<string, string> = {}
-  for (const f of preset.argFields ?? []) args[f.id] = ''
-  const env: Record<string, string> = {}
-  for (const f of preset.envFields ?? []) env[f.key] = ''
   return {
     name: preset.id,
-    url: preset.url ?? '',
-    token: '',
-    args,
-    env
+    url: preset.url,
+    token: ''
   }
 }
 
@@ -554,7 +327,7 @@ function normalizeEndpoint(raw: string | undefined): string {
 /** Find the installed server matching a preset (by server name or normalized remote URL). */
 export function findInstalledForPreset(preset: ConnectorPreset, servers: readonly McpServer[]): McpServer | undefined {
   const pid = preset.id.toLowerCase()
-  const pUrl = preset.kind === 'url' ? normalizeEndpoint(preset.url) : ''
+  const pUrl = normalizeEndpoint(preset.url)
   return servers.find((s) => {
     if (s.id.toLowerCase() === pid || s.name.toLowerCase() === pid) return true
     if (pUrl && s.url && normalizeEndpoint(s.url) === pUrl) return true
@@ -563,8 +336,6 @@ export function findInstalledForPreset(preset: ConnectorPreset, servers: readonl
 }
 
 const SERVER_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/
-// eslint-disable-next-line no-control-regex
-const CTRL_RE = /[\u0000-\u001f\u007f]/
 
 /** Validate a preset setup submission before any write. Returns '' when valid, else a clear message. */
 export function presetProblem(preset: ConnectorPreset, draft: PresetDraft): string {
@@ -572,78 +343,28 @@ export function presetProblem(preset: ConnectorPreset, draft: PresetDraft): stri
   if (!name) return 'Give the connector a server name.'
   if (!SERVER_NAME_RE.test(name)) return 'Server names may only use letters, digits, hyphens, and underscores (up to 64 characters).'
 
-  if (preset.kind === 'url') {
-    const url = (preset.urlEditable ? draft.url : preset.url ?? draft.url).trim()
-    if (preset.tokenRequired && !draft.token.trim()) {
-      return `Paste a token for ${preset.name} before connecting.`
-    }
-    return urlServerProblem({
-      name,
-      url,
-      transport: preset.transport ?? 'streamable-http',
-      token: draft.token,
-      headerName: preset.headerName ?? DEFAULT_TOKEN_HEADER
-    })
+  const url = (preset.urlEditable ? draft.url : preset.url).trim()
+  if (preset.tokenRequired && !draft.token.trim()) {
+    return `Paste a token for ${preset.name} before connecting.`
   }
-
-  for (const field of preset.argFields ?? []) {
-    const val = (draft.args[field.id] ?? '').trim()
-    if (field.required && !val) return `Enter ${field.label.toLowerCase()}.`
-    if (val && CTRL_RE.test(val)) return `${field.label} contains an invalid control character.`
-  }
-  for (const field of preset.envFields ?? []) {
-    const val = (draft.env[field.key] ?? '').trim()
-    if (field.required && !val) return `Enter ${field.label}.`
-    if (val && CTRL_RE.test(val)) return `${field.label} contains a line break or hidden control character. Paste it again.`
-  }
-  return ''
+  return urlServerProblem({
+    name,
+    url,
+    transport: preset.transport,
+    token: draft.token,
+    headerName: preset.headerName ?? DEFAULT_TOKEN_HEADER
+  })
 }
 
-/** Build the exact `POST /api/mcp/servers` body for a preset. Secrets go strictly in `headers` or `env`. */
+/** Build the exact `POST /api/mcp/servers` body for a remote preset. Secrets go strictly in `headers`. */
 export function presetServerBody(preset: ConnectorPreset, draft: PresetDraft): Record<string, unknown> {
   const name = draft.name.trim()
-  if (preset.kind === 'url') {
-    const url = (preset.urlEditable ? draft.url : preset.url ?? draft.url).trim()
-    return urlServerBody({
-      name,
-      url,
-      transport: preset.transport ?? 'streamable-http',
-      token: draft.token,
-      headerName: preset.headerName ?? DEFAULT_TOKEN_HEADER
-    })
-  }
-
-  const args: string[] = [...(preset.baseArgs ?? [])]
-  for (const field of preset.argFields ?? []) {
-    const val = (draft.args[field.id] ?? '').trim()
-    if (!val) continue
-    if (field.flag) args.push(field.flag)
-    args.push(val)
-  }
-
-  const env: Record<string, string> = {}
-  for (const field of preset.envFields ?? []) {
-    const val = (draft.env[field.key] ?? '').trim()
-    if (val) env[field.key] = val
-  }
-
-  const body: Record<string, unknown> = {
+  const url = (preset.urlEditable ? draft.url : preset.url).trim()
+  return urlServerBody({
     name,
-    command: preset.command ?? '',
-    args
-  }
-  if (Object.keys(env).length > 0) body.env = env
-  return body
-}
-
-/** Human-readable command preview shown in the setup sheet (never includes env values). */
-export function presetCommandPreview(preset: ConnectorPreset, draft: PresetDraft): string {
-  if (preset.kind !== 'command') return ''
-  const parts: string[] = [preset.command ?? '', ...(preset.baseArgs ?? [])]
-  for (const field of preset.argFields ?? []) {
-    const val = (draft.args[field.id] ?? '').trim() || `<${field.id}>`
-    if (field.flag) parts.push(field.flag)
-    parts.push(val)
-  }
-  return parts.filter(Boolean).join(' ')
+    url,
+    transport: preset.transport,
+    token: draft.token,
+    headerName: preset.headerName ?? DEFAULT_TOKEN_HEADER
+  })
 }
