@@ -6,7 +6,7 @@ later update themselves.
 
 ## Unreleased
 
-## 0.6.2 (2026-12-11)
+## 0.6.2 (2026-12-12)
 
 Beacon 0.6.2 brings the **Codex Armilla** Da Vinci metalpoint facelift to Mission, tucks secondary observatory controls into a quiet header popover, and refreshes the desktop app icon to the new **Light Vellum** museum armillary tile (superseding the unpublished `0.6.1` draft, and carrying forward Armilla v2 and the card scroll fix).
 
