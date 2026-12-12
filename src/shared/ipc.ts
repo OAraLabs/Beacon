@@ -114,6 +114,8 @@ export const IPC = {
   SKILL_RECORD_CANCEL: 'skill-record:cancel', // renderer -> main: abort active recording and delete temp file
   SKILL_RECORD_PICK_VIDEO: 'skill-record:pick-video', // renderer -> main: choose a local video file and ingest
   SKILL_RECORD_INGEST_URL: 'skill-record:ingest-url', // renderer -> main: validate URL and ingest
+  SKILL_RECORD_OPEN_FOLDER: 'skill-record:open-folder', // renderer -> main: open local skill_recordings folder
+  SKILL_RECORD_REVEAL: 'skill-record:reveal', // renderer -> main: reveal a saved recording inside skill_recordings
   EVENTS_RECENT: 'events:recent', // renderer -> main: GET /api/events/recent (activity-feed backfill)
   ARTIFACTS_LIST: 'artifacts:list', // renderer -> main: GET /api/artifacts (outbox manifest — chip matching)
   ARTIFACT_DOWNLOAD: 'artifacts:download', // renderer -> main: fetch by content id, save to ~/Downloads, reveal
@@ -1262,6 +1264,8 @@ export interface BeaconBridge {
     cancel(): Promise<import('./skill-record').SkillRecordActionResult>
     pickVideo(): Promise<import('./skill-record').SkillRecordActionResult>
     ingestUrl(url: string): Promise<import('./skill-record').SkillRecordActionResult>
+    openFolder(): Promise<{ ok: boolean; error?: string }>
+    reveal(filePath?: string): Promise<{ ok: boolean; error?: string }>
     onChanged(cb: (state: import('./skill-record').SkillRecordState) => void): Unsubscribe
   }
   loop: {

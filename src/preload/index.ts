@@ -316,6 +316,8 @@ const api: BeaconBridge = {
     cancel: () => ipcRenderer.invoke(IPC.SKILL_RECORD_CANCEL),
     pickVideo: () => ipcRenderer.invoke(IPC.SKILL_RECORD_PICK_VIDEO),
     ingestUrl: (url: string) => ipcRenderer.invoke(IPC.SKILL_RECORD_INGEST_URL, url),
+    openFolder: () => ipcRenderer.invoke(IPC.SKILL_RECORD_OPEN_FOLDER),
+    reveal: (filePath?: string) => ipcRenderer.invoke(IPC.SKILL_RECORD_REVEAL, filePath),
     onChanged: (cb) => {
       const listener = (_e: Electron.IpcRendererEvent, state: Parameters<typeof cb>[0]): void => cb(state)
       ipcRenderer.on(IPC.SKILL_RECORD_CHANGED, listener)

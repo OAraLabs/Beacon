@@ -12,9 +12,12 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
   CACHEDIR_TAG_TEXT,
+  RECORD_PILL_H,
+  RECORD_PILL_W,
   buildScreencaptureRegionArgs,
   formatIngestStatusMessage,
   formatRecordElapsed,
+  placeRecordPillOutside,
   skillRecordingFilename,
   validateVideoSource
 } from '@shared/skill-record'
@@ -56,6 +59,15 @@ check(/^skill-recording-\d{8}-\d{6}\.mov$/.test(skillRecordingFilename(Date.UTC(
 check(CACHEDIR_TAG_TEXT.startsWith('Signature: 8a477f597d28d172789f06886806bc55'), 'CACHEDIR.TAG uses standard signature')
 check(formatIngestStatusMessage({ note: 'queued draft' }) === 'queued draft', 'surfaces daemon note cleanly')
 
+// 3b. Floating Recording Pill placement outside recorded region
+const wa = { x: 0, y: 25, width: 1440, height: 875 }
+const disp = { x: 0, y: 0, width: 1440, height: 900 }
+const pillBelow = placeRecordPillOutside(disp, { x: 200, y: 100, width: 400, height: 300 }, RECORD_PILL_W, RECORD_PILL_H, wa)
+check(pillBelow.y >= 412, 'recording pill parks below selection when space is available')
+
+const pillAbove = placeRecordPillOutside(disp, { x: 200, y: 500, width: 400, height: 390 }, RECORD_PILL_W, RECORD_PILL_H, wa)
+check(pillAbove.y + RECORD_PILL_H <= 500, 'recording pill flips above selection near bottom edge')
+
 // 4. Main-process security & privacy invariants on skill-record-ipc.ts
 const ipcSrc = readFileSync(resolve('src/main/skill-record-ipc.ts'), 'utf8')
 check(!/\bipcMain\.(handle|on)\b/.test(ipcSrc), 'skill-record-ipc uses handleFromShell exclusively (no raw ipcMain)')
@@ -63,5 +75,11 @@ check(!/shell:\s*true/.test(ipcSrc), 'screencapture never spawns through a shell
 check(ipcSrc.includes("spawn('/usr/sbin/screencapture'"), 'spawns macOS /usr/sbin/screencapture directly')
 check(ipcSrc.includes('0o700') && ipcSrc.includes('0o600'), 'recordings directory uses 0700 and files use 0600 permissions')
 check(ipcSrc.includes('CACHEDIR.TAG') && ipcSrc.includes('.nobackup') && ipcSrc.includes('.no-upload'), 'writes backup-exclusion and no-upload markers')
+check(ipcSrc.includes('adoptShellWindow(win)') && ipcSrc.includes("setWindowOpenHandler(() => ({ action: 'deny' }))"), 'floating recording pill window is adopted and denies window.open')
+check(ipcSrc.includes('sandbox: true') && ipcSrc.includes('contextIsolation: true') && ipcSrc.includes('nodeIntegration: false'), 'floating recording pill runs sandboxed with contextIsolation')
+check(ipcSrc.includes('isConfinedRecordingPath(') && ipcSrc.includes('shell.showItemInFolder('), 'reveals saved recordings strictly inside RECORDINGS_ROOT')
+
+const overlaySrc = readFileSync(resolve('src/renderer/src/components/LassoOverlay.tsx'), 'utf8')
+check(overlaySrc.includes('lasso-record-countdown') && overlaySrc.includes('SKILL_RECORD_COUNTDOWN_START'), 'LassoOverlay renders 3-2-1 countdown inside selected region before recording')
 
 console.log('skill-record-smoke: PASS')

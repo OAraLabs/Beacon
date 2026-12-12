@@ -366,6 +366,14 @@ export function SkillsPanel() {
               >
                 Import video…
               </button>
+              <button
+                style={btn('var(--c-text-dim)', recBusy)}
+                disabled={recBusy}
+                onClick={() => void window.beacon?.skillRecord.openFolder()}
+                title="Open ~/.prometheus/data/skill_recordings/"
+              >
+                Recordings folder
+              </button>
               <input
                 type="url"
                 style={urlInputStyle(recBusy)}
@@ -397,19 +405,29 @@ export function SkillsPanel() {
           ) : null}
 
           {recState.detail ? (
-            <div
-              role="status"
-              style={{
-                fontSize: 12,
-                color:
-                  recState.status === 'error'
-                    ? 'var(--c-err)'
-                    : recState.status === 'queued'
-                      ? 'var(--c-ok)'
-                      : 'var(--c-text-dim)'
-              }}
-            >
-              {recState.detail}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <div
+                role="status"
+                style={{
+                  fontSize: 12,
+                  color:
+                    recState.status === 'error'
+                      ? 'var(--c-err)'
+                      : recState.status === 'queued'
+                        ? 'var(--c-ok)'
+                        : 'var(--c-text-dim)'
+                }}
+              >
+                {recState.detail}
+              </div>
+              {recState.source && recState.source.toLowerCase().endsWith('.mov') && recState.status !== 'recording' ? (
+                <button
+                  style={btn('var(--c-text-dim)', false)}
+                  onClick={() => void window.beacon?.skillRecord.reveal(recState.source)}
+                >
+                  Show recording
+                </button>
+              ) : null}
             </div>
           ) : null}
         </div>

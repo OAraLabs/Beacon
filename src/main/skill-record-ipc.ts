@@ -1,24 +1,29 @@
-import { dialog } from 'electron'
+import { BrowserWindow, Notification, dialog, screen, shell } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { chmod, mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join, resolve as resolvePath } from 'node:path'
 import { IPC } from '@shared/ipc'
 import type { LassoBounds, LassoRect } from '@shared/lasso'
 import {
   CACHEDIR_TAG_TEXT,
   NO_UPLOAD_TEXT,
   NOBACKUP_TEXT,
+  RECORD_PILL_H,
+  RECORD_PILL_W,
   SKILL_RECORD_MAX_AGE_MS,
   buildScreencaptureRegionArgs,
   formatIngestStatusMessage,
   idleSkillRecordState,
+  placeRecordPillOutside,
   skillRecordingFilename,
   validateVideoSource,
   type SkillRecordActionResult,
   type SkillRecordState
 } from '@shared/skill-record'
-import { handleFromShell } from './shell-windows'
+import { builtinSpellcheck } from '@shared/spellcheck'
+import { debuggingAllowedHere } from './build-flavor'
+import { adoptShellWindow, handleFromShell, loadShellPage, shellPreload } from './shell-windows'
 
 export interface SkillRecordDeps {
   /** Submit a JSON write to the connected Prometheus daemon (/api/learning/video-ingest). */
@@ -27,6 +32,8 @@ export interface SkillRecordDeps {
   broadcast: (channel: string, payload: unknown) => void
   /** Refresh tray menu / badge when recording starts or stops. */
   onStateChanged?: (state: SkillRecordState) => void
+  /** Bring Beacon main window forward when clicking a "Recording queued" notification. */
+  openMainWindow?: () => void
 }
 
 export interface SkillRecorder {
@@ -71,11 +78,92 @@ async function pruneOldRecordings(nowMs: number): Promise<void> {
   }
 }
 
+/** Confine reveal requests strictly to a real video file directly inside RECORDINGS_ROOT. */
+function isConfinedRecordingPath(rawPath: string): string | null {
+  const root = resolvePath(RECORDINGS_ROOT)
+  const resolved = resolvePath(rawPath)
+  if (!resolved.startsWith(root + '/')) return null
+  if (!resolved.toLowerCase().endsWith('.mov')) return null
+  return resolved
+}
+
+function showRecordNotice(title: string, body: string, onClick?: () => void): void {
+  try {
+    if (!Notification.isSupported()) return
+    const n = new Notification({ title, body, silent: true })
+    if (onClick) n.on('click', onClick)
+    n.show()
+  } catch {
+    // Best-effort only.
+  }
+}
+
 export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorder {
   let state: SkillRecordState = idleSkillRecordState()
   let child: ChildProcess | null = null
   let activeFilePath: string | null = null
+  let lastSavedFilePath: string | null = null
+  let pillWindow: BrowserWindow | null = null
   let stopping = false
+
+  function closePillWindow(): void {
+    const win = pillWindow
+    pillWindow = null
+    if (win && !win.isDestroyed()) {
+      win.destroy()
+    }
+  }
+
+  function openPillWindow(displayBounds: LassoBounds, rect: LassoRect): void {
+    closePillWindow()
+    const display = screen.getDisplayNearestPoint({
+      x: Math.round(displayBounds.x + rect.x + rect.width / 2),
+      y: Math.round(displayBounds.y + rect.y + rect.height / 2)
+    })
+    const pos = placeRecordPillOutside(displayBounds, rect, RECORD_PILL_W, RECORD_PILL_H, display.workArea)
+    const win = new BrowserWindow({
+      x: pos.x,
+      y: pos.y,
+      width: RECORD_PILL_W,
+      height: RECORD_PILL_H,
+      show: false,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      focusable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      hasShadow: true,
+      title: 'Beacon Recording',
+      webPreferences: {
+        devTools: debuggingAllowedHere(),
+        preload: shellPreload(),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        webSecurity: true,
+        spellcheck: builtinSpellcheck(process.platform)
+      }
+    })
+    pillWindow = win
+    adoptShellWindow(win)
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    win.setAlwaysOnTop(true, 'floating')
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    if (process.platform === 'darwin') {
+      // Keep the floating Stop pill invisible to macOS ScreenCaptureKit even if dragged near the box.
+      win.setContentProtection(true)
+    }
+    win.on('closed', () => {
+      if (pillWindow === win) pillWindow = null
+    })
+    void loadShellPage(win, 'record-pill').then(() => {
+      if (!win.isDestroyed()) win.showInactive()
+    })
+  }
 
   function emit(next: SkillRecordState): void {
     state = next
@@ -83,19 +171,26 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
     deps.onStateChanged?.(next)
   }
 
-  async function submitToPrometheus(source: string): Promise<SkillRecordActionResult> {
+  async function submitToPrometheus(source: string, savedLocalFile?: string): Promise<SkillRecordActionResult> {
     emit({ status: 'submitting', source, detail: 'Sending recording to Prometheus…' })
+    const fileLabel = savedLocalFile ? basename(savedLocalFile) : basename(source)
     try {
       const resp = await deps.writeDaemon('/api/learning/video-ingest', { source })
       const msg = formatIngestStatusMessage(resp)
       emit({ status: 'queued', source, detail: msg })
+      showRecordNotice('Skill recording saved & queued', `${fileLabel} · ${msg}`, () => deps.openMainWindow?.())
       return { ok: true, state }
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : String(err)
       const detail = rawMsg.includes('503')
-        ? 'Video ingestion is disabled or missing a vision model in Prometheus config (learning.video_ingest).'
+        ? 'Saved locally, but Prometheus video ingestion is disabled or missing a vision model (learning.video_ingest).'
         : rawMsg
       emit({ status: 'error', source, detail })
+      if (savedLocalFile) {
+        showRecordNotice('Recording saved to folder', `${fileLabel} · ${detail}`, () => {
+          shell.showItemInFolder(savedLocalFile)
+        })
+      }
       return { ok: false, error: detail, state }
     }
   }
@@ -124,12 +219,14 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
         if (child !== proc) return
         child = null
         activeFilePath = null
+        closePillWindow()
         emit({ status: 'error', detail: `Could not start screen recording: ${err.message}` })
       })
 
       proc.on('exit', (code) => {
         if (child !== proc) return
         child = null
+        closePillWindow()
         if (!stopping && code && code !== 0) {
           activeFilePath = null
           emit({
@@ -146,8 +243,10 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
         source: outPath,
         detail: 'Recording selected area…'
       })
+      openPillWindow(displayBounds, rect)
       return { ok: true, state }
     } catch (err) {
+      closePillWindow()
       const error = err instanceof Error ? err.message : String(err)
       emit({ status: 'error', detail: error })
       return { ok: false, error, state }
@@ -157,6 +256,7 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
   async function stop(): Promise<SkillRecordActionResult> {
     const proc = child
     const filePath = activeFilePath
+    closePillWindow()
     if (!proc || !filePath) {
       emit(idleSkillRecordState())
       return { ok: false, error: 'No active recording to stop.', state }
@@ -195,15 +295,20 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
       await unlink(filePath).catch(() => undefined)
       const error = 'Recording file was empty — verify macOS Screen Recording permission for Beacon.'
       emit({ status: 'error', detail: error })
+      showRecordNotice('Screen recording failed', error)
       return { ok: false, error, state }
     }
     await chmod(filePath, 0o600).catch(() => undefined)
-    return submitToPrometheus(filePath)
+    lastSavedFilePath = filePath
+    // Immediately reveal the saved .mov artifact in Finder / file manager so the user sees it right away.
+    shell.showItemInFolder(filePath)
+    return submitToPrometheus(filePath, filePath)
   }
 
   async function cancel(): Promise<SkillRecordActionResult> {
     const proc = child
     const filePath = activeFilePath
+    closePillWindow()
     stopping = true
     child = null
     activeFilePath = null
@@ -248,11 +353,34 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
     return submitToPrometheus(valid.source)
   }
 
+  async function openFolder(): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const dir = await ensurePrivateRecordingsDir()
+      const err = await shell.openPath(dir)
+      return err ? { ok: false, error: err } : { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  async function revealRecording(rawPath?: unknown): Promise<{ ok: boolean; error?: string }> {
+    const candidate = typeof rawPath === 'string' && rawPath.trim() ? rawPath.trim() : lastSavedFilePath
+    if (!candidate) return openFolder()
+    const confined = isConfinedRecordingPath(candidate)
+    if (!confined) return { ok: false, error: 'path is outside local skill recordings folder' }
+    const st = await stat(confined).catch(() => null)
+    if (!st || !st.isFile()) return openFolder()
+    shell.showItemInFolder(confined)
+    return { ok: true }
+  }
+
   handleFromShell(IPC.SKILL_RECORD_STATE, () => state)
   handleFromShell(IPC.SKILL_RECORD_STOP, async () => stop())
   handleFromShell(IPC.SKILL_RECORD_CANCEL, async () => cancel())
   handleFromShell(IPC.SKILL_RECORD_PICK_VIDEO, async () => pickVideo())
   handleFromShell(IPC.SKILL_RECORD_INGEST_URL, async (_e, url: unknown) => ingestUrl(url))
+  handleFromShell(IPC.SKILL_RECORD_OPEN_FOLDER, async () => openFolder())
+  handleFromShell(IPC.SKILL_RECORD_REVEAL, async (_e, filePath?: unknown) => revealRecording(filePath))
 
   return {
     getState: () => state,
@@ -261,6 +389,7 @@ export function registerSkillRecordHandlers(deps: SkillRecordDeps): SkillRecorde
     stop,
     cancel,
     dispose: () => {
+      closePillWindow()
       if (child) {
         stopping = true
         try {

@@ -4,6 +4,10 @@
 import type { LassoBounds, LassoRect } from './lasso'
 
 export const SKILL_RECORD_MAX_AGE_MS = 24 * 60 * 60 * 1000
+export const RECORD_PILL_W = 296
+export const RECORD_PILL_H = 44
+export const SKILL_RECORD_COUNTDOWN_START = 3
+export const SKILL_RECORD_COUNTDOWN_STEP_MS = 750
 export const CACHEDIR_TAG_TEXT =
   'Signature: 8a477f597d28d172789f06886806bc55\n# Local Beacon skill recordings excluded from unencrypted backups.\n'
 export const NOBACKUP_TEXT = 'excluded from backups by Beacon skill-recording policy\n'
@@ -91,4 +95,56 @@ export function formatIngestStatusMessage(resp: unknown): string {
     if (typeof obj.message === 'string' && obj.message.trim()) return obj.message.trim()
   }
   return 'Sent to Prometheus — your skill draft will appear below once vision digest finishes.'
+}
+
+/**
+ * Place the floating live Recording Pill strictly OUTSIDE the recorded region (below → above →
+ * right → left → clamped top-center fallback) so the Stop control never blocks or pollutes the
+ * recorded area.
+ */
+export function placeRecordPillOutside(
+  displayBounds: LassoBounds,
+  selection: LassoRect,
+  pillW: number,
+  pillH: number,
+  workArea: LassoBounds,
+  margin = 12
+): { x: number; y: number } {
+  const absLeft = displayBounds.x + selection.x
+  const absTop = displayBounds.y + selection.y
+  const absRight = absLeft + selection.width
+  const absBottom = absTop + selection.height
+
+  const minX = workArea.x + margin
+  const maxX = Math.max(minX, workArea.x + workArea.width - pillW - margin)
+  const minY = workArea.y + margin
+  const maxY = Math.max(minY, workArea.y + workArea.height - pillH - margin)
+  const clampX = (v: number): number => Math.round(Math.max(minX, Math.min(maxX, v)))
+  const clampY = (v: number): number => Math.round(Math.max(minY, Math.min(maxY, v)))
+
+  const centeredX = clampX(absLeft + selection.width / 2 - pillW / 2)
+  const centeredY = clampY(absTop + selection.height / 2 - pillH / 2)
+
+  // 1. Below selection
+  const belowY = absBottom + margin
+  if (belowY + pillH <= workArea.y + workArea.height - margin) {
+    return { x: centeredX, y: Math.round(belowY) }
+  }
+  // 2. Above selection
+  const aboveY = absTop - pillH - margin
+  if (aboveY >= minY) {
+    return { x: centeredX, y: Math.round(aboveY) }
+  }
+  // 3. Right of selection
+  const rightX = absRight + margin
+  if (rightX + pillW <= workArea.x + workArea.width - margin) {
+    return { x: Math.round(rightX), y: centeredY }
+  }
+  // 4. Left of selection
+  const leftX = absLeft - pillW - margin
+  if (leftX >= minX) {
+    return { x: Math.round(leftX), y: centeredY }
+  }
+  // 5. Fullscreen fallback: top-center of workArea
+  return { x: clampX(workArea.x + (workArea.width - pillW) / 2), y: Math.round(minY) }
 }

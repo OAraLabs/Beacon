@@ -4,6 +4,7 @@ import App from './App'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { LassoOverlay } from './components/LassoOverlay'
 import { QuickCapture } from './components/QuickCapture'
+import { RecordPill } from './components/RecordPill'
 import { TrayHud } from './components/TrayHud'
 import { BrowserPopout } from './browser/BrowserPopout'
 import { TerminalWindow } from './components/TerminalWindow'
@@ -35,6 +36,8 @@ import './styles.css'
 const isCapture = window.location.hash === '#capture'
 // Screen Lasso (#lasso): fullscreen frozen-display region selector.
 const isLasso = window.location.hash === '#lasso'
+// Floating Skill Recording Pill (#record-pill): live REC timer + Stop & Save outside recorded area.
+const isRecordPill = window.location.hash === '#record-pill'
 // Tray HUD (harness sprint #8): same bundle, hash-routed like #capture — the tray popover window.
 const isHud = window.location.hash === '#hud'
 // Browser pop-out (Phase 3): the pane chrome as a whole window; main moves the web contents in.
@@ -62,6 +65,8 @@ ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
         <QuickCapture />
       ) : isLasso ? (
         <LassoOverlay />
+      ) : isRecordPill ? (
+        <RecordPill />
       ) : isHud ? (
         <TrayHud />
       ) : isBrowser ? (

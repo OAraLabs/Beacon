@@ -28,6 +28,7 @@ import {
   type LassoReplyDelivery,
   type LassoWindowTarget
 } from '@shared/lasso'
+import { SKILL_RECORD_COUNTDOWN_START, SKILL_RECORD_COUNTDOWN_STEP_MS } from '@shared/skill-record'
 
 // Screen Lasso overlay (#lasso) — fullscreen frozen-display window & region selector with a
 // floating action bar + searchable Micro-Soul card deck. Uses Beacon design tokens exclusively.
@@ -250,6 +251,44 @@ const edgeHandleStyle = (edge: 'n' | 's' | 'e' | 'w'): CSSProperties => {
   }
 }
 
+const countdownOverlayStyle: CSSProperties = {
+  position: 'absolute',
+  inset: 0,
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 8,
+  pointerEvents: 'none',
+  zIndex: 25
+}
+
+const countdownCircleStyle: CSSProperties = {
+  width: 72,
+  height: 72,
+  borderRadius: 'var(--r-round)',
+  background: 'var(--c-raise)',
+  border: '2px solid var(--sang)',
+  boxShadow: '0 10px 30px color-mix(in srgb, var(--c-base) 76%, transparent)',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  fontSize: 34,
+  fontWeight: 700,
+  fontFamily: 'var(--font-mono)',
+  color: 'var(--sang)'
+}
+
+const countdownLabelStyle: CSSProperties = {
+  padding: '4px 10px',
+  borderRadius: 'var(--r-round)',
+  background: 'var(--c-raise)',
+  border: '1px solid var(--c-line-bright)',
+  color: 'var(--c-text)',
+  fontSize: 11,
+  fontFamily: 'var(--font-mono)'
+}
+
 export function LassoOverlay() {
   const [frame, setFrame] = useState<LassoDisplayFrame | null>(null)
   const [dragging, setDragging] = useState(false)
@@ -260,6 +299,7 @@ export function LassoOverlay() {
     startX: number
     startY: number
   } | null>(null)
+  const [countdown, setCountdown] = useState<{ count: number; rect: LassoRect } | null>(null)
   const [rect, setRect] = useState<LassoRect | null>(null)
   const [selectedWindowLabel, setSelectedWindowLabel] = useState<string | undefined>(undefined)
   const [hoveredWindow, setHoveredWindow] = useState<LassoWindowTarget | null>(null)
@@ -347,6 +387,33 @@ export function LassoOverlay() {
     [frame, rect, busy]
   )
 
+  const beginRecordCountdown = useCallback(
+    (targetRect?: LassoRect): void => {
+      const box = targetRect ?? rect
+      if (!frame || !box || !isUsableSelection(box) || busy || countdown) return
+      setMoreOpen(false)
+      setAskMode('none')
+      setError('')
+      setRect(box)
+      setCountdown({ count: SKILL_RECORD_COUNTDOWN_START, rect: box })
+    },
+    [frame, rect, busy, countdown]
+  )
+
+  useEffect(() => {
+    if (!countdown) return
+    const timer = setTimeout(() => {
+      if (countdown.count > 1) {
+        setCountdown((cur) => (cur ? { ...cur, count: cur.count - 1 } : null))
+      } else {
+        const target = countdown.rect
+        setCountdown(null)
+        void commitRecord(target)
+      }
+    }, SKILL_RECORD_COUNTDOWN_STEP_MS)
+    return () => clearTimeout(timer)
+  }, [countdown, commitRecord])
+
   const commitHandoff = useCallback(
     async (
       prompt: string,
@@ -398,6 +465,10 @@ export function LassoOverlay() {
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         e.preventDefault()
+        if (countdown) {
+          setCountdown(null)
+          return
+        }
         if (askMode !== 'none') {
           setAskMode('none')
           setAskText('')
@@ -432,7 +503,7 @@ export function LassoOverlay() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [askMode, moreOpen, rect, hoveredWindow, cancel, commitCopy])
+  }, [countdown, askMode, moreOpen, rect, hoveredWindow, cancel, commitCopy])
 
   const startAdjust = (handle: LassoDragHandle, e: ReactPointerEvent<HTMLDivElement>): void => {
     if (e.button !== 0 || busy || !rect || !isUsableSelection(rect)) return
@@ -474,7 +545,7 @@ export function LassoOverlay() {
   }
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
-    if (e.button !== 0 || busy) return
+    if (e.button !== 0 || busy || countdown) return
     // Never start a fresh drag when clicking the floating bar, window quick-copy pill, or resize/move handles.
     if ((e.target as HTMLElement).closest('[data-lasso-bar="true"], [data-lasso-winpill="true"], [data-lasso-handle="true"]')) {
       return
@@ -545,7 +616,7 @@ export function LassoOverlay() {
         setSelectedWindowLabel(hit.app)
         setRect(hit.rect)
         if (frame.mode === 'record') {
-          void commitRecord(hit.rect)
+          beginRecordCountdown(hit.rect)
         } else if (frame.mode === 'act') {
           void commitHandoff(frame.seedGoal ?? '', false, frame.skillName ? `Run ${frame.skillName}` : 'Act', {
             mode: 'act',
@@ -562,7 +633,7 @@ export function LassoOverlay() {
     setRect(usable ? finalRect : null)
     setAnchor(null)
     if (usable && frame?.mode === 'record') {
-      void commitRecord(finalRect)
+      beginRecordCountdown(finalRect)
     } else if (usable && frame?.mode === 'act') {
       void commitHandoff(frame.seedGoal ?? '', false, frame.skillName ? `Run ${frame.skillName}` : 'Act', {
         mode: 'act',
@@ -685,7 +756,7 @@ export function LassoOverlay() {
             ) : null}
 
             {/* Interactive edge & corner resize handles once a box is locked */}
-            {hasSelection && !dragging ? (
+            {hasSelection && !dragging && !countdown ? (
               <>
                 {(['n', 's', 'e', 'w'] as const).map((edge) => (
                   <div
@@ -712,6 +783,14 @@ export function LassoOverlay() {
                   </div>
                 ))}
               </>
+            ) : null}
+
+            {/* 3… 2… 1… Recording countdown inside the selected region */}
+            {countdown ? (
+              <div style={countdownOverlayStyle} role="status" aria-live="assertive" data-testid="lasso-record-countdown">
+                <div style={countdownCircleStyle}>{countdown.count}</div>
+                <div style={countdownLabelStyle}>Recording starts in {countdown.count}… · Esc to cancel</div>
+              </div>
             ) : null}
           </div>
         </>
@@ -761,7 +840,7 @@ export function LassoOverlay() {
         </div>
       ) : null}
 
-      {hasSelection && !dragging && !adjusting && barPos ? (
+      {hasSelection && !dragging && !adjusting && !countdown && barPos ? (
         <div data-lasso-bar="true" style={barStyle(barPos.left, barPos.top)} role="toolbar" aria-label="Screen selection actions">
           {askMode !== 'none' ? (
             <>
@@ -842,8 +921,8 @@ export function LassoOverlay() {
               <button
                 style={chipBtn(false, busy)}
                 disabled={busy}
-                onClick={() => void commitRecord()}
-                title="Record this region as a reusable skill"
+                onClick={() => beginRecordCountdown()}
+                title="Record this region as a reusable skill (3-2-1 countdown)"
               >
                 Record
               </button>

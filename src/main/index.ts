@@ -2921,7 +2921,8 @@ app.whenReady().then(() => {
     onStateChanged: () => {
       updateTray()
       syncLassoTray()
-    }
+    },
+    openMainWindow: showWindow
   })
 
   lassoController = registerLassoHandlers({
