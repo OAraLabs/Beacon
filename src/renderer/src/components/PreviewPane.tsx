@@ -241,6 +241,8 @@ function RenderPreview({
   const [commentText, setCommentText] = useState('')
   const [feedbackNote, setFeedbackNote] = useState<string | null>(null)
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
+  const pickingRef = useRef(false)
+  const inflightBridgeRef = useRef(0)
 
   const artifactRef = liveArtifactId || target.artifactId || ''
 
@@ -279,11 +281,12 @@ function RenderPreview({
     if (target.renderKind !== 'html' || !artifactRef || selectedVersionId !== null) return
     const b = window.beacon
     if (!b) return
+    let alive = true
     const id = setInterval(() => {
       void b.artifacts
         .list()
         .then((rows) => {
-          if (!Array.isArray(rows)) return
+          if (!alive || !Array.isArray(rows)) return
           const match = rows.find((r) =>
             target.stateKey ? r.state_key === target.stateKey : r.name === target.title
           )
@@ -295,7 +298,10 @@ function RenderPreview({
         })
         .catch(() => undefined)
     }, 4000)
-    return () => clearInterval(id)
+    return () => {
+      alive = false
+      clearInterval(id)
+    }
   }, [target.renderKind, target.stateKey, target.title, artifactRef, selectedVersionId])
 
   const loadMeta = useCallback(() => {
@@ -326,15 +332,25 @@ function RenderPreview({
   }, [loadMeta])
 
   // Scoped postMessage bridge: only messages originating from THIS iframe's contentWindow are
-  // accepted, and every daemon call is pinned to THIS artifact's id (never caller-supplied).
+  // accepted, every daemon call is pinned to THIS artifact's id (never caller-supplied),
+  // historical version previews are read-only, and picked events require active user pick mode.
   useEffect(() => {
     if (target.renderKind !== 'html' || !artifactRef) return
+    const isHistoricalPreview = selectedVersionId !== null
+    const MAX_INFLIGHT_BRIDGE = 12
     const onMessage = (e: MessageEvent): void => {
       const win = iframeRef.current?.contentWindow
       if (!win || e.source !== win) return
       const msg = parseArtifactBridgeMessage(e.data)
       if (!msg) return
+      if (msg.oara === 'pick-cancel') {
+        pickingRef.current = false
+        setPicking(false)
+        return
+      }
       if (msg.oara === 'picked') {
+        if (!pickingRef.current) return
+        pickingRef.current = false
         setPicking(false)
         setPicked({ tag: msg.tag, snippet: msg.snippet })
         setCommentOpen(true)
@@ -351,89 +367,104 @@ function RenderPreview({
         reply({ result: { id: artifactRef, name: target.title, stateKey: target.stateKey ?? artifactRef } })
         return
       }
+      if (isHistoricalPreview && (msg.op === 'set' || msg.op === 'delete' || msg.op === 'clear')) {
+        reply({ error: 'read-only preview of historical version' })
+        return
+      }
       const b = window.beacon
       if (!b) {
         reply({ error: 'not connected' })
         return
       }
+      if (inflightBridgeRef.current >= MAX_INFLIGHT_BRIDGE) {
+        reply({ error: 'too many concurrent state requests' })
+        return
+      }
+      const runBridged = <T,>(work: Promise<T>, onOk: (res: T) => void, onErr?: () => void): void => {
+        inflightBridgeRef.current += 1
+        void work
+          .then((res) => {
+            onOk(res)
+          })
+          .catch((err) => {
+            onErr?.()
+            reply({ error: err instanceof Error ? err.message : String(err) })
+          })
+          .finally(() => {
+            inflightBridgeRef.current = Math.max(0, inflightBridgeRef.current - 1)
+          })
+      }
       const base = `/api/artifacts/${encodeURIComponent(artifactRef)}/state`
       if (msg.op === 'getAll') {
-        void b.daemon
-          .get(base)
-          .then((res) => {
-            const data = (res as { data?: Record<string, unknown> } | null)?.data ?? {}
-            setStateCount(Object.keys(data).length)
-            reply({ result: data })
-          })
-          .catch((err) => reply({ error: err instanceof Error ? err.message : String(err) }))
+        runBridged(b.daemon.get(base), (res) => {
+          const data = (res as { data?: Record<string, unknown> } | null)?.data ?? {}
+          setStateCount(Object.keys(data).length)
+          reply({ result: data })
+        })
         return
       }
       if (msg.op === 'get' && msg.key) {
-        void b.daemon
-          .get(base)
-          .then((res) => {
-            const data = (res as { data?: Record<string, unknown> } | null)?.data ?? {}
-            reply({ result: Object.prototype.hasOwnProperty.call(data, msg.key!) ? data[msg.key!] : null })
-          })
-          .catch((err) => reply({ error: err instanceof Error ? err.message : String(err) }))
+        const key = msg.key
+        runBridged(b.daemon.get(base), (res) => {
+          const data = (res as { data?: Record<string, unknown> } | null)?.data ?? {}
+          reply({ result: Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null })
+        })
         return
       }
       if (msg.op === 'set' && msg.key) {
         setStateStatus('saving')
-        void b.daemon
-          .write(`${base}/${encodeURIComponent(msg.key)}`, { value: msg.value }, 'PUT')
-          .then((res) => {
+        runBridged(
+          b.daemon.write(`${base}/${encodeURIComponent(msg.key)}`, { value: msg.value }, 'PUT'),
+          (res) => {
             setStateStatus('saved')
             setStateCount((c) => Math.max(c, 1))
             reply({ result: res })
-          })
-          .catch((err) => {
-            setStateStatus('error')
-            reply({ error: err instanceof Error ? err.message : String(err) })
-          })
+          },
+          () => setStateStatus('error')
+        )
         return
       }
       if (msg.op === 'delete' && msg.key) {
         setStateStatus('saving')
-        void b.daemon
-          .write(`${base}/${encodeURIComponent(msg.key)}`, undefined, 'DELETE')
-          .then((res) => {
+        runBridged(
+          b.daemon.write(`${base}/${encodeURIComponent(msg.key)}`, undefined, 'DELETE'),
+          (res) => {
             setStateStatus('saved')
+            if ((res as { deleted?: boolean } | null)?.deleted) {
+              setStateCount((c) => Math.max(0, c - 1))
+            }
             reply({ result: res })
-            loadMeta()
-          })
-          .catch((err) => {
-            setStateStatus('error')
-            reply({ error: err instanceof Error ? err.message : String(err) })
-          })
+          },
+          () => setStateStatus('error')
+        )
         return
       }
       if (msg.op === 'clear') {
         setStateStatus('saving')
-        void b.daemon
-          .write(base, undefined, 'DELETE')
-          .then((res) => {
+        runBridged(
+          b.daemon.write(base, undefined, 'DELETE'),
+          (res) => {
             setStateStatus('saved')
             setStateCount(0)
             reply({ result: res })
-          })
-          .catch((err) => {
-            setStateStatus('error')
-            reply({ error: err instanceof Error ? err.message : String(err) })
-          })
+          },
+          () => setStateStatus('error')
+        )
       }
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [artifactRef, target.renderKind, target.title, target.stateKey, loadMeta])
+  }, [artifactRef, selectedVersionId, target.renderKind, target.title, target.stateKey])
 
   const togglePick = (): void => {
     const next = !picking
+    pickingRef.current = next
     setPicking(next)
     if (next) setCommentOpen(true)
     try {
       iframeRef.current?.contentWindow?.postMessage({ oara: 'pick', active: next }, '*')
     } catch {
+      pickingRef.current = false
       setPicking(false)
     }
   }
@@ -458,11 +489,14 @@ function RenderPreview({
     setRestoring(true)
     setFeedbackNote(null)
     try {
-      await b.daemon.write(
+      const res = (await b.daemon.write(
         `/api/artifacts/${encodeURIComponent(artifactRef)}/versions/${encodeURIComponent(selectedVersionId)}/restore`,
         undefined,
         'POST'
-      )
+      )) as { new_id?: string } | null
+      if (res && typeof res.new_id === 'string' && /^[0-9a-f]{16}$/.test(res.new_id)) {
+        setLiveArtifactId(res.new_id)
+      }
       setSelectedVersionId(null)
       setReloadNonce((n) => n + 1)
       loadMeta()

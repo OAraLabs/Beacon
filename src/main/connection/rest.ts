@@ -471,6 +471,12 @@ export class RestClient {
 
   /** GET /api/artifacts/{id}/versions/{versionId} — historical snapshot bytes for version preview. */
   async downloadArtifactVersion(id: string, versionId: string): Promise<Buffer> {
+    if (!id || id === '.' || id === '..' || id.includes('/') || id.includes('\\')) {
+      throw new Error('invalid artifact id')
+    }
+    if (!/^[0-9a-f]{16}$/.test(versionId)) {
+      throw new Error('invalid artifact version id')
+    }
     const res = await this.send(
       `${this.apiBase}/api/artifacts/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}`,
       {
@@ -479,6 +485,8 @@ export class RestClient {
       }
     )
     if (!res.ok) throw new Error(`HTTP ${res.status}: GET /api/artifacts/${id}/versions/${versionId} — ${await safeText(res)}`)
+    const declared = Number(res.headers.get('content-length') ?? '0')
+    if (declared > ARTIFACT_MAX_BYTES) throw new Error(`artifact version too large (${declared} bytes > ${ARTIFACT_MAX_BYTES})`)
     const buf = Buffer.from(await res.arrayBuffer())
     if (buf.byteLength > ARTIFACT_MAX_BYTES) throw new Error(`artifact version too large (${buf.byteLength} bytes)`)
     return buf

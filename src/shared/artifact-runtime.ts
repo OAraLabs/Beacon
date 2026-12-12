@@ -63,18 +63,27 @@ export type ArtifactBridgeMessage =
       tag: string
       snippet: string
     }
+  | {
+      oara: 'pick-cancel'
+    }
 
 const ALLOWED_OPS = new Set<ArtifactBridgeOp>(['info', 'getAll', 'get', 'set', 'delete', 'clear'])
+const PICKED_TAG_RE = /^[a-z][a-z0-9-]{0,31}$/
+const utf8ByteLength = (s: string): number => new TextEncoder().encode(s).byteLength
 
 /** Validate an incoming postMessage payload from a sandboxed HTML artifact iframe. */
 export function parseArtifactBridgeMessage(raw: unknown): ArtifactBridgeMessage | null {
   if (!raw || typeof raw !== 'object') return null
   const msg = raw as Record<string, unknown>
 
+  if (msg.oara === 'pick-cancel') {
+    return { oara: 'pick-cancel' }
+  }
+
   if (msg.oara === 'picked') {
-    const tag = typeof msg.tag === 'string' ? msg.tag.trim().slice(0, 32).toLowerCase() : ''
+    const tag = typeof msg.tag === 'string' ? msg.tag.trim().toLowerCase() : ''
+    if (!PICKED_TAG_RE.test(tag)) return null
     const snippet = typeof msg.snippet === 'string' ? msg.snippet.replace(/\s+/g, ' ').trim().slice(0, 240) : ''
-    if (!tag) return null
     return { oara: 'picked', tag, snippet }
   }
 
@@ -93,7 +102,7 @@ export function parseArtifactBridgeMessage(raw: unknown): ArtifactBridgeMessage 
       } catch {
         return null
       }
-      if (serialized === undefined || serialized.length > ARTIFACT_BRIDGE_MAX_VALUE_BYTES) return null
+      if (serialized === undefined || utf8ByteLength(serialized) > ARTIFACT_BRIDGE_MAX_VALUE_BYTES) return null
       return { oara: 'call', id, op, key: msg.key, value: msg.value }
     }
     return { oara: 'call', id, op, key: msg.key }
@@ -179,7 +188,7 @@ function buildRuntimeScript(meta: { artifactId: string; artifactName?: string; s
     name: meta.artifactName ?? '',
     stateKey: meta.stateKey ?? meta.artifactId
   }).replace(/</g, '\\u003c')
-  return `<script data-oara-runtime>(function(){if(window.__oaraRuntimeLoaded)return;window.__oaraRuntimeLoaded=true;var META=${safeMeta};var seq=0,pending=new Map(),picking=false,lastEl=null,themeState={mode:'dark',plate:'dark'},themeSubs=new Set();function rpc(op,extra){if(window.parent===window)return Promise.resolve(null);return new Promise(function(ok,fail){var id=++seq;pending.set(id,[ok,fail]);var msg=Object.assign({oara:'call',id:id,op:op},extra||{});window.parent.postMessage(msg,'*');});}function applyTheme(m){if(!m)return;var mode=m.mode==='light'?'light':'dark';var plate=typeof m.plate==='string'?m.plate:mode;themeState={mode:mode,plate:plate};document.documentElement.setAttribute('data-oara-mode',mode);themeSubs.forEach(function(fn){try{fn(themeState);}catch(_){}});}window.addEventListener('message',function(e){if(e.source!==window.parent||!e.data||typeof e.data!=='object')return;var m=e.data;if(m.oara==='reply'&&pending.has(m.id)){var cb=pending.get(m.id);pending.delete(m.id);if(m.error)cb[1](new Error(String(m.error)));else cb[0](m.result);}else if(m.oara==='pick'){setPicking(Boolean(m.active));}else if(m.oara==='theme'){applyTheme(m);}});function clearHover(){if(lastEl){lastEl.removeAttribute('data-oara-pick-hover');lastEl=null;}}function onOver(e){if(!picking)return;clearHover();if(e.target&&e.target.setAttribute){lastEl=e.target;lastEl.setAttribute('data-oara-pick-hover','1');}}function onClick(e){if(!picking)return;e.preventDefault();e.stopPropagation();var el=e.target;setPicking(false);var tag=el&&el.tagName?String(el.tagName).toLowerCase():'element';var txt=el&&el.innerText?String(el.innerText):el&&el.textContent?String(el.textContent):'';window.parent.postMessage({oara:'picked',tag:tag,snippet:txt.replace(/\\s+/g,' ').trim().slice(0,220)},'*');}function onKey(e){if(picking&&e.key==='Escape'){setPicking(false);}}function setPicking(on){picking=on;clearHover();if(on){document.addEventListener('mouseover',onOver,true);document.addEventListener('click',onClick,true);document.addEventListener('keydown',onKey,true);}else{document.removeEventListener('mouseover',onOver,true);document.removeEventListener('click',onClick,true);document.removeEventListener('keydown',onKey,true);}}var state={getAll:function(){return rpc('getAll');},get:function(k){return rpc('get',{key:String(k)});},set:function(k,v){return rpc('set',{key:String(k),value:v});},delete:function(k){return rpc('delete',{key:String(k)});},list:function(){return rpc('getAll').then(function(d){return d&&typeof d==='object'?Object.keys(d):[];});},clear:function(){return rpc('clear');}};var compatStorage={get:function(k){return state.get(k).then(function(v){return v===null||v===undefined?null:{key:String(k),value:typeof v==='string'?v:JSON.stringify(v)};});},set:function(k,v){return state.set(k,v).then(function(){return{key:String(k),value:typeof v==='string'?v:JSON.stringify(v)};});},delete:function(k){return state.delete(k).then(function(){return{key:String(k),deleted:true};});},list:function(prefix){return state.list().then(function(ks){var p=prefix?String(prefix):'';return{keys:p?ks.filter(function(k){return k.indexOf(p)===0;}):ks};});}};var theme={current:function(){return Object.assign({},themeState);},onChange:function(fn){if(typeof fn!=='function')return function(){};themeSubs.add(fn);return function(){themeSubs.delete(fn);};}};window.oara={version:1,state:state,theme:theme,artifact:{info:function(){return rpc('info').catch(function(){return META;});}}};if(!window.storage)window.storage=compatStorage;if(!window.claude)window.claude={storage:compatStorage};})();</script>`
+  return `<script data-oara-runtime>(function(){if(window.__oaraRuntimeLoaded)return;window.__oaraRuntimeLoaded=true;var META=${safeMeta};var seq=0,pending=new Map(),picking=false,lastEl=null,themeState={mode:'dark',plate:'dark'},themeSubs=new Set();function rpc(op,extra){if(window.parent===window)return Promise.resolve(null);return new Promise(function(ok,fail){var id=++seq;pending.set(id,[ok,fail]);var msg=Object.assign({oara:'call',id:id,op:op},extra||{});window.parent.postMessage(msg,'*');});}function applyTheme(m){if(!m)return;var mode=m.mode==='light'?'light':'dark';var plate=typeof m.plate==='string'?m.plate:mode;themeState={mode:mode,plate:plate};document.documentElement.setAttribute('data-oara-mode',mode);themeSubs.forEach(function(fn){try{fn(themeState);}catch(_){}});}window.addEventListener('message',function(e){if(e.source!==window.parent||!e.data||typeof e.data!=='object')return;var m=e.data;if(m.oara==='reply'&&pending.has(m.id)){var cb=pending.get(m.id);pending.delete(m.id);if(m.error)cb[1](new Error(String(m.error)));else cb[0](m.result);}else if(m.oara==='pick'){setPicking(Boolean(m.active));}else if(m.oara==='theme'){applyTheme(m);}});function clearHover(){if(lastEl){lastEl.removeAttribute('data-oara-pick-hover');lastEl=null;}}function onOver(e){if(!picking)return;clearHover();if(e.target&&e.target.setAttribute){lastEl=e.target;lastEl.setAttribute('data-oara-pick-hover','1');}}function onClick(e){if(!picking)return;e.preventDefault();e.stopPropagation();var el=e.target;setPicking(false);var tag=el&&el.tagName?String(el.tagName).toLowerCase():'element';var txt=el&&el.innerText?String(el.innerText):el&&el.textContent?String(el.textContent):'';window.parent.postMessage({oara:'picked',tag:tag,snippet:txt.replace(/\\s+/g,' ').trim().slice(0,220)},'*');}function onKey(e){if(picking&&e.key==='Escape'){setPicking(false);window.parent.postMessage({oara:'pick-cancel'},'*');}}function setPicking(on){picking=on;clearHover();if(on){document.addEventListener('mouseover',onOver,true);document.addEventListener('click',onClick,true);document.addEventListener('keydown',onKey,true);}else{document.removeEventListener('mouseover',onOver,true);document.removeEventListener('click',onClick,true);document.removeEventListener('keydown',onKey,true);}}var state={getAll:function(){return rpc('getAll');},get:function(k){return rpc('get',{key:String(k)});},set:function(k,v){return rpc('set',{key:String(k),value:v});},delete:function(k){return rpc('delete',{key:String(k)});},list:function(){return rpc('getAll').then(function(d){return d&&typeof d==='object'?Object.keys(d):[];});},clear:function(){return rpc('clear');}};var compatStorage={get:function(k){return state.get(k).then(function(v){return v===null||v===undefined?null:{key:String(k),value:typeof v==='string'?v:JSON.stringify(v)};});},set:function(k,v){return state.set(k,v).then(function(){return{key:String(k),value:typeof v==='string'?v:JSON.stringify(v)};});},delete:function(k){return state.delete(k).then(function(){return{key:String(k),deleted:true};});},list:function(prefix){return state.list().then(function(ks){var p=prefix?String(prefix):'';return{keys:p?ks.filter(function(k){return k.indexOf(p)===0;}):ks};});}};var theme={current:function(){return Object.assign({},themeState);},onChange:function(fn){if(typeof fn!=='function')return function(){};themeSubs.add(fn);return function(){themeSubs.delete(fn);};}};window.oara={version:1,state:state,theme:theme,artifact:{info:function(){return rpc('info').catch(function(){return META;});}}};if(!window.storage)window.storage=compatStorage;if(!window.claude)window.claude={storage:compatStorage};})();</script>`
 }
 
 /** Inject the offline OAra CSS kit + window.oara.state runtime into an HTML artifact document. */
@@ -197,6 +206,11 @@ export function injectArtifactRuntime(
   if (htmlMatch) {
     const idx = htmlMatch.index + htmlMatch[0].length
     return `${html.slice(0, idx)}<head>${bundle}</head>${html.slice(idx)}`
+  }
+  const doctypeMatch = /^\s*<!doctype\b[^>]*>/i.exec(html)
+  if (doctypeMatch) {
+    const idx = doctypeMatch.index + doctypeMatch[0].length
+    return `${html.slice(0, idx)}${bundle}${html.slice(idx)}`
   }
   return `${bundle}${html}`
 }
