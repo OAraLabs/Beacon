@@ -376,6 +376,10 @@ console.log('[smoke] === 14. interactive artifacts: state bridge, versions, comm
   assert(parseArtifactBridgeMessage({ oara: 'call', id: 3, op: 'set', key: '../escape', value: 1 }) === null, 'bridge rejects path-traversal key')
   assert(parseArtifactBridgeMessage({ oara: 'call', id: 4, op: 'set', key: 'big', value: 'x'.repeat(ARTIFACT_BRIDGE_MAX_VALUE_BYTES + 10) }) === null, 'bridge rejects oversize payload')
   assert(parseArtifactBridgeMessage({ oara: 'call', id: 5, op: 'exec' }) === null, 'bridge rejects unknown op')
+  assert(parseArtifactBridgeMessage({ oara: 'call', id: 6, op: 'restore', key: 'a' }) === null, 'bridge rejects restore op — version restore is never reachable from artifact JS')
+  assert(parseArtifactBridgeMessage({ oara: 'call', id: 7, op: 'versions' }) === null, 'bridge rejects versions op — version routes are never reachable from artifact JS')
+  const withForeignId = parseArtifactBridgeMessage({ oara: 'call', id: 8, op: 'get', key: 'items', artifactId: 'ffffffffffffffff' })
+  assert(withForeignId !== null && !('artifactId' in withForeignId), 'bridge strips/ignores any caller-supplied artifactId — parent always pins its own id')
   assert(parseArtifactBridgeMessage({ oara: 'picked', tag: 'button', snippet: 'Save row' })?.oara === 'picked', 'bridge accepts element pick reply')
 
   const fb = formatArtifactFeedbackPrompt('tracker.html', 'Make this column sortable', { tag: 'th', snippet: 'Status' })
@@ -389,6 +393,12 @@ console.log('[smoke] === 14. interactive artifacts: state bridge, versions, comm
   assert(injected.includes('data-oara-mode') && injected.includes('theme:theme'), 'injected runtime supports live Beacon skin theme sync (window.oara.theme)')
   assert(ARTIFACT_STARTER_APPS.length >= 4 && panel.includes('ARTIFACT_STARTER_APPS'), 'ArtifactsPanel exposes 1-click interactive mini-app starter prompts')
   assert(proto.includes('injectArtifactRuntime(') && proto.includes('buildArtifactHtmlCsp('), 'artifact-protocol wires runtime injection and opt-in CDN CSP builder')
+  assert(
+    pane.includes('sandbox="allow-scripts"') &&
+      !/sandbox="[^"]*allow-modals/.test(pane) &&
+      !/sandbox="[^"]*allow-same-origin/.test(pane),
+    'PreviewPane HTML iframe keeps strict sandbox="allow-scripts" (no allow-modals, no allow-same-origin)'
+  )
   assert(pane.includes('parseArtifactBridgeMessage(') && pane.includes('/state') && pane.includes('/versions') && pane.includes('pushThemeToIframe') && pane.includes('setLiveArtifactId'), 'PreviewPane wires scoped postMessage state bridge, live theme sync, auto-update, and version switcher')
   assert(skin.includes('ARTIFACT_CDN_SETTING_KEY') && ARTIFACT_CDN_SETTING_KEY === 'artifacts:allowExternalCdn', 'SkinTab wires opt-in external CDN setting toggle')
 }

@@ -567,14 +567,19 @@ function RenderPreview({
             Comment
           </button>
         ) : null}
-        {target.renderKind === 'html' && view === 'rendered' ? (
+        {target.renderKind === 'html' && artifactRef ? (
           <button
             type="button"
             style={copyBtn()}
-            onClick={() => iframeRef.current?.contentWindow?.print()}
-            title="Print or save rendered artifact as PDF"
+            onClick={() =>
+              void window.beacon?.artifacts
+                .download(artifactRef, target.title)
+                .then((r) => setFeedbackNote(r && r.ok ? 'Saved to Downloads.' : 'Download failed.'))
+                .catch(() => setFeedbackNote('Download failed.'))
+            }
+            title="Save this HTML artifact to Downloads"
           >
-            Print / PDF
+            Save HTML
           </button>
         ) : null}
         {target.renderKind === 'html' && stateCount > 0 ? (
@@ -711,9 +716,9 @@ function RenderPreview({
           key={`${activeIframeSrc}:${reloadNonce}`}
           ref={iframeRef}
           onLoad={pushThemeToIframe}
-          // allow-scripts WITHOUT allow-same-origin: the page runs under an opaque origin and its
-          // response CSP has no network sources by default (or curated CDNs only when opted in).
-          sandbox="allow-scripts allow-modals"
+          // allow-scripts WITHOUT allow-same-origin or allow-modals: opaque origin, no modal
+          // spoofing/DoS, and zero network by default (or curated CDNs only when opted in).
+          sandbox="allow-scripts"
           src={activeIframeSrc}
           title={target.title}
           style={{
