@@ -13,6 +13,17 @@ export const MCP_SERVERS_PATH = '/api/mcp/servers'
 
 export type McpTransport = 'stdio' | 'http' | 'sse'
 export type McpHealth = 'connected' | 'failed' | 'disabled' | 'unknown'
+export type McpOAuthState = 'none' | 'connected' | 'expired'
+
+/** Non-secret OAuth status returned by Prometheus on GET /api/mcp/servers and POST /oauth/complete.
+ *  Tokens never leave Prometheus and this model has no field that could hold one. */
+export interface McpOAuthInfo {
+  status: McpOAuthState
+  hasRefreshToken: boolean
+  expiresAt?: number
+  scope?: string
+  issuer?: string
+}
 
 export interface McpToolInfo {
   name: string
@@ -46,9 +57,30 @@ export interface McpServer {
   /** NAMES of the headers the daemon sends this server (its `header_names`). The values are the
    *  sign-in secret: the daemon never returns them, and this model has no field that could hold one. */
   headerNames: string[]
+  /** Non-secret OAuth status when Prometheus reports it for a remote server. */
+  oauth?: McpOAuthInfo
 }
 
 const asStr = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined)
+
+/** Parse Prometheus's non-secret OAuth status block, dropping any unknown/secret fields. */
+export function parseMcpOAuth(raw: unknown): McpOAuthInfo | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const o = raw as Record<string, unknown>
+  const status = o.status
+  if (status !== 'none' && status !== 'connected' && status !== 'expired') return undefined
+  const info: McpOAuthInfo = {
+    status,
+    hasRefreshToken: o.has_refresh_token === true || o.hasRefreshToken === true
+  }
+  const expires = o.expires_at ?? o.expiresAt
+  if (typeof expires === 'number' && Number.isFinite(expires)) info.expiresAt = expires
+  const scope = asStr(o.scope)
+  if (scope) info.scope = scope
+  const issuer = asStr(o.issuer)
+  if (issuer) info.issuer = issuer
+  return info
+}
 
 /**
  * Tolerant wire → model, matched to the SHIPPED Prometheus#342 shape (captured live 2026-08-29):
@@ -105,6 +137,7 @@ export function parseMcpServers(raw: unknown): McpServer[] {
       : []
     const rawAllowed = (o.allowed_tools ?? o.allowedTools) as unknown
     const allowedTools = Array.isArray(rawAllowed) ? rawAllowed.filter((x): x is string => typeof x === 'string') : null
+    const oauth = parseMcpOAuth(o.oauth)
     out.push({
       id,
       name: id,
@@ -117,7 +150,8 @@ export function parseMcpServers(raw: unknown): McpServer[] {
       healthDetail: healthDetail || (healthState && health === 'failed' ? healthState : undefined),
       tools,
       allowedTools,
-      headerNames: Array.isArray(o.header_names) ? o.header_names.filter((x): x is string => typeof x === 'string') : []
+      headerNames: Array.isArray(o.header_names) ? o.header_names.filter((x): x is string => typeof x === 'string') : [],
+      ...(oauth ? { oauth } : {})
     })
   }
   return out
@@ -186,6 +220,8 @@ const HEADER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9-]*$/
 const TOKEN_MAX = 4096
 // eslint-disable-next-line no-control-regex
 const CONTROL_RE = /[\u0000-\u001f\u007f]/
+// eslint-disable-next-line no-control-regex
+const CONTROL_G_RE = /[\u0000-\u001f\u007f]+/g
 
 /** Query names that carry a credential. An address is stored, listed and shown, so it is no place for one. */
 const SECRET_QUERY_RE = /(^|[_-])(key|apikey|api_key|token|secret|sig|signature|auth|password|passwd|pwd)$/i
@@ -286,6 +322,10 @@ export function scrubWriteError(message: string, body: unknown): string {
   if (Array.isArray(list)) for (const e of list) if (e && typeof e === 'object' && typeof (e as Record<string, unknown>).api_key === 'string') values.push(((e as Record<string, unknown>).api_key as string).trim())
   const custom = ((body as Record<string, unknown>).stt as Record<string, unknown> | undefined)?.custom as Record<string, unknown> | undefined
   if (custom && typeof custom === 'object' && typeof custom.key === 'string') values.push(custom.key.trim())
+  for (const direct of ['code', 'state']) {
+    const v = (body as Record<string, unknown>)[direct]
+    if (typeof v === 'string' && v.trim()) values.push(v.trim())
+  }
   for (const key of ['headers', 'env', 'values', 'workspace']) {
     const map = (body as Record<string, unknown>)[key]
     if (!map || typeof map !== 'object') continue
@@ -402,6 +442,158 @@ export function addServerProblem(req: { name: string; transport: McpTransport; c
   if (!url) return `an ${req.transport} server needs a URL`
   if (!/^https?:\/\//.test(url)) return 'the URL must start with http:// or https://'
   return ''
+}
+
+// ── MCP OAuth 2.1 browser sign-in (pure validation & wire types) ───────────────────────────────
+
+export const MCP_OAUTH_CALLBACK_PATH = '/oauth/callback'
+/** Maximum time the loopback listener may remain open waiting for one callback (10 minutes). */
+export const MCP_OAUTH_WAIT_MS = 10 * 60 * 1000
+export const MCP_SERVER_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/
+
+export interface McpOAuthPrepareOk {
+  ok: true
+  flowId: string
+  serverName: string
+  issuer: string
+  issuerHost: string
+  authorizeHost: string
+}
+
+export interface McpOAuthPrepareFail {
+  ok: false
+  kind: 'not-connected' | 'unsupported' | 'main-key' | 'refused' | 'invalid-response' | 'listener-failed'
+  detail: string
+}
+
+export type McpOAuthPrepareResult = McpOAuthPrepareOk | McpOAuthPrepareFail
+
+export type McpOAuthConfirmResult =
+  | { ok: true; applies: string; oauth?: McpOAuthInfo }
+  | {
+      ok: false
+      kind: 'no-flow' | 'declined' | 'timed-out' | 'canceled' | 'browser-failed' | 'exchange-failed' | 'not-connected'
+      detail: string
+    }
+
+/** Strictly loopback hostnames only (localhost, 127.0.0.1, or ::1). */
+export function isLoopbackHost(host: string): boolean {
+  const h = host.trim().replace(/^\[|\]$/g, '').toLowerCase()
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1'
+}
+
+/** Validate an OAuth URL (authorize_url or issuer): strictly https://, valid host, no userinfo or control chars. */
+export function validateOAuthHttpsUrl(
+  raw: unknown,
+  label = 'URL'
+): { ok: true; url: string; host: string; origin: string } | { ok: false; detail: string } {
+  if (typeof raw !== 'string') return { ok: false, detail: `Prometheus did not return a valid ${label}.` }
+  const trimmed = raw.trim()
+  if (!trimmed || /\s/.test(trimmed) || CONTROL_RE.test(trimmed) || trimmed.includes('\\')) {
+    return { ok: false, detail: `Prometheus returned an invalid ${label}.` }
+  }
+  let u: URL
+  try {
+    u = new URL(trimmed)
+  } catch {
+    return { ok: false, detail: `Prometheus returned an unparseable ${label}.` }
+  }
+  if (u.protocol !== 'https:') {
+    return { ok: false, detail: `Refused to open a non-HTTPS ${label}.` }
+  }
+  if (!u.hostname || u.username || u.password) {
+    return { ok: false, detail: `Prometheus returned a malformed ${label}.` }
+  }
+  return { ok: true, url: u.toString(), host: u.host.toLowerCase(), origin: u.origin.toLowerCase() }
+}
+
+/** Extract display host from an https:// issuer URL, or '' if absent/invalid. */
+export function oauthIssuerHostLabel(issuer: string | undefined): string {
+  if (!issuer) return ''
+  const v = validateOAuthHttpsUrl(issuer, 'issuer')
+  return v.ok ? v.host : ''
+}
+
+export interface ParsedOAuthStart {
+  authorizeUrl: string
+  authorizeHost: string
+  state: string
+  issuer: string
+  issuerHost: string
+  expiresIn: number
+  scope?: string
+}
+
+/** Validate POST /api/mcp/servers/{name}/oauth/start response before showing host confirmation. */
+export function parseOAuthStartResponse(
+  raw: unknown
+): { ok: true; start: ParsedOAuthStart } | { ok: false; detail: string } {
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, detail: 'Prometheus returned an unexpected OAuth start response.' }
+  }
+  const o = raw as Record<string, unknown>
+  const auth = validateOAuthHttpsUrl(o.authorize_url, 'authorization URL')
+  if (!auth.ok) return auth
+  const iss = validateOAuthHttpsUrl(o.issuer, 'sign-in issuer URL')
+  if (!iss.ok) return iss
+  const state = typeof o.state === 'string' ? o.state : ''
+  if (state.length < 16 || state.length > 512 || /\s/.test(state) || CONTROL_RE.test(state)) {
+    return { ok: false, detail: 'Prometheus returned an invalid OAuth state token.' }
+  }
+  const rawExp = typeof o.expires_in === 'number' && Number.isFinite(o.expires_in) ? Math.floor(o.expires_in) : 600
+  const expiresIn = Math.max(60, Math.min(600, rawExp))
+  const scope = asStr(o.scope)
+  return {
+    ok: true,
+    start: {
+      authorizeUrl: auth.url,
+      authorizeHost: auth.host,
+      state,
+      issuer: iss.url,
+      issuerHost: iss.host,
+      expiresIn,
+      ...(scope ? { scope } : {})
+    }
+  }
+}
+
+export type ParsedOAuthCallback =
+  | { kind: 'not-ours' }
+  | { kind: 'declined'; detail: string }
+  | { kind: 'code'; code: string; state: string }
+
+/** Parse one loopback callback request. Only callbacks matching `/oauth/callback` AND the expected
+ *  `state` (compared via caller-supplied constant-time comparator) are accepted. */
+export function parseOAuthCallbackUrl(
+  rawReqUrl: string,
+  expectedState: string,
+  stateEquals: (a: string, b: string) => boolean
+): ParsedOAuthCallback {
+  if (!expectedState || !rawReqUrl || !rawReqUrl.startsWith('/') || rawReqUrl.startsWith('//')) {
+    return { kind: 'not-ours' }
+  }
+  let u: URL
+  try {
+    u = new URL(rawReqUrl, 'http://127.0.0.1')
+  } catch {
+    return { kind: 'not-ours' }
+  }
+  if (u.origin !== 'http://127.0.0.1' || u.pathname !== MCP_OAUTH_CALLBACK_PATH) return { kind: 'not-ours' }
+  const state = u.searchParams.get('state') ?? ''
+  if (!state || !stateEquals(state, expectedState)) return { kind: 'not-ours' }
+  const err = u.searchParams.get('error')
+  if (err) {
+    const desc = u.searchParams.get('error_description') ?? ''
+    const coCode = u.searchParams.get('code') ?? ''
+    const clean = (s: string): string =>
+      scrubSecret(s.replace(CONTROL_G_RE, ' ').trim(), expectedState, state, coCode).slice(0, 140)
+    const e = clean(err)
+    const d = clean(desc)
+    return { kind: 'declined', detail: d ? `${e}: ${d}` : e || 'Sign-in was declined.' }
+  }
+  const code = u.searchParams.get('code') ?? ''
+  if (!code || code.length > 4096 || CONTROL_RE.test(code)) return { kind: 'not-ours' }
+  return { kind: 'code', code, state }
 }
 
 // ── Captured wire fixture ────────────────────────────────────────────────────

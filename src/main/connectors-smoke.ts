@@ -17,10 +17,12 @@ import {
   toolAllowed,
   type McpToolInfo,
   DEFAULT_TOKEN_HEADER,
+  isLoopbackHost,
   MAIN_KEY_NOTE,
   holdsMainKey,
   keyKnowledge,
   offersWrites,
+  parseMcpOAuth,
   scrubSecret,
   scrubWriteError,
   tokenHeaderValue,
@@ -36,6 +38,8 @@ import {
   filterConnectorCatalog,
   findInstalledForPreset,
   initialPresetDraft,
+  presetOAuthProblem,
+  presetOAuthServerBody,
   presetProblem,
   presetServerBody
 } from '@shared/connector-catalog'
@@ -263,6 +267,31 @@ console.log('[smoke] === 6. curated remote connector gallery catalog ===')
   }
   const ha = CONNECTOR_CATALOG.find((p) => p.id === 'home-assistant')!
   assert(!/LAN IP/i.test(ha.tokenHint ?? '') && /https|tailnet/i.test(ha.tokenHint ?? ''), 'Home Assistant hint recommends https or tailnet, not plain HTTP LAN IP')
+  assert(ha.loopbackOnlyHttp === true, 'Home Assistant enforces loopback-only http://')
+  assert(isLoopbackHost('127.0.0.1') && isLoopbackHost('localhost') && isLoopbackHost('[::1]') && !isLoopbackHost('192.168.1.50'), 'isLoopbackHost allows only loopback hosts')
+  for (const okHa of ['http://127.0.0.1:8123/mcp_server/sse', 'http://localhost:8123/mcp_server/sse', 'http://[::1]:8123/mcp_server/sse', 'https://ha.example.com/mcp_server/sse']) {
+    assert(presetProblem(ha, { name: 'home-assistant', url: okHa, token: 'tok-ha-12345' }) === '', `Home Assistant accepts ${okHa}`)
+  }
+  for (const badHa of ['http://192.168.1.50:8123/mcp_server/sse', 'http://10.0.0.5:8123/mcp_server/sse', `http://${[100, 64, 0, 9].join('.')}:8123/mcp_server/sse`, 'http://ha.example.com/mcp_server/sse']) {
+    assert(/https:\/\//i.test(presetProblem(ha, { name: 'home-assistant', url: badHa, token: 'tok-ha-12345' })), `Home Assistant refuses non-loopback plain http (${badHa})`)
+  }
+
+  for (const oauthOnlyId of ['notion', 'atlassian', 'figma', 'vercel', 'sentry']) {
+    const p = CONNECTOR_CATALOG.find((x) => x.id === oauthOnlyId)!
+    assert(p.authMode === 'oauth-only' && p.oauthCapable === true && p.tokenRequired === false, `${oauthOnlyId}: honestly marked oauth-only`)
+    const b = presetServerBody(p, { name: p.id, url: p.url, token: 'ignored-token' })
+    assert(!('headers' in b), `${oauthOnlyId}: presetServerBody never sends a static token header`)
+  }
+  for (const bothId of ['github', 'linear', 'cloudflare', 'supabase', 'stripe']) {
+    const p = CONNECTOR_CATALOG.find((x) => x.id === bothId)!
+    assert(p.authMode === 'oauth-or-token' && p.oauthCapable === true, `${bothId}: supports OAuth sign-in or token`)
+    assert(presetOAuthProblem(p, initialPresetDraft(p)) === '' && !('headers' in presetOAuthServerBody(p, initialPresetDraft(p))), `${bothId}: OAuth preset path requires no static token`)
+  }
+
+  const parsedOAuth = parseMcpOAuth({ status: 'connected', has_refresh_token: true, issuer: 'https://mcp.notion.com', access_token: 'SECRET_DROP_ME' })
+  assert(parsedOAuth?.status === 'connected' && parsedOAuth.hasRefreshToken === true && !JSON.stringify(parsedOAuth).includes('SECRET_DROP_ME'), 'parseMcpOAuth keeps only non-secret status fields')
+  const oauthCodeScrub = scrubWriteError('HTTP 400: POST /api/mcp/servers/notion/oauth/complete — bad code_secret_999 state_secret_888', { code: 'code_secret_999', state: 'state_secret_888' })
+  assert(!oauthCodeScrub.includes('code_secret_999') && !oauthCodeScrub.includes('state_secret_888'), 'scrubWriteError blanks OAuth code and state')
 
   assert(filterConnectorCatalog('stripe').some((p) => p.id === 'stripe'), 'search finds presets by name')
   assert(filterConnectorCatalog('payments', 'design').some((p) => p.id === 'stripe'), 'search matches keywords inside category')

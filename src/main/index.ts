@@ -82,6 +82,8 @@ import { NetworkSetting } from './network-setting'
 import { registerNetworkSettingHandlers } from './network-setting-ipc'
 import { MainModelSetting } from './main-model'
 import { registerMainModelHandlers } from './main-model-ipc'
+import { McpOAuthFlowManager } from './mcp-oauth'
+import { registerMcpOAuthHandlers } from './mcp-oauth-ipc'
 import { OwnerPromotion } from './owner-promotion'
 import { registerOwnerPromotionHandlers } from './owner-promotion-ipc'
 import { ChatProjectsHub } from './chat-projects'
@@ -638,6 +640,7 @@ function bringUpConnection(gw: GatewayConfig, knownFp: string | null = null, kno
     connection.removeAllListeners()
     connection.stop()
   }
+  mcpOAuth?.cancel()
   pendingMove = null // a move belongs to the connection that found it
   presence = applyPresenceEvent(INITIAL_PRESENCE, { type: 'conn', state: 'idle' })
   // The token now authenticates the WS too (daemon >= dbcce28 requires first-frame auth); the
@@ -994,6 +997,7 @@ function forgetConnection(): SetupForgetResult {
       connection.stop()
       connection = null
     }
+    mcpOAuth?.cancel()
     // Its projects go with it: no Prometheus is kept, so nothing may be asked of the one that was, with the key just cleared.
     chatProjects?.reset()
     chatProjects = null
@@ -1214,6 +1218,14 @@ const mainModelSetting = new MainModelSetting({
   token: () => connectedLink?.token ?? null,
   request: requestSmall,
   newSignIn: newOpenRouterSignIn
+})
+// Config → Connectors MCP OAuth 2.1 sign-in: loopback listener (127.0.0.1 only), issuer host
+// confirmation, system browser launch, and code handoff straight to /oauth/complete.
+const mcpOAuth = new McpOAuthFlowManager({
+  isConnected: () => !!connection,
+  writeDaemon: (path, body, method) =>
+    connection ? connection.writeDaemon(path, body, method) : Promise.reject(new Error('not connected')),
+  openExternal: (url) => shell.openExternal(url)
 })
 
 // The owner's side of joining: who is waiting for this Prometheus's owner to say yes. It runs whenever a connection is up; a Beacon that is
@@ -2534,7 +2546,9 @@ app.whenReady().then(() => {
   registerChatProjectsHandlers(() => chatProjects, () => chatContent) // projects on the Prometheus: asked only where it says it serves them
   registerOwnerPromotionHandlers(ownerPromotion) // Settings → Make this Beacon an owner: the one-time code for an owner token
   registerMainModelHandlers(mainModelSetting) // Config → Models → Main model: which AI Prometheus thinks with (restart: the network setting's)
+  registerMcpOAuthHandlers(mcpOAuth) // Config → Connectors: MCP OAuth 2.1 browser sign-in
   app.on('before-quit', () => {
+    mcpOAuth.cancel()
     discovery.stop()
     void joinSession.cancel() // a request still waiting is withdrawn, best effort
     void prometheusInstaller.cancel() // a download under way is stopped and deleted; an app already in Applications stays

@@ -451,6 +451,11 @@ const api: BeaconBridge = {
     cancelSignIn: () => ipcRenderer.invoke(IPC.MAIN_MODEL_SIGNIN_CANCEL),
     save: (provider: string, version: string, useNewKey: boolean) => ipcRenderer.invoke(IPC.MAIN_MODEL_SAVE, provider, version, useNewKey)
   },
+  mcpOAuth: {
+    prepare: (serverName: string) => ipcRenderer.invoke(IPC.MCP_OAUTH_PREPARE, serverName),
+    confirm: (flowId: string) => ipcRenderer.invoke(IPC.MCP_OAUTH_CONFIRM, flowId),
+    cancel: () => ipcRenderer.invoke(IPC.MCP_OAUTH_CANCEL)
+  },
   model: {
     signIn: () => ipcRenderer.invoke(IPC.MODEL_SIGNIN),
     cancelSignIn: () => ipcRenderer.invoke(IPC.MODEL_SIGNIN_CANCEL),

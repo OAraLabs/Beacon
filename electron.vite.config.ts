@@ -242,6 +242,7 @@ export default defineConfig({
           'screenshot-smoke': resolve('src/main/screenshot-smoke.ts'),
           'deeplink-smoke': resolve('src/main/deeplink-smoke.ts'),
           'connectors-smoke': resolve('src/main/connectors-smoke.ts'),
+          'mcp-oauth-smoke': resolve('src/main/mcp-oauth-smoke.ts'),
           'unlisted-session-smoke': resolve('src/main/unlisted-session-smoke.ts'),
           'purge-smoke': resolve('src/main/purge-smoke.ts'),
           'browser-smoke': resolve('src/main/browser-smoke.ts'),

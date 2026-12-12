@@ -244,6 +244,12 @@ export const IPC = {
   MAIN_MODEL_SIGNIN: 'main-model:signin', // renderer -> main: sign in with OpenRouter, check the key it gives (held in main)
   MAIN_MODEL_SIGNIN_CANCEL: 'main-model:signin-cancel', // renderer -> main: stop a sign-in that is waiting for the browser
   MAIN_MODEL_SAVE: 'main-model:save', // renderer -> main: save a company, a version and the held key (or none); returns it read back
+  // Config → Connectors MCP OAuth 2.1 browser sign-in (@shared/connectors, src/main/mcp-oauth.ts).
+  // Loopback listener (127.0.0.1 only), state, https authorize_url and code stay in main; renderer
+  // confirms the issuer host before the browser opens and never sees the code.
+  MCP_OAUTH_PREPARE: 'mcp-oauth:prepare',
+  MCP_OAUTH_CONFIRM: 'mcp-oauth:confirm',
+  MCP_OAUTH_CANCEL: 'mcp-oauth:cancel',
   // O9, how the assistant thinks (@shared/model-setup, @shared/openrouter). The key (from the sign-in or pasted) is checked and kept
   // in main; the page sends a pasted one once and never gets one back, nor the setup credential.
   MODEL_SIGNIN: 'model:signin', // renderer -> main: sign in with OpenRouter in the browser, then check the key; the step's outcome
@@ -1379,6 +1385,12 @@ export interface BeaconBridge {
     signIn(): Promise<import('./main-model').CheckOutcome>
     cancelSignIn(): Promise<void>
     save(provider: string, version: string, useNewKey: boolean): Promise<import('./main-model').MainModelSave>
+  }
+  /** Config → Connectors MCP OAuth 2.1 sign-in. Loopback listener, state, authorize URL and code live in main. */
+  mcpOAuth: {
+    prepare(serverName: string): Promise<import('./connectors').McpOAuthPrepareResult>
+    confirm(flowId: string): Promise<import('./connectors').McpOAuthConfirmResult>
+    cancel(): Promise<void>
   }
   /** O9 (@shared/model-setup): the key steps and the finish. Keys go in once (a pasted one) and never come back. */
   model: {
