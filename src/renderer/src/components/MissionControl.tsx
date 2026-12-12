@@ -64,8 +64,9 @@ function cleanErr(e: unknown): string {
 // or a fill it keeps the raw token.
 const panel: CSSProperties = { minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10 }
 const card: CSSProperties = {
-  background: 'var(--node)',
-  border: '1px solid var(--line2)',
+  background: 'var(--card-surface)',
+  border: '1px solid var(--card-border)',
+  boxShadow: 'var(--card-shadow)',
   borderRadius: 10,
   padding: '9px 13px',
   display: 'flex',
@@ -94,14 +95,22 @@ const actionBtn: CSSProperties = {
   fontSize: 12,
   padding: '5px 11px',
   borderRadius: 'var(--r-2)',
-  border: '1px solid var(--line)',
-  background: 'transparent',
+  border: '1px solid var(--btn-sec-border)',
+  background: 'var(--btn-sec-bg)',
+  boxShadow: 'var(--btn-sec-shadow)',
   color: 'var(--ink)',
   cursor: 'pointer',
   font: 'inherit'
 }
 /** The region's ONE primary action. */
-const primaryBtn: CSSProperties = { ...actionBtn, background: 'var(--sang)', borderColor: 'var(--sang)', color: 'var(--on-sang)' }
+const primaryBtn: CSSProperties = {
+  ...actionBtn,
+  background: 'var(--btn-pri-bg)',
+  borderColor: 'var(--btn-pri-border)',
+  boxShadow: 'var(--btn-pri-shadow)',
+  color: 'var(--on-sang)',
+  fontWeight: 550
+}
 /** A secondary link: lapis, never sang (R6). */
 const linkBtn: CSSProperties = { background: 'transparent', border: 'none', padding: 0, font: 'inherit', fontSize: 12, color: 'var(--lapis-text)', cursor: 'pointer', flexShrink: 0 }
 const row: CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }
@@ -382,7 +391,17 @@ export function MissionControl({
   return (
     <div style={panel}>
       {/* ── 1. Agent strip: the agent, right now — and the page's one primary action ── */}
-      <section style={{ ...card, flexDirection: 'row', alignItems: 'center', gap: 16, borderColor: thinking ? 'var(--online)' : 'var(--line2)' }}>
+      <section
+        style={{
+          ...card,
+          background: 'var(--card-hero-surface)',
+          boxShadow: 'var(--card-hero-shadow)',
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 16,
+          borderColor: thinking ? 'var(--online)' : 'var(--card-border)'
+        }}
+      >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 96 }}>
           <span style={statLabel}>agent</span>
           <span style={{ ...bigStat, color: thinking ? 'var(--online-text)' : 'var(--ink)' }}>
@@ -604,7 +623,18 @@ export function MissionControl({
                           {m.is_default || m.key === modelsDefaultKey ? defaultRowLabel(m, models) : m.label}
                           {m.is_default || m.key === modelsDefaultKey ? <span style={{ color: 'var(--ink3)' }}> · default</span> : null}
                         </span>
-                        <span style={{ ...mono11, fontSize: 10, letterSpacing: '0.08em' }}>
+                        <span
+                          style={{
+                            ...mono11,
+                            fontSize: 9.5,
+                            fontWeight: 500,
+                            letterSpacing: '0.08em',
+                            padding: '2px 6px',
+                            borderRadius: 5,
+                            background: down ? 'var(--chip-err-bg)' : r?.state === 'checking' ? 'var(--chip-bg)' : 'var(--chip-ok-bg)',
+                            color: down ? 'var(--sang-text)' : r?.state === 'checking' ? 'var(--idle-text)' : 'var(--online-text)'
+                          }}
+                        >
                           {/* Backend rows (Prometheus PR 390) answer reachability; cloud rows answer credentials. */}
                           {r
                             ? r.state === 'down' ? 'DOWN' : r.state === 'checking' ? 'CHECKING' : 'UP'

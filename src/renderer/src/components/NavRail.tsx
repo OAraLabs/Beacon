@@ -39,8 +39,8 @@ const rail: CSSProperties = {
   gap: 2,
   width: 60,
   padding: '10px 4px',
-  background: 'var(--c-base)',
-  borderRight: '1px solid var(--c-line)',
+  background: 'var(--rail)',
+  borderRight: '1px solid var(--line2)',
   flexShrink: 0
 }
 
@@ -56,7 +56,8 @@ function rowStyle(active: boolean, foot = false): CSSProperties {
     padding: '0 2px',
     borderRadius: 8,
     border: 'none',
-    background: active ? 'var(--c-arc-soft)' : 'transparent',
+    background: active ? 'var(--rail-active-bg)' : 'transparent',
+    boxShadow: active ? 'var(--rail-active-shadow)' : undefined,
     color: active ? 'var(--c-arc)' : 'var(--ink3)',
     cursor: 'pointer',
     font: 'inherit',

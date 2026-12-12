@@ -121,6 +121,42 @@
      be written. The mix resolves at use time, so every plate's own --paper feeds it. */
   --chrome-ground: color-mix(in srgb, var(--paper) 86%, #000);
 
+  /* ===== Codex Polish — layered framing surfaces & 3-tier tactile controls (all plates) ===== */
+  --rail: color-mix(in srgb, var(--paper) 82%, #000);
+  --sidebar: color-mix(in srgb, var(--node) 72%, var(--paper));
+  --rail-active-bg: var(--sang-soft);
+  --rail-active-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sang) 30%, transparent);
+  --card-surface: linear-gradient(180deg, color-mix(in srgb, var(--node) 96%, #fff) 0%, var(--node) 100%);
+  --card-hero-surface: linear-gradient(180deg, color-mix(in srgb, var(--node) 92%, #fff) 0%, var(--node) 100%);
+  --card-border: color-mix(in srgb, var(--line) 58%, transparent);
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 4px 16px rgba(0, 0, 0, 0.24);
+  --card-hero-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 22px rgba(0, 0, 0, 0.34);
+  --composer-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 8px 24px rgba(0, 0, 0, 0.36);
+
+  /* Tier 1 — Lacquered Primary CTA (wax-seal depth, top specular edge) */
+  --btn-pri-bg: linear-gradient(180deg, color-mix(in srgb, var(--sang) 90%, #fff) 0%, var(--sang-deep) 100%);
+  --btn-pri-bg-hover: linear-gradient(180deg, color-mix(in srgb, var(--sang) 84%, #fff) 0%, var(--sang) 100%);
+  --btn-pri-border: color-mix(in srgb, var(--sang-deep) 85%, #000);
+  --btn-pri-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 2px 6px rgba(0, 0, 0, 0.34), 0 0 14px color-mix(in srgb, var(--sang) 22%, transparent);
+
+  /* Tier 2 — Tactile Filled Secondary Button (machined surface, distinct from read-only pills) */
+  --btn-sec-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.085) 0%, rgba(255, 255, 255, 0.04) 100%);
+  --btn-sec-bg-hover: linear-gradient(180deg, rgba(255, 255, 255, 0.125) 0%, rgba(255, 255, 255, 0.065) 100%);
+  --btn-sec-border: color-mix(in srgb, var(--line) 82%, transparent);
+  --btn-sec-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.075), 0 1px 3px rgba(0, 0, 0, 0.3);
+
+  /* Tier 3 — Borderless Tonal Telemetry Pills (read-only status readouts) */
+  --chip-bg: var(--line3);
+  --chip-ok-bg: var(--online-soft);
+  --chip-err-bg: var(--sang-soft);
+
+  /* Recessed Segmented Toggle Track (Agent | Chat) */
+  --seg-bg: rgba(0, 0, 0, 0.34);
+  --seg-border: var(--line2);
+  --seg-thumb-bg: var(--btn-pri-bg);
+  --seg-thumb-color: var(--on-sang);
+  --seg-thumb-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 2px rgba(0, 0, 0, 0.3);
+
   /* ===== Legacy aliases → Codex (the whole app re-skins through these) ===== */
   --c-void: var(--paper);
   --c-base: var(--paper);
@@ -208,21 +244,20 @@
    alone leaves that wash in place and the plate still reads yellow
    (measured: #fdfaf2, G-B +8.0). Paper, node and BOTH glows move together. */
 [data-theme='light'] {
-  --paper: #faf9f7; /* near-neutral paper (was #e7dcc4 vellum) */
+  --paper: #f5f3ee; /* calm archival alabaster — clean 10-point lift below #ffffff cards, zero yellow cast */
   --ink: #2e2418;
-  --ink2: #6b5b45;
-  --ink3: #64553a;
-  --ink4: #615542;
+  --ink2: #5f503c;
+  --ink3: #5c4d34;
+  --ink4: #5a4d3b;
   --ink5: #4a3d29;
   --ink-soft: #3a2f20;
-  --line: rgba(70, 56, 36, 0.4);
-  --line2: rgba(70, 56, 36, 0.25);
-  --line3: rgba(70, 56, 36, 0.16);
+  --line: rgba(60, 48, 30, 0.16);
+  --line2: rgba(60, 48, 30, 0.11);
+  --line3: rgba(60, 48, 30, 0.065);
   --geo: #6b5b45;
   --geo-strong: #2e2418;
-  /* Elevated surfaces (inputs, panels, insets) must stay LIGHTER than paper or
-     elevation inverts. The old #ede4d0 was lighter than the old vellum; against
-     the new paper it would have been darker. */
+  /* Elevated surfaces (inputs, panels, insets) stay crisp white over the archival alabaster paper,
+     so cards lift gently off the ground without relying on heavy wireframe borders. */
   --node: #ffffff;
   --crop: #2e2418;
   --hover: rgba(162, 59, 46, 0.06);
@@ -231,19 +266,42 @@
   --grid: rgba(120, 98, 64, 0.022);
   --grid2: rgba(120, 98, 64, 0.05);
   --idle: #8a7656;
-  /* Was rgba(255,251,238,.55) — a yellow-white wash; pure white lightens without
-     re-tinting. Composited over the new paper: #fdfcfb (G-B +0.9). */
-  --glow1: rgba(255, 255, 255, 0.55);
-  /* Was rgba(120,98,64,.1), a warm-brown vignette. Neutral grey, lighter touch. */
-  --glow2: rgba(138, 138, 138, 0.07);
+  /* Subtle white top-left highlight without washing --paper back to pure white. */
+  --glow1: rgba(255, 255, 255, 0.35);
+  --glow2: rgba(138, 138, 138, 0.05);
   --frame-grad: linear-gradient(180deg, rgba(255, 252, 243, 0.25), rgba(255, 252, 243, 0));
   --scrim: rgba(40, 36, 24, 0.35);
+  /* Layered archival paper surfaces & tactile light-plate controls */
+  --chrome-ground: #e5e1d8;
+  --rail: #ece9e2;
+  --sidebar: #f0ede6;
+  --rail-active-bg: #ffffff;
+  --rail-active-shadow: 0 1px 3px rgba(46, 36, 24, 0.08), inset 0 0 0 1px rgba(184, 71, 58, 0.18);
+  --card-surface: #ffffff;
+  --card-hero-surface: #ffffff;
+  --card-border: rgba(60, 48, 30, 0.16);
+  --card-shadow: 0 1px 2px rgba(46, 36, 24, 0.045), 0 4px 14px rgba(46, 36, 24, 0.025);
+  --card-hero-shadow: 0 2px 4px rgba(46, 36, 24, 0.06), 0 8px 20px rgba(46, 36, 24, 0.035);
+  --composer-shadow: 0 2px 6px rgba(46, 36, 24, 0.055), 0 8px 22px rgba(46, 36, 24, 0.035);
+  --btn-pri-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 2px rgba(90, 26, 18, 0.24), 0 3px 8px rgba(184, 71, 58, 0.16);
+  --btn-sec-bg: linear-gradient(180deg, #ffffff 0%, #faf8f3 100%);
+  --btn-sec-bg-hover: linear-gradient(180deg, #ffffff 0%, #f3f0e8 100%);
+  --btn-sec-border: rgba(60, 48, 30, 0.22);
+  --btn-sec-shadow: 0 1px 2px rgba(46, 36, 24, 0.06), inset 0 -1px 0 rgba(60, 48, 30, 0.04);
+  --chip-bg: rgba(60, 48, 30, 0.065);
+  --chip-ok-bg: rgba(35, 92, 75, 0.095);
+  --chip-err-bg: rgba(184, 71, 58, 0.10);
+  --seg-bg: rgba(60, 48, 30, 0.08);
+  --seg-border: transparent;
+  --seg-thumb-bg: #ffffff;
+  --seg-thumb-color: var(--ink);
+  --seg-thumb-shadow: 0 1px 2px rgba(46, 36, 24, 0.10);
   /* …-as-TEXT: a fill colour and a text colour are different jobs. --sang fills buttons and
      carries --on-sang; used as a LABEL on its own 12–16% tint it collapses (2.8–4.4:1 across the
      codex before this family existed). These are measured — see scripts/check-contrast.mjs. */
   --sang-text: #94392f;
   --lapis-text: #3d688b;
-  --online-text: #286150;
+  --online-text: #235c4b;
   --idle-text: #63553d;
   /* Text on the filled accent. AERVGO/LVX inherited NOX's parchment, which does not survive
      this plate's fill — measured, not assumed (scripts/check-contrast.mjs). */
@@ -318,6 +376,17 @@
   --lapis-text: #658db1;
   --online-text: #46a98c;
   --idle-text: #909095;
+  /* Machined obsidian cards & recessed Camera Obscura frame */
+  --chrome-ground: #030304;
+  --rail: #030304;
+  --sidebar: #0a0b0e;
+  --card-surface: linear-gradient(180deg, #13151a 0%, #0f1014 100%);
+  --card-hero-surface: linear-gradient(180deg, #171920 0%, #111318 100%);
+  --card-border: rgba(205, 205, 215, 0.11);
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 4px 16px rgba(0, 0, 0, 0.45);
+  --card-hero-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 22px rgba(0, 0, 0, 0.55);
+  --btn-sec-border: rgba(205, 205, 215, 0.17);
+  --chip-bg: rgba(255, 255, 255, 0.06);
 }
 
 /* ═════ The Skin Codex — the remaining plates. Neutrals + accents per plate; same geometry. ═════ */
@@ -562,6 +631,26 @@
   --lapis-text: #7a5440;
   --online-text: #315d78;
   --idle-text: #545a4f;
+  /* Light-plate layered surfaces & tactile controls (GLAVCVM) */
+  --rail: #dfe1dd;
+  --sidebar: #e3e5e1;
+  --rail-active-bg: #f4f5f3;
+  --rail-active-shadow: 0 1px 3px rgba(35, 42, 39, 0.08), inset 0 0 0 1px rgba(74, 122, 104, 0.22);
+  --card-surface: #f4f5f3;
+  --card-hero-surface: #f4f5f3;
+  --card-border: rgba(58, 74, 68, 0.18);
+  --card-shadow: 0 1px 2px rgba(35, 42, 39, 0.05), 0 4px 12px rgba(35, 42, 39, 0.025);
+  --card-hero-shadow: 0 2px 4px rgba(35, 42, 39, 0.065), 0 8px 18px rgba(35, 42, 39, 0.035);
+  --composer-shadow: 0 2px 6px rgba(35, 42, 39, 0.06), 0 8px 20px rgba(35, 42, 39, 0.035);
+  --btn-sec-bg: linear-gradient(180deg, #fafbf9 0%, #eff1ee 100%);
+  --btn-sec-bg-hover: linear-gradient(180deg, #ffffff 0%, #e7eae6 100%);
+  --btn-sec-border: rgba(58, 74, 68, 0.24);
+  --btn-sec-shadow: 0 1px 2px rgba(35, 42, 39, 0.06);
+  --seg-bg: rgba(58, 74, 68, 0.09);
+  --seg-border: transparent;
+  --seg-thumb-bg: #f4f5f3;
+  --seg-thumb-color: var(--ink);
+  --seg-thumb-shadow: 0 1px 2px rgba(35, 42, 39, 0.10);
   /* Codex Armilla metalpoint tuned for GLAVCVM light plate */
   --armilla-gold-hi: #485e54;
   --armilla-gold-lo: #b5bfb9;
@@ -623,6 +712,26 @@
   --lapis-text: #963e33;
   --online-text: #255c4d;
   --idle-text: #48564e;
+  /* Light-plate layered surfaces & tactile controls (AETHER) */
+  --rail: #d8dee0;
+  --sidebar: #dce2e3;
+  --rail-active-bg: #ebefee;
+  --rail-active-shadow: 0 1px 3px rgba(33, 43, 51, 0.08), inset 0 0 0 1px rgba(56, 101, 138, 0.22);
+  --card-surface: #ebefee;
+  --card-hero-surface: #ebefee;
+  --card-border: rgba(52, 74, 88, 0.18);
+  --card-shadow: 0 1px 2px rgba(33, 43, 51, 0.05), 0 4px 12px rgba(33, 43, 51, 0.025);
+  --card-hero-shadow: 0 2px 4px rgba(33, 43, 51, 0.065), 0 8px 18px rgba(33, 43, 51, 0.035);
+  --composer-shadow: 0 2px 6px rgba(33, 43, 51, 0.06), 0 8px 20px rgba(33, 43, 51, 0.035);
+  --btn-sec-bg: linear-gradient(180deg, #f5f8f8 0%, #e6ecec 100%);
+  --btn-sec-bg-hover: linear-gradient(180deg, #ffffff 0%, #dde4e5 100%);
+  --btn-sec-border: rgba(52, 74, 88, 0.24);
+  --btn-sec-shadow: 0 1px 2px rgba(33, 43, 51, 0.06);
+  --seg-bg: rgba(52, 74, 88, 0.09);
+  --seg-border: transparent;
+  --seg-thumb-bg: #ebefee;
+  --seg-thumb-color: var(--ink);
+  --seg-thumb-shadow: 0 1px 2px rgba(33, 43, 51, 0.10);
   /* Codex Armilla metalpoint tuned for AETHER light plate */
   --armilla-gold-hi: #3d5668;
   --armilla-gold-lo: #b2bec7;
