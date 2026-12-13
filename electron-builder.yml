@@ -211,6 +211,9 @@ linux:
   category: Utility
   icon: build/icon.png
   artifactName: 'Beacon-${version}-${arch}.${ext}'
+  desktop:
+    entry:
+      StartupWMClass: Beacon
   target:
     - AppImage
     - deb
