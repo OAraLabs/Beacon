@@ -26,6 +26,8 @@ export type ModelVersion = {
   model: string
   /** True for the provider's default — the bare preset key. */
   isDefault: boolean
+  /** True when the daemon marks this entry as owner-added and removable via DELETE /api/models/{preset}/choices/{model}. */
+  removable?: boolean
 }
 
 /** Split a catalog key into (preset, model). The separator is the FIRST colon only:
@@ -50,7 +52,7 @@ export function catalogVersions(data: unknown): Record<string, ModelVersion[]> {
     if (typeof e.key !== 'string' || e.key.length === 0) continue
     if (typeof e.model !== 'string' || e.model.length === 0) continue
     const { preset, model } = splitCatalogKey(e.key)
-    const row: ModelVersion = { key: e.key, model: e.model, isDefault: model === null }
+    const row: ModelVersion = { key: e.key, model: e.model, isDefault: model === null, removable: e.removable === true }
     const list = (out[preset] ??= [])
     // Default first — it is the one the bare `/qwen` gives you, and the one the
     // row already showed before this picker existed.
