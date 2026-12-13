@@ -277,9 +277,29 @@ console.log('[smoke] === 6. curated remote connector gallery catalog ===')
     assert(/https:\/\//i.test(presetProblem(ha, { name: 'home-assistant', url: badHa, token: 'tok-ha-12345' })), `Home Assistant refuses non-loopback plain http (${badHa})`)
   }
 
-  for (const oauthOnlyId of ['notion', 'atlassian', 'figma', 'vercel', 'sentry']) {
+  for (const oauthOnlyId of [
+    'notion',
+    'atlassian',
+    'figma',
+    'vercel',
+    'sentry',
+    'todoist',
+    'clickup',
+    'monday',
+    'granola',
+    'calendly',
+    'dropbox',
+    'zapier',
+    'posthog',
+    'intercom',
+    'airtable',
+    'neon',
+    'canva',
+    'webflow'
+  ]) {
     const p = CONNECTOR_CATALOG.find((x) => x.id === oauthOnlyId)!
     assert(p.authMode === 'oauth-only' && p.oauthCapable === true && p.tokenRequired === false, `${oauthOnlyId}: honestly marked oauth-only`)
+    assert(p.url.startsWith('https://'), `${oauthOnlyId}: remote endpoint is https`)
     const b = presetServerBody(p, { name: p.id, url: p.url, token: 'ignored-token' })
     assert(!('headers' in b), `${oauthOnlyId}: presetServerBody never sends a static token header`)
   }
