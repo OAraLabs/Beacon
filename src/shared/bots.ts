@@ -575,19 +575,20 @@ export const BOT_ARMILLA_GEOMETRIES: readonly BotArmillaGeometryMeta[] = [
   { id: 'astrolabe', label: 'Astrolabe', note: 'Graduated horizon rete' }
 ] as const
 
-export const BOT_VISUAL_TAG_PIGMENT_PREFIX = 'armilla:'
-export const BOT_VISUAL_TAG_RING_PREFIX = 'ring:'
+// Bot manifest tag namespaces for visual-only Armilla appearance (not Beacon SQLite settings keys).
+const VISUAL_TAG_PIGMENT_NS = 'armilla:'
+const VISUAL_TAG_RING_NS = 'ring:'
 
 const VALID_PIGMENTS = new Set<string>(BOT_ARMILLA_PIGMENTS.map((p) => p.id))
 const VALID_GEOMETRIES = new Set<string>(BOT_ARMILLA_GEOMETRIES.map((g) => g.id))
 
 export function isBotVisualTag(tag: string): boolean {
   const clean = tag.trim().toLowerCase()
-  if (clean.startsWith(BOT_VISUAL_TAG_PIGMENT_PREFIX)) {
-    return VALID_PIGMENTS.has(clean.slice(BOT_VISUAL_TAG_PIGMENT_PREFIX.length))
+  if (clean.startsWith(VISUAL_TAG_PIGMENT_NS)) {
+    return VALID_PIGMENTS.has(clean.slice(VISUAL_TAG_PIGMENT_NS.length))
   }
-  if (clean.startsWith(BOT_VISUAL_TAG_RING_PREFIX)) {
-    return VALID_GEOMETRIES.has(clean.slice(BOT_VISUAL_TAG_RING_PREFIX.length))
+  if (clean.startsWith(VISUAL_TAG_RING_NS)) {
+    return VALID_GEOMETRIES.has(clean.slice(VISUAL_TAG_RING_NS.length))
   }
   return false
 }
@@ -604,15 +605,15 @@ export function parseBotVisualsFromTags(tags: readonly string[]): {
     const clean = raw.trim()
     if (!clean) continue
     const lower = clean.toLowerCase()
-    if (lower.startsWith(BOT_VISUAL_TAG_PIGMENT_PREFIX)) {
-      const val = lower.slice(BOT_VISUAL_TAG_PIGMENT_PREFIX.length)
+    if (lower.startsWith(VISUAL_TAG_PIGMENT_NS)) {
+      const val = lower.slice(VISUAL_TAG_PIGMENT_NS.length)
       if (VALID_PIGMENTS.has(val)) {
         pigment = val as BotArmillaPigment
         continue
       }
     }
-    if (lower.startsWith(BOT_VISUAL_TAG_RING_PREFIX)) {
-      const val = lower.slice(BOT_VISUAL_TAG_RING_PREFIX.length)
+    if (lower.startsWith(VISUAL_TAG_RING_NS)) {
+      const val = lower.slice(VISUAL_TAG_RING_NS.length)
       if (VALID_GEOMETRIES.has(val)) {
         geometry = val as BotArmillaGeometry
         continue
@@ -637,14 +638,14 @@ export function mergeBotVisualTags(
     out.push(clean)
   }
   if (pigment && VALID_PIGMENTS.has(pigment)) {
-    const t = `${BOT_VISUAL_TAG_PIGMENT_PREFIX}${pigment}`
+    const t = `${VISUAL_TAG_PIGMENT_NS}${pigment}`
     if (!seen.has(t)) {
       seen.add(t)
       out.push(t)
     }
   }
   if (geometry && VALID_GEOMETRIES.has(geometry)) {
-    const t = `${BOT_VISUAL_TAG_RING_PREFIX}${geometry}`
+    const t = `${VISUAL_TAG_RING_NS}${geometry}`
     if (!seen.has(t)) {
       seen.add(t)
       out.push(t)
