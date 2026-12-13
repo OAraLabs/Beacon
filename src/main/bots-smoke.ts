@@ -13,10 +13,12 @@ import { rawToApproval } from '@shared/approval-push'
 import {
   BOTS_LIST_PATH,
   BOTS_RELOAD_PATH,
+  BOT_STARTER_ARCHETYPES,
   UNGROUPED_FILTER,
   botBudgetTone,
   botDetailPath,
   botDisablePath,
+  botDraftFromArchetype,
   botEnablePath,
   botFormDraftFromSummary,
   botGrantRunModePath,
@@ -27,6 +29,8 @@ import {
   botSpendPct,
   botTagsList,
   buildBotPayload,
+  effectiveBotGeometry,
+  effectiveBotPigment,
   emptyBotFormDraft,
   extraCriticalCount,
   filterBots,
@@ -37,18 +41,23 @@ import {
   fmtUsd,
   groupBotsByGroup,
   isBotRunPath,
+  isBotVisualTag,
   isBotsApiPath,
   isBotsConfirmablePath,
   isBotsRouteMissing,
+  isLocalBotBackend,
   isValidBotId,
+  mergeBotVisualTags,
   parseBotConfirmChallenge,
   parseBotDetail,
   parseBotErrorMessage,
   parseBotGrant,
   parseBotGrantRunModeResult,
   parseBotRunResult,
+  parseBotVisualsFromTags,
   parseBotsRoster,
   parseCsvList,
+  slugifyBotId,
   validateBotFormDraft
 } from '@shared/bots'
 
@@ -60,7 +69,7 @@ function assert(cond: boolean, label: string): void {
   if (!cond) failures++
 }
 
-const EXPECTED = 38
+const EXPECTED = 44
 process.on('exit', () => {
   if (checks !== EXPECTED) {
     console.error(`[bots-smoke] FAIL — ran ${checks} checks, expected ${EXPECTED}`)
@@ -490,6 +499,79 @@ assert(
     ownerAppr !== null &&
     !('botId' in ownerAppr),
   'rawToApproval maps bot_id onto ApprovalRequest.botId while leaving non-bot requests byte-identical'
+)
+
+// Mini-Armilla visual tags, local vs API backend classification, auto-slug, and starter archetypes
+const parsedVis = parseBotVisualsFromTags(['daily', 'armilla:viridis', 'ring:keplerian', 'digest'])
+assert(
+  parsedVis.pigment === 'viridis' &&
+    parsedVis.geometry === 'keplerian' &&
+    parsedVis.userTags.join(',') === 'daily,digest' &&
+    isBotVisualTag('armilla:viridis') &&
+    isBotVisualTag('ring:astrolabe') &&
+    !isBotVisualTag('armilla:invalid') &&
+    !isBotVisualTag('daily'),
+  'parseBotVisualsFromTags extracts valid Codex pigment/geometry and strips visual tags from userTags'
+)
+assert(
+  mergeBotVisualTags(['daily', 'armilla:sanguine', 'daily'], 'caerula', 'astrolabe').join(',') ===
+    'daily,armilla:caerula,ring:astrolabe' &&
+    mergeBotVisualTags(['daily'], null, null).join(',') === 'daily',
+  'mergeBotVisualTags deduplicates user tags, replaces stale visual tags, and omits unset visuals'
+)
+const visBot = {
+  ...roster.bots[0],
+  tags: ['daily', 'armilla:amethyst', 'ring:astrolabe']
+}
+assert(
+  effectiveBotPigment(visBot) === 'amethyst' &&
+    effectiveBotGeometry(visBot) === 'astrolabe' &&
+    botTagsList([visBot]).join(',') === 'daily' &&
+    botFormDraftFromSummary(visBot).armillaPigment === 'amethyst' &&
+    botFormDraftFromSummary(visBot).armillaGeometry === 'astrolabe' &&
+    botFormDraftFromSummary(visBot).tagsText === 'daily',
+  'visual tags round-trip cleanly through botFormDraftFromSummary and stay hidden from user tag filters'
+)
+assert(
+  isLocalBotBackend('local', 'local') &&
+    isLocalBotBackend('ollama', '') &&
+    isLocalBotBackend('llama_cpp', 'local') &&
+    isLocalBotBackend('4090', 'local') &&
+    !isLocalBotBackend('anthropic', 'api') &&
+    !isLocalBotBackend('openai', 'api') &&
+    !isLocalBotBackend('glm', '') &&
+    !isLocalBotBackend('qwen', 'api'),
+  'isLocalBotBackend distinguishes local free runtimes from metered API backends'
+)
+assert(
+  slugifyBotId('Inbox Triage!!') === 'inbox-triage' &&
+    slugifyBotId('  CI_Guardian 2  ') === 'ci_guardian-2' &&
+    isValidBotId(slugifyBotId('Daily Digest · Morning')),
+  'slugifyBotId generates valid lowercase Prometheus bot slugs from display names'
+)
+const allArchetypesValid =
+  BOT_STARTER_ARCHETYPES.length === 4 &&
+  BOT_STARTER_ARCHETYPES.every((a) => {
+    const d = botDraftFromArchetype(a)
+    if (validateBotFormDraft(d, 'create') !== null) return false
+    const built = buildBotPayload(d, 'create')
+    return (
+      built.id === a.id &&
+      built.exposure === 'internal' &&
+      built.memory === 'isolated' &&
+      Array.isArray(built.tags) &&
+      (built.tags as string[]).includes(`armilla:${a.pigment}`) &&
+      (built.tags as string[]).includes(`ring:${a.geometry}`)
+    )
+  })
+const apiZeroRejected =
+  validateBotFormDraft(
+    { ...draft, modelBackend: 'anthropic', modelPlan: 'api', spendDailyUsd: '0' },
+    'create'
+  )?.includes('positive daily spend cap') === true
+assert(
+  allArchetypesValid && apiZeroRejected,
+  'all starter archetypes pass create validation with safe isolated defaults and API bots require positive USD cap'
 )
 
 // Static security invariants on BotsPanel, BotEditorForm, and rest.ts

@@ -3,10 +3,13 @@ import { httpStatusFromError, isAuthError } from '@shared/daemon-api'
 import {
   BOTS_LIST_PATH,
   BOTS_RELOAD_PATH,
+  BOT_ARMILLA_PIGMENTS,
+  BOT_STARTER_ARCHETYPES,
   UNGROUPED_FILTER,
   botBudgetTone,
   botDetailPath,
   botDisablePath,
+  botDraftFromArchetype,
   botEnablePath,
   botFormDraftFromSummary,
   botGrantRunModePath,
@@ -16,6 +19,8 @@ import {
   botSessionId,
   botSpendPct,
   botTagsList,
+  effectiveBotGeometry,
+  effectiveBotPigment,
   emptyBotFormDraft,
   extraCriticalCount,
   filterBots,
@@ -27,11 +32,13 @@ import {
   fmtUsdPrecise,
   groupBotsByGroup,
   isBotsRouteMissing,
+  isLocalBot,
   parseBotConfirmChallenge,
   parseBotDetail,
   parseBotErrorMessage,
   parseBotGrantRunModeResult,
   parseBotRunResult,
+  parseBotVisualsFromTags,
   parseBotsRoster,
   type BotConfirmChallengeDTO,
   type BotDeleteResultDTO,
@@ -39,10 +46,12 @@ import {
   type BotGrantDTO,
   type BotRevokeGrantsResultDTO,
   type BotRunResultDTO,
+  type BotStarterArchetype,
   type BotSummaryDTO,
   type BotTone,
   type BotsRosterDTO
 } from '@shared/bots'
+import { BotArmillaCanvas } from './BotArmillaCanvas'
 import { BotEditorForm } from './BotEditorForm'
 import { NotAuthorized } from './NotAuthorized'
 
@@ -55,7 +64,7 @@ const pageStyle: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
   overflow: 'hidden',
-  background: 'var(--c-bg)',
+  background: 'var(--paper)',
   color: 'var(--c-text)'
 }
 
@@ -65,7 +74,7 @@ const headerStyle: CSSProperties = {
   justifyContent: 'space-between',
   gap: 12,
   padding: '14px 20px',
-  borderBottom: '1px solid var(--c-border)',
+  borderBottom: '1px solid var(--line)',
   flexShrink: 0
 }
 
@@ -77,10 +86,11 @@ const bodyStyle: CSSProperties = {
 }
 
 const listColStyle: CSSProperties = {
-  width: 340,
+  width: 344,
   minWidth: 280,
   maxWidth: '42%',
-  borderRight: '1px solid var(--c-border)',
+  borderRight: '1px solid var(--line)',
+  background: 'var(--sidebar)',
   overflowY: 'auto',
   padding: 14,
   display: 'flex',
@@ -99,21 +109,23 @@ const detailColStyle: CSSProperties = {
 }
 
 const cardStyle: CSSProperties = {
-  background: 'var(--c-surface)',
-  border: '1px solid var(--c-border)',
-  borderRadius: 10,
-  padding: 14,
+  background: 'var(--card-surface)',
+  border: '1px solid var(--card-border)',
+  boxShadow: 'var(--card-shadow)',
+  borderRadius: 'var(--r-4)',
+  padding: 16,
   display: 'flex',
   flexDirection: 'column',
   gap: 10
 }
 
 const sectionTitleStyle: CSSProperties = {
-  fontSize: 11,
+  fontSize: 10,
   fontWeight: 600,
-  letterSpacing: '0.06em',
+  letterSpacing: 'var(--track-caps)',
   textTransform: 'uppercase',
-  color: 'var(--c-text-faint)',
+  color: 'var(--ink3)',
+  fontFamily: 'var(--font-mono)',
   margin: 0
 }
 
@@ -128,9 +140,9 @@ function btnStyle(disabled: boolean, variant: 'default' | 'primary' | 'danger' |
       fontSize: 12,
       fontWeight: 500,
       padding: '6px 12px',
-      borderRadius: 6,
-      border: '1px solid var(--c-border)',
-      background: 'var(--c-surface)',
+      borderRadius: 'var(--r-2)',
+      border: '1px solid var(--line2)',
+      background: 'var(--paper)',
       color: 'var(--c-text-faint)',
       cursor: 'not-allowed',
       font: 'inherit'
@@ -141,10 +153,10 @@ function btnStyle(disabled: boolean, variant: 'default' | 'primary' | 'danger' |
       fontSize: 12,
       fontWeight: 500,
       padding: '6px 12px',
-      borderRadius: 6,
+      borderRadius: 'var(--r-2)',
       border: '1px solid var(--c-err)',
       background: 'var(--c-err-soft)',
-      color: 'var(--c-err)',
+      color: 'var(--c-err-text)',
       cursor: 'pointer',
       font: 'inherit'
     }
@@ -154,10 +166,10 @@ function btnStyle(disabled: boolean, variant: 'default' | 'primary' | 'danger' |
       fontSize: 12,
       fontWeight: 500,
       padding: '6px 12px',
-      borderRadius: 6,
+      borderRadius: 'var(--r-2)',
       border: '1px solid var(--c-amber)',
       background: 'var(--c-amber-soft)',
-      color: 'var(--c-amber)',
+      color: 'var(--c-amber-text)',
       cursor: 'pointer',
       font: 'inherit'
     }
@@ -166,11 +178,12 @@ function btnStyle(disabled: boolean, variant: 'default' | 'primary' | 'danger' |
     return {
       fontSize: 12,
       fontWeight: 600,
-      padding: '6px 12px',
-      borderRadius: 6,
-      border: '1px solid var(--c-accent)',
-      background: 'var(--c-accent-soft)',
-      color: 'var(--c-accent)',
+      padding: '6px 14px',
+      borderRadius: 'var(--r-2)',
+      border: '1px solid var(--btn-pri-border)',
+      background: 'var(--btn-pri-bg)',
+      color: 'var(--on-sang)',
+      boxShadow: 'var(--btn-pri-shadow)',
       cursor: 'pointer',
       font: 'inherit'
     }
@@ -179,10 +192,11 @@ function btnStyle(disabled: boolean, variant: 'default' | 'primary' | 'danger' |
     fontSize: 12,
     fontWeight: 500,
     padding: '6px 12px',
-    borderRadius: 6,
-    border: '1px solid var(--c-border-strong)',
-    background: 'var(--c-raise)',
+    borderRadius: 'var(--r-2)',
+    border: '1px solid var(--btn-sec-border)',
+    background: 'var(--btn-sec-bg)',
     color: 'var(--c-text)',
+    boxShadow: 'var(--btn-sec-shadow)',
     cursor: 'pointer',
     font: 'inherit'
   }
@@ -192,11 +206,11 @@ function chipBtnStyle(active: boolean): CSSProperties {
   return {
     fontSize: 11,
     fontWeight: active ? 600 : 500,
-    padding: '3px 8px',
-    borderRadius: 999,
-    border: `1px solid ${active ? 'var(--c-accent)' : 'var(--c-border)'}`,
-    background: active ? 'var(--c-accent-soft)' : 'var(--c-surface)',
-    color: active ? 'var(--c-accent)' : 'var(--c-text-dim)',
+    padding: '3px 9px',
+    borderRadius: 'var(--r-round)',
+    border: `1px solid ${active ? 'var(--sang)' : 'var(--line)'}`,
+    background: active ? 'var(--sang-soft)' : 'var(--node)',
+    color: active ? 'var(--c-arc-text)' : 'var(--c-text-dim)',
     cursor: 'pointer',
     font: 'inherit',
     whiteSpace: 'nowrap'
@@ -206,9 +220,9 @@ function chipBtnStyle(active: boolean): CSSProperties {
 function inputStyle(disabled: boolean, mono = false): CSSProperties {
   return {
     padding: '6px 9px',
-    borderRadius: 6,
-    border: '1px solid var(--c-border)',
-    background: disabled ? 'var(--c-bg)' : 'var(--c-raise)',
+    borderRadius: 'var(--r-2)',
+    border: '1px solid var(--line)',
+    background: disabled ? 'var(--paper)' : 'var(--node)',
     color: disabled ? 'var(--c-text-faint)' : 'var(--c-text)',
     fontFamily: mono ? 'var(--font-mono)' : 'inherit',
     fontSize: 12,
@@ -219,10 +233,10 @@ function inputStyle(disabled: boolean, mono = false): CSSProperties {
 }
 
 function toneColors(tone: BotTone): { border: string; bg: string; fg: string } {
-  if (tone === 'err') return { border: 'var(--c-err)', bg: 'var(--c-err-soft)', fg: 'var(--c-err)' }
-  if (tone === 'warn') return { border: 'var(--c-amber)', bg: 'var(--c-amber-soft)', fg: 'var(--c-amber)' }
-  if (tone === 'ok') return { border: 'var(--c-ok)', bg: 'var(--c-ok-soft)', fg: 'var(--c-ok)' }
-  return { border: 'var(--c-border)', bg: 'var(--c-raise)', fg: 'var(--c-text-dim)' }
+  if (tone === 'err') return { border: 'var(--c-err)', bg: 'var(--c-err-soft)', fg: 'var(--c-err-text)' }
+  if (tone === 'warn') return { border: 'var(--c-amber)', bg: 'var(--c-amber-soft)', fg: 'var(--c-amber-text)' }
+  if (tone === 'ok') return { border: 'var(--c-ok)', bg: 'var(--c-ok-soft)', fg: 'var(--c-ok-text)' }
+  return { border: 'var(--line)', bg: 'var(--chip-bg)', fg: 'var(--c-text-dim)' }
 }
 
 function Badge({ label, tone }: { label: string; tone: BotTone }) {
@@ -235,7 +249,7 @@ function Badge({ label, tone }: { label: string; tone: BotTone }) {
         fontSize: 11,
         fontWeight: 500,
         padding: '2px 7px',
-        borderRadius: 999,
+        borderRadius: 'var(--r-round)',
         border: `1px solid ${c.border}`,
         background: c.bg,
         color: c.fg,
@@ -255,7 +269,7 @@ function SpendBar({ spent, cap }: { spent: number; cap: number }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--c-text-dim)' }}>
-        <span>Daily spend</span>
+        <span>Daily API spend</span>
         <span style={monoStyle}>
           {fmtUsd(spent)} / {fmtUsd(cap)} ({pct}%)
         </span>
@@ -265,9 +279,9 @@ function SpendBar({ spent, cap }: { spent: number; cap: number }) {
         aria-label={`Daily spend ${pct} percent`}
         style={{
           height: 6,
-          borderRadius: 999,
-          background: 'var(--c-raise)',
-          border: '1px solid var(--c-border)',
+          borderRadius: 'var(--r-round)',
+          background: 'var(--paper)',
+          border: '1px solid var(--line)',
           overflow: 'hidden'
         }}
       >
@@ -276,10 +290,33 @@ function SpendBar({ spent, cap }: { spent: number; cap: number }) {
             height: '100%',
             width: `${pct}%`,
             background: fillColor,
-            borderRadius: 999
+            borderRadius: 'var(--r-round)'
           }}
         />
       </div>
+    </div>
+  )
+}
+
+function LocalFreeStrip({ compact = false }: { compact?: boolean }) {
+  return (
+    <div
+      style={{
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        gap: 8,
+        padding: compact ? '4px 8px' : '8px 12px',
+        borderRadius: 'var(--r-2)',
+        border: '1px solid var(--c-ok)',
+        background: 'var(--c-ok-soft)',
+        fontSize: compact ? 11 : 12
+      }}
+    >
+      <span style={{ fontWeight: 600, color: 'var(--c-ok-text)' }}>Local · Free</span>
+      <span style={{ color: 'var(--c-text-dim)', fontSize: 11 }}>
+        {compact ? 'Runs on your hardware' : 'Runs locally on your hardware — $0 API spend'}
+      </span>
     </div>
   )
 }
@@ -296,6 +333,8 @@ function BotRowCard({
   const dep = fmtDeploymentBadge(bot.deployment)
   const exp = fmtExposureBadge(bot.exposure)
   const mem = fmtMemoryBadge(bot.memory, bot.can_read_main_memory, bot.can_write_main_memory)
+  const visuals = parseBotVisualsFromTags(bot.tags)
+  const local = isLocalBot(bot)
   return (
     <button
       type="button"
@@ -304,9 +343,10 @@ function BotRowCard({
         textAlign: 'left',
         width: '100%',
         padding: 12,
-        borderRadius: 10,
-        border: `1px solid ${selected ? 'var(--c-accent)' : 'var(--c-border)'}`,
-        background: selected ? 'var(--c-raise)' : 'var(--c-surface)',
+        borderRadius: 'var(--r-3)',
+        border: `1px solid ${selected ? 'var(--sang)' : 'var(--card-border)'}`,
+        background: selected ? 'var(--node)' : 'var(--card-surface)',
+        boxShadow: selected ? 'var(--rail-active-shadow)' : 'var(--card-shadow)',
         color: 'var(--c-text)',
         cursor: 'pointer',
         display: 'flex',
@@ -315,14 +355,37 @@ function BotRowCard({
         font: 'inherit'
       }}
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
-        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-text)' }}>{bot.name}</span>
-        <span style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)' }}>{bot.id}</span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <BotArmillaCanvas
+          pigment={effectiveBotPigment(bot)}
+          geometry={effectiveBotGeometry(bot)}
+          size={44}
+          active={bot.enabled && !bot.paused}
+          internetFacing={bot.exposure === 'internet-facing'}
+          ariaLabel={`${bot.name} mini-Armilla`}
+        />
+        <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <span
+            style={{
+              fontSize: 13,
+              fontWeight: 600,
+              color: 'var(--c-text)',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap'
+            }}
+          >
+            {bot.name}
+          </span>
+          <span style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)' }}>
+            {bot.id} · {bot.model.backend || 'local'}
+          </span>
+        </div>
       </div>
-      {(bot.group || bot.tags.length > 0) && (
+      {(bot.group || visuals.userTags.length > 0) && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
           {bot.group && <Badge label={bot.group} tone="muted" />}
-          {bot.tags.map((t) => (
+          {visuals.userTags.map((t) => (
             <Badge key={t} label={`#${t}`} tone="muted" />
           ))}
         </div>
@@ -334,7 +397,11 @@ function BotRowCard({
         {!bot.enabled && <Badge label="Disabled" tone="muted" />}
         {bot.paused && <Badge label="Paused" tone="warn" />}
       </div>
-      <SpendBar spent={bot.spent_today_usd} cap={bot.limits.spend_daily_usd} />
+      {local ? (
+        <LocalFreeStrip compact />
+      ) : (
+        <SpendBar spent={bot.spent_today_usd} cap={bot.limits.spend_daily_usd} />
+      )}
       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--c-text-faint)' }}>
         <span>{bot.routines.length} routine{bot.routines.length === 1 ? '' : 's'}</span>
         <span>{bot.grants_count} scoped grant{bot.grants_count === 1 ? '' : 's'}</span>
@@ -389,6 +456,7 @@ export function BotsPanel({
 
   // Editor state ('create' | 'edit' | null)
   const [editorMode, setEditorMode] = useState<'create' | 'edit' | null>(null)
+  const [createArchetype, setCreateArchetype] = useState<BotStarterArchetype | null>(null)
 
   // Action feedback & confirmation gates (all strictly bound to targetBotId)
   const [notice, setNotice] = useState<string | null>(null)
@@ -879,6 +947,7 @@ export function BotsPanel({
               onClick={() => {
                 setNotice(null)
                 clearBotTransientState()
+                setCreateArchetype(null)
                 setEditorMode('create')
               }}
             >
@@ -902,7 +971,7 @@ export function BotsPanel({
             padding: '10px 20px',
             background: 'var(--c-amber-soft)',
             borderBottom: '1px solid var(--c-amber)',
-            color: 'var(--c-amber)',
+            color: 'var(--c-amber-text)',
             fontSize: 12,
             fontWeight: 500
           }}
@@ -917,7 +986,7 @@ export function BotsPanel({
             padding: '10px 20px',
             background: 'var(--c-err-soft)',
             borderBottom: '1px solid var(--c-err)',
-            color: 'var(--c-err)',
+            color: 'var(--c-err-text)',
             fontSize: 12,
             display: 'flex',
             flexDirection: 'column',
@@ -950,21 +1019,131 @@ export function BotsPanel({
       ) : loading && !roster ? (
         <div style={{ padding: 24, color: 'var(--c-text-dim)', fontSize: 13 }}>Loading bots roster…</div>
       ) : showEmptyNoBots ? (
-        <div style={{ padding: 28, maxWidth: 560, color: 'var(--c-text-dim)', fontSize: 13, lineHeight: 1.6, display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'flex-start' }}>
-          <div>
-            <div style={{ fontWeight: 600, color: 'var(--c-text)', marginBottom: 6 }}>No bots configured</div>
-            Bots are declarative YAML packages over Prometheus&apos;s single runtime and security gate (off by default).
-            Create one here or add a manifest under{' '}
-            <code style={monoStyle}>{roster.bots_dir || '~/.prometheus/bots'}</code> and click{' '}
-            <strong>Reload manifests</strong>.
-          </div>
-          <button
-            type="button"
-            style={btnStyle(false, 'primary')}
-            onClick={() => setEditorMode('create')}
+        <div
+          style={{
+            flex: 1,
+            overflowY: 'auto',
+            padding: '28px 24px',
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'flex-start'
+          }}
+        >
+          <div
+            style={{
+              ...cardStyle,
+              maxWidth: 760,
+              width: '100%',
+              padding: 24,
+              gap: 20
+            }}
           >
-            + Create your first bot
-          </button>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 22 }}>
+              <div
+                style={{
+                  width: 136,
+                  padding: '10px 10px 8px',
+                  borderRadius: 'var(--r-3)',
+                  border: '1px solid var(--line2)',
+                  background: 'var(--paper)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: 4,
+                  flexShrink: 0
+                }}
+              >
+                <BotArmillaCanvas
+                  pigment="aureum"
+                  geometry="santucci"
+                  size={112}
+                  interactive
+                  ariaLabel="Interactive preview of a Codex bot mini-Armilla"
+                />
+                <span style={{ ...monoStyle, fontSize: 10, color: 'var(--c-text-faint)' }}>
+                  Drag · click core
+                </span>
+              </div>
+
+              <div style={{ flex: '1 1 280px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ ...sectionTitleStyle }}>Autonomous bots · Codex satellites</div>
+                <h3 style={{ margin: 0, fontSize: 20, fontWeight: 600, color: 'var(--c-text)' }}>
+                  Spin up your first bot
+                </h3>
+                <div style={{ fontSize: 13, color: 'var(--c-text-dim)', lineHeight: 1.55 }}>
+                  Each bot runs with its own persona, isolated memory, and orbiting mini-Armilla on Mission Control.
+                  Local models run free on your hardware; API backends carry explicit daily USD caps.
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
+                  <button
+                    type="button"
+                    style={btnStyle(false, 'primary')}
+                    onClick={() => {
+                      setCreateArchetype(null)
+                      setEditorMode('create')
+                    }}
+                  >
+                    + Create a custom bot
+                  </button>
+                  <span style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)', alignSelf: 'center' }}>
+                    {roster.bots_dir || '~/.prometheus/bots'}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 14, borderTop: '1px solid var(--line2)' }}>
+              <div style={sectionTitleStyle}>Or launch from a starter archetype</div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
+                {BOT_STARTER_ARCHETYPES.map((arch) => {
+                  const pig = BOT_ARMILLA_PIGMENTS.find((p) => p.id === arch.pigment)
+                  return (
+                    <button
+                      key={arch.key}
+                      type="button"
+                      onClick={() => {
+                        setCreateArchetype(arch)
+                        setEditorMode('create')
+                      }}
+                      style={{
+                        textAlign: 'left',
+                        padding: 12,
+                        borderRadius: 'var(--r-3)',
+                        border: '1px solid var(--card-border)',
+                        background: 'var(--paper)',
+                        color: 'var(--c-text)',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                        font: 'inherit'
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            width: 10,
+                            height: 10,
+                            borderRadius: '50%',
+                            background: `var(${pig?.cssVar ?? '--armilla-pigment-aureum'})`,
+                            flexShrink: 0
+                          }}
+                        />
+                        <span style={{ fontSize: 13, fontWeight: 600 }}>{arch.title}</span>
+                      </div>
+                      <span style={{ fontSize: 11, color: 'var(--c-text-dim)', lineHeight: 1.45 }}>
+                        {arch.subtitle}
+                      </span>
+                      <span style={{ ...monoStyle, fontSize: 10, color: 'var(--c-ok-text)' }}>
+                        Local · Free →
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
         </div>
       ) : (
         <div style={bodyStyle}>
@@ -1076,12 +1255,17 @@ export function BotsPanel({
           <main style={detailColStyle}>
             {editorMode === 'create' ? (
               <BotEditorForm
-                key="create"
+                key={`create:${createArchetype?.key ?? 'blank'}`}
                 mode="create"
-                initialDraft={emptyBotFormDraft()}
+                initialDraft={createArchetype ? botDraftFromArchetype(createArchetype) : emptyBotFormDraft()}
+                initialArchetypeKey={createArchetype?.key ?? null}
                 onAuthError={() => setAuthError(true)}
-                onCancel={() => setEditorMode(null)}
+                onCancel={() => {
+                  setCreateArchetype(null)
+                  setEditorMode(null)
+                }}
                 onSaved={(saved, msg) => {
+                  setCreateArchetype(null)
                   setEditorMode(null)
                   clearBotTransientState()
                   setNotice(msg)
@@ -1126,7 +1310,7 @@ export function BotsPanel({
                       borderRadius: 8,
                       border: '1px solid var(--c-ok)',
                       background: 'var(--c-ok-soft)',
-                      color: 'var(--c-ok)',
+                      color: 'var(--c-ok-text)',
                       fontSize: 12
                     }}
                   >
@@ -1142,7 +1326,7 @@ export function BotsPanel({
                       borderRadius: 8,
                       border: '1px solid var(--c-err)',
                       background: 'var(--c-err-soft)',
-                      color: 'var(--c-err)',
+                      color: 'var(--c-err-text)',
                       fontSize: 12
                     }}
                   >
@@ -1279,20 +1463,48 @@ export function BotsPanel({
                 )}
 
                 <section style={cardStyle}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      <h3 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>{detail.bot.name}</h3>
-                      <div style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)' }}>
-                        id: {detail.bot.id} · profile: {detail.bot.profile}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 14, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+                      <div
+                        style={{
+                          width: 92,
+                          height: 92,
+                          borderRadius: 'var(--r-3)',
+                          border: '1px solid var(--line2)',
+                          background: 'var(--paper)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0
+                        }}
+                      >
+                        <BotArmillaCanvas
+                          pigment={effectiveBotPigment(detail.bot)}
+                          geometry={effectiveBotGeometry(detail.bot)}
+                          size={82}
+                          interactive
+                          active={detail.bot.enabled && !isPaused}
+                          internetFacing={detail.bot.exposure === 'internet-facing'}
+                          ariaLabel={`${detail.bot.name} interactive mini-Armilla`}
+                        />
                       </div>
-                      {(detail.bot.group || detail.bot.tags.length > 0) && (
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 2 }}>
-                          {detail.bot.group && <Badge label={`Group: ${detail.bot.group}`} tone="muted" />}
-                          {detail.bot.tags.map((t) => (
-                            <Badge key={t} label={`#${t}`} tone="muted" />
-                          ))}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+                        <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>{detail.bot.name}</h3>
+                        <div style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)' }}>
+                          id: {detail.bot.id} · profile: {detail.bot.profile}
                         </div>
-                      )}
+                        {(() => {
+                          const userTags = parseBotVisualsFromTags(detail.bot.tags).userTags
+                          return (detail.bot.group || userTags.length > 0) && (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 2 }}>
+                              {detail.bot.group && <Badge label={`Group: ${detail.bot.group}`} tone="muted" />}
+                              {userTags.map((t) => (
+                                <Badge key={t} label={`#${t}`} tone="muted" />
+                              ))}
+                            </div>
+                          )
+                        })()}
+                      </div>
                     </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                       {onOpenSession && (
@@ -1370,7 +1582,11 @@ export function BotsPanel({
                     {detail.bot.paused && <Badge label="Paused" tone="warn" />}
                   </div>
 
-                  <SpendBar spent={detail.bot.spent_today_usd} cap={detail.bot.limits.spend_daily_usd} />
+                  {isLocalBot(detail.bot) ? (
+                    <LocalFreeStrip />
+                  ) : (
+                    <SpendBar spent={detail.bot.spent_today_usd} cap={detail.bot.limits.spend_daily_usd} />
+                  )}
 
                   <div
                     style={{
@@ -1388,8 +1604,12 @@ export function BotsPanel({
                       </div>
                     </div>
                     <div>
-                      <div style={{ color: 'var(--c-text-faint)', fontSize: 11 }}>Remaining today</div>
-                      <div style={monoStyle}>{fmtUsd(detail.bot.remaining_usd)}</div>
+                      <div style={{ color: 'var(--c-text-faint)', fontSize: 11 }}>
+                        {isLocalBot(detail.bot) ? 'Cost' : 'Remaining today'}
+                      </div>
+                      <div style={{ ...monoStyle, color: isLocalBot(detail.bot) ? 'var(--c-ok-text)' : undefined }}>
+                        {isLocalBot(detail.bot) ? 'Free (local)' : fmtUsd(detail.bot.remaining_usd)}
+                      </div>
                     </div>
                     <div>
                       <div style={{ color: 'var(--c-text-faint)', fontSize: 11 }}>Turn cap / run</div>
@@ -1421,7 +1641,7 @@ export function BotsPanel({
                           padding: '8px 10px',
                           borderRadius: 6,
                           background: 'var(--c-raise)',
-                          border: '1px solid var(--c-border)',
+                          border: '1px solid var(--line)',
                           fontFamily: 'var(--font-mono)',
                           fontSize: 11,
                           lineHeight: 1.5,
@@ -1503,7 +1723,7 @@ export function BotsPanel({
                         padding: 10,
                         borderRadius: 8,
                         background: 'var(--c-raise)',
-                        border: '1px solid var(--c-border)',
+                        border: '1px solid var(--line)',
                         display: 'flex',
                         flexDirection: 'column',
                         gap: 6,
@@ -1564,7 +1784,7 @@ export function BotsPanel({
                               padding: '8px 10px',
                               borderRadius: 6,
                               background: 'var(--c-raise)',
-                              border: '1px solid var(--c-border)',
+                              border: '1px solid var(--line)',
                               fontSize: 12
                             }}
                           >
@@ -1712,7 +1932,7 @@ export function BotsPanel({
                               padding: '8px 10px',
                               borderRadius: 6,
                               background: 'var(--c-raise)',
-                              border: '1px solid var(--c-border)',
+                              border: '1px solid var(--line)',
                               display: 'flex',
                               justifyContent: 'space-between',
                               alignItems: 'center',
