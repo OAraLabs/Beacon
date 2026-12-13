@@ -7380,6 +7380,450 @@ div.ctx-footer {
   color: var(--ink);
 }
 
+/* ── Activity › Gym Codex Forge uplift (tokens-only, works across all 9 plates) ─────────────── */
+.gym-card {
+  background: var(--card-surface);
+  border-color: var(--card-border);
+  box-shadow: var(--card-shadow);
+}
+.gym-card.gym-finished {
+  /* Keep flat opaque card ground so light/dark contrast probes read cleanly */
+  background: var(--c-base);
+}
+.gym-forge {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.gym-loop {
+  background: var(--card-hero-surface);
+  border: 1px solid var(--card-border);
+  border-radius: 12px;
+  padding: 13px 16px;
+  box-shadow: var(--card-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.gym-loop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.gym-loop-title {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink3);
+}
+.gym-loop-tag {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink2);
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--node);
+}
+.gym-loop-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 900px) {
+  .gym-loop-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.gym-loop-slot {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+.gym-loop-arrow {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ink4);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  flex: none;
+}
+.gym-lstep {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--line2);
+  background: var(--c-base);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.gym-lstep.is-ok {
+  border-color: color-mix(in srgb, var(--online) 42%, var(--line2));
+  background: color-mix(in srgb, var(--online-soft) 55%, var(--c-base));
+}
+.gym-lstep.is-active {
+  border-color: color-mix(in srgb, var(--sang) 52%, var(--line));
+  background: color-mix(in srgb, var(--sang-soft) 55%, var(--c-base));
+}
+.gym-lstep.is-err {
+  border-color: color-mix(in srgb, var(--sang) 50%, var(--line2));
+}
+.gym-lstep-h {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink4);
+}
+.gym-lstep.is-ok .gym-lstep-h {
+  color: var(--online-text);
+}
+.gym-lstep.is-active .gym-lstep-h {
+  color: var(--sang-text);
+}
+.gym-lstep-v {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gym-lstep-s {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink4);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gym-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 900px) {
+  .gym-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.gym-kpi {
+  background: var(--card-surface);
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  padding: 11px 14px;
+  box-shadow: var(--card-shadow);
+  min-width: 0;
+}
+.gym-kpi-k {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink4);
+}
+.gym-kpi-v {
+  margin-top: 4px;
+  font-family: var(--font-display);
+  font-size: 28px;
+  line-height: 1.05;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.gym-kpi-v.is-tone-online {
+  color: var(--online-text);
+}
+.gym-kpi-v.is-tone-brass {
+  color: var(--ink);
+}
+.gym-kpi-s {
+  margin-top: 3px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink4);
+  font-variant-numeric: tabular-nums;
+}
+
+.gym-sub-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 14px 0 6px;
+}
+.gym-sub-row .gym-sub {
+  margin: 0;
+}
+.gym-host-charts .gym-sub-row:first-child {
+  margin-top: 0;
+}
+.gym-delta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--line);
+  background: var(--node);
+  color: var(--ink2);
+}
+.gym-delta-pill.is-tone-online {
+  border-color: color-mix(in srgb, var(--online) 42%, var(--line));
+  background: var(--online-soft);
+  color: var(--online-text);
+}
+.gym-delta-pill.is-tone-brass {
+  border-color: color-mix(in srgb, var(--geo) 55%, var(--line));
+  background: var(--line3);
+  color: var(--ink3);
+}
+.gym-delta-pill.is-tone-sang {
+  border-color: color-mix(in srgb, var(--sang) 42%, var(--line));
+  background: var(--sang-soft);
+  color: var(--sang-text);
+}
+.gym-delta-pill.is-tone-lapis {
+  border-color: color-mix(in srgb, var(--lapis) 42%, var(--line));
+  background: var(--lapis-soft);
+  color: var(--lapis-text);
+}
+
+/* Codex toned SVG charts with subtle area wash, guide hairlines & endpoint dot */
+.gym-gridline {
+  stroke: var(--line3);
+  stroke-width: 1;
+}
+.gym-area-stop-top {
+  stop-color: var(--lapis);
+  stop-opacity: 0.28;
+}
+.gym-area-stop-bot {
+  stop-color: var(--lapis);
+  stop-opacity: 0;
+}
+.gym-endpoint {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  margin: -3.5px 0 0 -3.5px;
+  border-radius: 50%;
+  background: var(--lapis);
+  box-shadow: 0 0 0 2px var(--c-base);
+  pointer-events: none;
+}
+.gym-chart.is-tone-online .gym-line {
+  stroke: var(--online);
+}
+.gym-chart.is-tone-online .gym-area-stop-top,
+.gym-chart.is-tone-online .gym-area-stop-bot {
+  stop-color: var(--online);
+}
+.gym-chart.is-tone-online .gym-dot,
+.gym-chart.is-tone-online .gym-endpoint {
+  background: var(--online);
+}
+.gym-chart.is-tone-brass .gym-line {
+  stroke: var(--geo-strong);
+}
+.gym-chart.is-tone-brass .gym-area-stop-top,
+.gym-chart.is-tone-brass .gym-area-stop-bot {
+  stop-color: var(--geo-strong);
+}
+.gym-chart.is-tone-brass .gym-dot,
+.gym-chart.is-tone-brass .gym-endpoint {
+  background: var(--geo-strong);
+}
+.gym-chart.is-tone-sang .gym-line {
+  stroke: var(--sang);
+}
+.gym-chart.is-tone-sang .gym-area-stop-top,
+.gym-chart.is-tone-sang .gym-area-stop-bot {
+  stop-color: var(--sang);
+}
+.gym-chart.is-tone-sang .gym-dot,
+.gym-chart.is-tone-sang .gym-endpoint {
+  background: var(--sang);
+}
+
+/* Ranked bars with percentage share & Codex tones */
+.gym-ranked-track {
+  border-radius: 999px;
+  background: var(--line3);
+  overflow: hidden;
+}
+.gym-ranked-fill {
+  border-radius: 999px;
+}
+.gym-ranked.is-tone-brass .gym-ranked-fill {
+  background: var(--geo-strong);
+}
+.gym-ranked.is-tone-online .gym-ranked-fill {
+  background: var(--online);
+}
+.gym-ranked-share {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink4);
+}
+
+/* Tool-call composition bar inside dataset card */
+.gym-comp-bar {
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line3);
+}
+.gym-comp-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink4);
+}
+.gym-comp-val {
+  color: var(--online-text);
+}
+.gym-comp-bar .gym-meter-fill {
+  background: var(--online);
+}
+
+/* Rounds hero banner + signal-first passing/underpowered rows */
+.gym-rounds-hero {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 13px 16px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--card-border);
+  background: var(--card-hero-surface);
+  box-shadow: var(--card-shadow);
+}
+.gym-rounds-hero.is-pass {
+  border-color: color-mix(in srgb, var(--online) 46%, var(--card-border));
+  background: linear-gradient(90deg, color-mix(in srgb, var(--online-soft) 72%, var(--node)) 0%, var(--node) 72%);
+}
+.gym-rounds-hero-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.gym-rounds-hero-k {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink3);
+}
+.gym-rounds-hero.is-pass .gym-rounds-hero-k {
+  color: var(--online-text);
+}
+.gym-rounds-hero-t {
+  font-family: var(--font-display);
+  font-size: 22px;
+  line-height: 1.15;
+  color: var(--ink);
+}
+.gym-rounds-hero-s {
+  font-size: 12.5px;
+  color: var(--ink2);
+}
+.gym-rounds-hero-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+.gym-rounds-hero-n {
+  font-family: var(--font-display);
+  font-size: 30px;
+  line-height: 1;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.gym-rounds-hero.is-pass .gym-rounds-hero-n {
+  color: var(--online-text);
+}
+
+.gym-rounds tbody tr.is-has-pass {
+  background: color-mix(in srgb, var(--online-soft) 40%, transparent);
+}
+.gym-rounds tbody tr.is-low-signal th,
+.gym-rounds tbody tr.is-low-signal .gym-gate-n {
+  color: var(--ink4);
+}
+.gym-gate.is-pass .gym-gate-n {
+  color: var(--online-text);
+  font-weight: 600;
+}
+.gym-gate.is-pass .gym-gate-ci {
+  background: var(--online-soft);
+  border-color: var(--online);
+}
+.gym-gate.is-pass .gym-gate-dot {
+  background: var(--online);
+}
+
+/* Hosts local-silicon gauge strip */
+.gym-host-gauges {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+@media (max-width: 820px) {
+  .gym-host-gauges {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.gym-gauge {
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line2);
+  background: var(--c-base);
+}
+.gym-gauge-k {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink4);
+}
+.gym-gauge-v {
+  margin-top: 3px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.gym-gauge-v span {
+  font-size: 11px;
+  color: var(--ink4);
+}
+
 /* ── Git: the mark on a session row, and the branch chip in a conversation's header ──────────
    Each kind has its own SHAPE (GitMark.tsx); the colour only repeats what the shape says. */
 .git-mark {
