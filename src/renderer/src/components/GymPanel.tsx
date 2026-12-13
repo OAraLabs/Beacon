@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { GymControlCard } from './GymControlCard'
 import {
   GYM_FORM_COPY,
@@ -116,11 +116,28 @@ function Meter({ percent, label }: { percent: number; label: string }) {
 }
 const Empty = ({ children }: { children: ReactNode }) => <p className="gym-empty">{children}</p>
 
-/** One series over one axis. The line is the only coloured mark; the ends of the y scale and of the x range are written beside
- *  it, and moving over the chart reads out the nearest point. */
-function LineChart({ series, label, fmtX, fmtY, short }: { series: readonly (readonly [number, number])[]; label: string; fmtX: (x: number) => string; fmtY: (y: number) => string; short?: boolean }) {
+type ChartTone = 'lapis' | 'online' | 'brass' | 'sang'
+
+/** One series over one axis. Subtle area wash and semantic Codex stroke colour; the ends of the y scale and of the x range are
+ *  written beside it, and moving over the chart reads out the nearest point. */
+function LineChart({
+  series,
+  label,
+  fmtX,
+  fmtY,
+  short,
+  tone = 'lapis'
+}: {
+  series: readonly (readonly [number, number])[]
+  label: string
+  fmtX: (x: number) => string
+  fmtY: (y: number) => string
+  short?: boolean
+  tone?: ChartTone
+}) {
   const W = 600
   const H = 120
+  const gradId = useId()
   const geo = useMemo(() => linePoints(series, W, H, 4), [series])
   const [hover, setHover] = useState<number | null>(null)
   const box = useRef<HTMLDivElement>(null)
@@ -128,7 +145,7 @@ function LineChart({ series, label, fmtX, fmtY, short }: { series: readonly (rea
   // stretch (it is evaluated at the start, then only every so often), and "nothing yet" would be wrong.
   if (series.length === 1)
     return (
-      <div className={`gym-chart${short ? ' is-short' : ''}`} data-testid="gym-one-reading">
+      <div className={`gym-chart is-tone-${tone}${short ? ' is-short' : ''}`} data-testid="gym-one-reading">
         <div className="gym-chart-y">
           <span>{fmtY(series[0][1])}</span>
         </div>
@@ -147,6 +164,22 @@ function LineChart({ series, label, fmtX, fmtY, short }: { series: readonly (rea
   // to itself, which the round cap paints), or it would not be drawn at all.
   const alone = (i: number): boolean => (i === 0 || gaps.has(i)) && (i === geo.points.length - 1 || gaps.has(i + 1))
   const path = geo.points.map((p, i) => `${i === 0 || gaps.has(i) ? 'M' : 'L'}${p[0].toFixed(1)} ${p[1].toFixed(1)}${alone(i) ? ` L${p[0].toFixed(1)} ${p[1].toFixed(1)}` : ''}`).join(' ')
+  // Build closed area fill segments split at gaps so missing stretches stay open.
+  const areaSegments: string[] = []
+  let segStart = 0
+  for (let i = 0; i <= geo.points.length; i++) {
+    const endOfRun = i === geo.points.length || (i > segStart && gaps.has(i))
+    if (endOfRun) {
+      if (i - segStart >= 2) {
+        const run = geo.points.slice(segStart, i)
+        const d =
+          run.map((p, k) => `${k === 0 ? 'M' : 'L'}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' ') +
+          ` L${run[run.length - 1][0].toFixed(1)} ${H} L${run[0][0].toFixed(1)} ${H} Z`
+        areaSegments.push(d)
+      }
+      segStart = i
+    }
+  }
   const onMove = (clientX: number): void => {
     const r = box.current?.getBoundingClientRect()
     if (!r || r.width === 0) return
@@ -157,16 +190,29 @@ function LineChart({ series, label, fmtX, fmtY, short }: { series: readonly (rea
   }
   const h = hover !== null && hover < series.length ? { left: (geo.points[hover][0] / W) * 100, top: (geo.points[hover][1] / H) * 100, x: series[hover][0], y: series[hover][1] } : null
   const last = series[series.length - 1]
+  const lastPt = geo.points[geo.points.length - 1]
   return (
-    <div className={`gym-chart${short ? ' is-short' : ''}`}>
+    <div className={`gym-chart is-tone-${tone}${short ? ' is-short' : ''}`}>
       <div className="gym-chart-y">
         <span>{fmtY(geo.max)}</span>
         <span>{fmtY(geo.min)}</span>
       </div>
       <div className="gym-chart-plot" ref={box} onMouseMove={(e) => onMove(e.clientX)} onMouseLeave={() => setHover(null)}>
         <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`${label}: ${fmtY(series[0][1])} at ${fmtX(series[0][0])}, ${fmtY(last[1])} at ${fmtX(last[0])}`}>
+          <defs>
+            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" className="gym-area-stop-top" />
+              <stop offset="100%" className="gym-area-stop-bot" />
+            </linearGradient>
+          </defs>
+          <line x1="0" y1={H * 0.25} x2={W} y2={H * 0.25} className="gym-gridline" vectorEffect="non-scaling-stroke" />
+          <line x1="0" y1={H * 0.65} x2={W} y2={H * 0.65} className="gym-gridline" vectorEffect="non-scaling-stroke" />
+          {areaSegments.map((d, i) => (
+            <path key={i} d={d} fill={`url(#${gradId})`} />
+          ))}
           <path d={path} className="gym-line" vectorEffect="non-scaling-stroke" />
         </svg>
+        <div className="gym-endpoint" style={{ left: `${(lastPt[0] / W) * 100}%`, top: `${(lastPt[1] / H) * 100}%` }} aria-hidden="true" />
         {h ? (
           <>
             <div className="gym-cross" style={{ left: `${h.left}%` }} />
@@ -187,20 +233,26 @@ function LineChart({ series, label, fmtX, fmtY, short }: { series: readonly (rea
 
 /** `rows` are named by the gym's own identifiers (a source, an area, a round): they are drawn as they are, never through
  *  Beacon's word table, where an area called `data` would come out as a round's phase. */
-function Ranked({ rows, fmt = fmtCount }: { rows: GymCount[]; fmt?: (n: number) => string }) {
+function Ranked({ rows, fmt = fmtCount, tone = 'lapis', showShare = true }: { rows: GymCount[]; fmt?: (n: number) => string; tone?: ChartTone; showShare?: boolean }) {
   const top = Math.max(...rows.map((r) => r.n), 1)
   const total = rows.reduce((n, r) => n + r.n, 0)
   return (
-    <div className="gym-ranked">
-      {rows.map((r) => (
-        <div className="gym-ranked-row" key={r.id} title={`${r.id}: ${fmt(r.n)} (${Math.round(share(r.n, total))}%)`}>
-          <span className="gym-ranked-name">{r.id}</span>
-          <div className="gym-ranked-track">
-            <div className="gym-ranked-fill" style={{ width: `${share(r.n, top)}%` }} />
+    <div className={`gym-ranked is-tone-${tone}`}>
+      {rows.map((r) => {
+        const pct = Math.round(share(r.n, total))
+        return (
+          <div className="gym-ranked-row" key={r.id} title={`${r.id}: ${fmt(r.n)} (${pct}%)`}>
+            <span className="gym-ranked-name">{r.id}</span>
+            <div className="gym-ranked-track">
+              <div className="gym-ranked-fill" style={{ width: `${share(r.n, top)}%` }} />
+            </div>
+            <span className="gym-ranked-n">
+              {fmt(r.n)}
+              {showShare && rows.length > 1 && total > 0 ? <span className="gym-ranked-share"> · {pct}%</span> : null}
+            </span>
           </div>
-          <span className="gym-ranked-n">{fmt(r.n)}</span>
-        </div>
-      ))}
+        )
+      })}
     </div>
   )
 }
@@ -252,18 +304,25 @@ function TrainingCard({ t, p, now, live, pct }: { t: GymTraining | null; p: GymP
       <div className="gym-multiples">
         {(
           [
-            ['Validation loss', t.valLoss, (y: number) => y.toFixed(3)],
-            ['Validation accuracy', t.valAcc, (y: number) => fmtShare(y <= 1 ? y : y / 100)],
-            ['Gradient norm', t.gradNorm, (y: number) => y.toFixed(2)],
-            ['Reward margin', t.rewardMargin, (y: number) => (y >= 0 ? `+${y.toFixed(2)}` : y.toFixed(2))],
-            ['Probe loss', t.probeLoss, (y: number) => y.toFixed(3)],
-            ['Training loss', t.trainLoss, (y: number) => y.toFixed(3)]
+            ['Validation loss', t.valLoss, (y: number) => y.toFixed(3), 'online'],
+            ['Validation accuracy', t.valAcc, (y: number) => fmtShare(y <= 1 ? y : y / 100), 'online'],
+            ['Gradient norm', t.gradNorm, (y: number) => y.toFixed(2), 'lapis'],
+            ['Reward margin', t.rewardMargin, (y: number) => (y >= 0 ? `+${y.toFixed(2)}` : y.toFixed(2)), 'online'],
+            ['Probe loss', t.probeLoss, (y: number) => y.toFixed(3), 'brass'],
+            ['Training loss', t.trainLoss, (y: number) => y.toFixed(3), 'brass']
           ] as const
-        ).map(([name, series, fmtY]) =>
+        ).map(([name, series, fmtY, tone]) =>
           series.length > 0 ? (
             <div key={name}>
-              <h4 className="gym-sub">{name}, by step</h4>
-              <LineChart short series={series} label={name} fmtX={(x) => `step ${fmtCount(x)}`} fmtY={fmtY} />
+              <div className="gym-sub-row">
+                <h4 className="gym-sub">{name}, by step</h4>
+                {series.length > 1 ? (
+                  <span className={`gym-delta-pill is-tone-${tone}`}>
+                    {fmtY(series[0][1])} → {fmtY(series[series.length - 1][1])}
+                  </span>
+                ) : null}
+              </div>
+              <LineChart short tone={tone} series={series} label={name} fmtX={(x) => `step ${fmtCount(x)}`} fmtY={fmtY} />
             </div>
           ) : null
         )}
@@ -331,6 +390,210 @@ function PostTrainCard({ p, now, live }: { p: GymPostTrain | null; now: number; 
   )
 }
 
+/** Pick the clearest headline gate result from scorecards (prefers a passing primary gate on the latest/active round). */
+function pickHeadlineCriterion(cards: readonly GymScorecard[], preferRound?: string | null): { card: GymScorecard; criterion: GymCriterion } | null {
+  const real = cards.filter((c) => !isReferenceCard(c))
+  if (real.length === 0) return null
+  const ordered = [...real].sort((left, right) => {
+    const lPref = preferRound && left.round === preferRound ? 1 : 0
+    const rPref = preferRound && right.round === preferRound ? 1 : 0
+    if (lPref !== rPref) return rPref - lPref
+    const lSel = left.promoted ? 2 : left.selected ? 1 : 0
+    const rSel = right.promoted ? 2 : right.selected ? 1 : 0
+    if (lSel !== rSel) return rSel - lSel
+    return right.round.localeCompare(left.round, undefined, { numeric: true })
+  })
+  let bestPass: { card: GymScorecard; criterion: GymCriterion } | null = null
+  let bestAny: { card: GymScorecard; criterion: GymCriterion } | null = null
+  for (const card of ordered) {
+    for (const criterion of card.criteria) {
+      if (criterion.deltaPts === null) continue
+      if (criterion.status === 'pass') {
+        if (!bestPass || (criterion.deltaPts > (bestPass.criterion.deltaPts ?? -Infinity) && card.round === bestPass.card.round)) {
+          bestPass = { card, criterion }
+        }
+      }
+      if (!bestAny || (bestAny.criterion.status === 'underpowered' && criterion.status !== 'underpowered')) {
+        bestAny = { card, criterion }
+      }
+    }
+    if (bestPass) return bestPass
+  }
+  return bestAny
+}
+
+/** Top-of-page closed-loop pipeline + KPI summary for Activity › Gym › Now. Read-only, built strictly from GymStatus. */
+function GymForgeOverview({ s }: { s: GymStatus }) {
+  const r = s.round
+  const t = s.training
+  const p = s.postTrain
+  const ln = s.lastNight
+  const poolTotal = s.data?.pool?.rowsTotal ?? null
+  const toolShare = s.data?.dataset?.toolCallShare ?? null
+  const trainRows = r?.trainRows ?? s.data?.dataset?.trainRows ?? null
+  const pct = t && t.step !== null && t.total ? share(t.step, t.total) : null
+  const valSeries = t?.valLoss ?? []
+  const valFirst = valSeries.length > 0 ? valSeries[0][1] : null
+  const valLast = valSeries.length > 0 ? valSeries[valSeries.length - 1][1] : null
+  const valDropPct = valFirst && valLast !== null && valSeries.length > 1 ? ((valLast - valFirst) / valFirst) * 100 : null
+  const headline = pickHeadlineCriterion(s.scorecards, r?.id)
+  const trainGpu = s.hosts.find((h) => h.id === 'train_host')?.gpu ?? null
+  const peakPowerW = ln?.gpu?.maxPowerW ?? trainGpu?.powerW ?? null
+  const peakTempC = ln?.gpu?.maxTempC ?? trainGpu?.tempC ?? null
+
+  const postLive = activePhase(s) === 'post_train'
+  const trainDone = t?.status === 'done' || postLive
+  const trainRunning = t?.status === 'running' || r?.phase === 'training'
+  const evalPassed = headline?.criterion.status === 'pass'
+  const evalRunning = p?.status === 'running'
+  const promoted = s.servingChampion !== null || r?.decision === 'pass'
+
+  const stage1Tone: GymTone = poolTotal !== null || trainRows !== null ? 'ok' : 'idle'
+  const stage2Tone: GymTone = trainDone ? 'ok' : trainRunning ? 'warn' : t?.status === 'failed' ? 'err' : 'idle'
+  const stage3Tone: GymTone = evalPassed ? 'ok' : evalRunning ? 'warn' : r?.decision === 'fail' ? 'warn' : 'idle'
+  const stage4Tone: GymTone = promoted ? 'ok' : r?.decision === 'fail' ? 'idle' : 'idle'
+
+  const steps: { num: string; title: string; tone: GymTone; active?: boolean; value: string; sub: string }[] = [
+    {
+      num: '01',
+      title: 'Traces',
+      tone: stage1Tone,
+      value: poolTotal !== null ? `${fmtCount(poolTotal)} captured` : trainRows !== null ? `${fmtCount(trainRows)} examples` : 'Collecting',
+      sub: toolShare !== null ? `${fmtShare(toolShare)} with tool calls` : trainRows !== null ? `${fmtCount(trainRows)} in round` : 'Local agent runs'
+    },
+    {
+      num: '02',
+      title: 'Local GPU',
+      tone: stage2Tone,
+      active: trainRunning && !trainDone,
+      value: t && t.step !== null && t.total !== null ? `${fmtCount(t.step)} / ${fmtCount(t.total)} steps` : r?.base ?? 'Ready',
+      sub:
+        valLast !== null
+          ? `val ${valLast.toFixed(3)}${peakPowerW !== null ? ` · ${peakPowerW.toFixed(0)} W` : ''}`
+          : peakPowerW !== null
+            ? `${peakPowerW.toFixed(0)} W peak`
+            : r?.base ?? 'On-device training'
+    },
+    {
+      num: '03',
+      title: 'Paired Evals',
+      tone: stage3Tone,
+      active: evalRunning || (!promoted && !trainRunning && headline !== null),
+      value: headline && headline.criterion.deltaPts !== null ? `${fmtPts(headline.criterion.deltaPts)} ${headline.criterion.status === 'pass' ? 'pass' : 'delta'}` : evalRunning ? 'Running checks' : p ? codeWords(p.status) : 'Awaiting run',
+      sub: headline ? codeWords(headline.criterion.id) : 'Paired non-regression gates'
+    },
+    {
+      num: '04',
+      title: 'Serve',
+      tone: stage4Tone,
+      active: promoted,
+      value: s.servingChampion ? `Serving ${s.servingChampion.id}` : r?.decision === 'fail' ? 'Held by strict gate' : 'Standby',
+      sub: s.servingChampion?.quant ? quantWords(s.servingChampion.quant) : r?.decision === 'fail' ? 'Safe fallback active' : 'Local Prometheus runtime'
+    }
+  ]
+
+  const stageMark = (tone: GymTone, active?: boolean): string => (tone === 'ok' ? '✓' : active ? '●' : tone === 'err' ? '✕' : '·')
+
+  return (
+    <div className="gym-forge" data-testid="gym-forge-overview">
+      <div className="gym-loop">
+        <div className="gym-loop-head">
+          <span className="gym-loop-title">Prometheus closed-loop training pipeline</span>
+          <span className="gym-loop-tag">
+            {r?.base ? `${r.base}${r.id ? ` · ${r.id}` : ''}` : 'Local traces & GPU'}
+          </span>
+        </div>
+        <div className="gym-loop-steps" role="list" aria-label="Closed-loop training pipeline">
+          {steps.map((st, idx) => (
+            <div key={st.num} className="gym-loop-slot" role="listitem">
+              {idx > 0 ? (
+                <span className="gym-loop-arrow" aria-hidden="true">
+                  →
+                </span>
+              ) : null}
+              <div className={`gym-lstep is-${st.tone}${st.active ? ' is-active' : ''}`}>
+                <div className="gym-lstep-h">
+                  <span>
+                    {st.num} · {st.title}
+                  </span>
+                  <span aria-hidden="true">{stageMark(st.tone, st.active)}</span>
+                </div>
+                <div className="gym-lstep-v">{st.value}</div>
+                <div className="gym-lstep-s">{st.sub}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="gym-kpis" data-testid="gym-now-kpis">
+        <div className="gym-kpi">
+          <div className="gym-kpi-k">Trace pool</div>
+          <div className="gym-kpi-v is-tone-brass">
+            {poolTotal !== null ? fmtCount(poolTotal) : trainRows !== null ? fmtCount(trainRows) : '—'}
+          </div>
+          <div className="gym-kpi-s">
+            {trainRows !== null && r?.id ? `${fmtCount(trainRows)} used in ${r.id}` : toolShare !== null ? `${fmtShare(toolShare)} with tool calls` : 'Local agent traces'}
+          </div>
+        </div>
+
+        <div className="gym-kpi">
+          <div className="gym-kpi-k">Validation loss</div>
+          <div className="gym-kpi-v is-tone-online">
+            {valLast !== null ? valLast.toFixed(3) : '—'}
+            {valDropPct !== null ? <span className="gym-delta-pill is-tone-online">{`${valDropPct > 0 ? '+' : ''}${valDropPct.toFixed(1)}%`}</span> : null}
+          </div>
+          <div className="gym-kpi-s">
+            {valFirst !== null && valLast !== null && valSeries.length > 1
+              ? `${valFirst.toFixed(3)} → ${valLast.toFixed(3)}`
+              : t?.epoch !== null && t?.epoch !== undefined && t.epochs !== null
+                ? `epoch ${t.epoch.toFixed(2)} of ${t.epochs}`
+                : 'Evaluated on held-out traces'}
+          </div>
+        </div>
+
+        <div className="gym-kpi">
+          <div className="gym-kpi-k">{headline ? 'Top gate delta' : 'Training progress'}</div>
+          <div className={`gym-kpi-v${headline?.criterion.status === 'pass' ? ' is-tone-online' : ''}`}>
+            {headline && headline.criterion.deltaPts !== null ? (
+              <>
+                {fmtPts(headline.criterion.deltaPts)}
+                {headline.criterion.status === 'pass' ? <span className="gym-delta-pill is-tone-online">Pass</span> : null}
+              </>
+            ) : pct !== null ? (
+              `${Math.round(pct)}%`
+            ) : (
+              '—'
+            )}
+          </div>
+          <div className="gym-kpi-s">
+            {headline && headline.criterion.candidatePts !== null && headline.criterion.basePts !== null
+              ? `${headline.criterion.candidatePts.toFixed(1)} vs ${headline.criterion.basePts.toFixed(1)} (${headline.card.round})`
+              : t && t.step !== null && t.total !== null
+                ? `step ${fmtCount(t.step)} of ${fmtCount(t.total)}`
+                : 'Paired against base model'}
+          </div>
+        </div>
+
+        <div className="gym-kpi">
+          <div className="gym-kpi-k">Local GPU</div>
+          <div className="gym-kpi-v">
+            {peakPowerW !== null ? `${peakPowerW.toFixed(0)} W` : peakTempC !== null ? `${peakTempC.toFixed(0)} °C` : '—'}
+            {peakPowerW !== null && peakTempC !== null ? <span className="gym-delta-pill is-tone-brass">{`${peakTempC.toFixed(0)} °C`}</span> : null}
+          </div>
+          <div className="gym-kpi-s">
+            {ln?.training && ln.training.stepFrom !== null && ln.training.stepTo !== null
+              ? `${fmtCount(ln.training.stepTo - ln.training.stepFrom)} steps overnight`
+              : trainGpu?.vramUsedMib !== null && trainGpu?.vramUsedMib !== undefined && trainGpu?.vramTotalMib
+                ? `${(trainGpu.vramUsedMib / 1024).toFixed(1)} / ${(trainGpu.vramTotalMib / 1024).toFixed(1)} GiB VRAM`
+                : 'On-premise silicon'}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function NowSection({ s, now }: { s: GymStatus; now: number }) {
   const r = s.round
   const t = s.training
@@ -346,7 +609,9 @@ function NowSection({ s, now }: { s: GymStatus; now: number }) {
   const postLive = activePhase(s) === 'post_train'
   const boundRunId = r?.runId ?? s.pipeline?.runId ?? t?.run ?? null
   return (
-    <div className="gym-grid">
+    <>
+      <GymForgeOverview s={s} />
+      <div className="gym-grid">
       {postLive ? <PostTrainCard p={p} now={now} live /> : null}
       {s.pipeline ? <PipelineStepperCard pipeline={s.pipeline} hosts={s.hosts} now={now} /> : null}
       <Card title="Where it stands">
@@ -505,7 +770,8 @@ function NowSection({ s, now }: { s: GymStatus; now: number }) {
           <Empty>Nothing has been recorded.</Empty>
         )}
       </Card>
-    </div>
+      </div>
+    </>
   )
 }
 
@@ -613,7 +879,7 @@ function GateCell({ c, domain }: { c: GymCriterion; domain: { min: number; max: 
   const bar = barAt(c.bar)
   const said = `${c.deltaPts !== null ? fmtPts(c.deltaPts) : 'no change measured'} against the base model${c.ciLowPts !== null && c.ciHighPts !== null ? `, likely between ${fmtPts(c.ciLowPts)} and ${fmtPts(c.ciHighPts)}` : ''}; ${barWords(c.bar)}; ${STATUS_WORD[c.status].toLowerCase()}${c.candidatePts !== null && c.basePts !== null ? `. Candidate ${c.candidatePts.toFixed(1)}, base ${c.basePts.toFixed(1)}` : ''}${c.n !== null ? `, ${fmtCount(c.n)} samples` : ''}`
   return (
-    <div className="gym-gate" title={said}>
+    <div className={`gym-gate is-${c.status}`} title={said}>
       <div className="gym-gate-top">
         <span className="gym-gate-n">{c.deltaPts !== null ? fmtPts(c.deltaPts) : '—'}</span>
         <State tone={STATUS_TONE[c.status]}>{STATUS_WORD[c.status]}</State>
@@ -654,6 +920,7 @@ function RoundsSection({ s }: { s: GymStatus }) {
   const set = (part: Partial<GymRoundsFilter>): void => setPicked({ ...filter, ...part })
   const groups = groupScorecards(all, filter)
   const cards = groups.flatMap((g) => g.cards)
+  const headline = useMemo(() => pickHeadlineCriterion(cards, s.round?.id), [cards, s.round?.id])
   const ids: string[] = []
   const bars = new Map<string, GymCriterion['bar']>()
   for (const c of cards)
@@ -666,6 +933,29 @@ function RoundsSection({ s }: { s: GymStatus }) {
   if (all.length === 0) return <Empty>The gym hasn’t reported any gate results.</Empty>
   return (
     <div className="gym-rounds-wrap">
+      {headline && headline.criterion.deltaPts !== null ? (
+        <div className={`gym-rounds-hero${headline.criterion.status === 'pass' ? ' is-pass' : ''}`} data-testid="gym-rounds-hero">
+          <div className="gym-rounds-hero-body">
+            <span className="gym-rounds-hero-k">
+              Paired promotion gates · {headline.card.round}
+              {headline.card.quant ? ` · ${quantWords(headline.card.quant)}` : ''}
+            </span>
+            <div className="gym-rounds-hero-t">
+              {codeWords(headline.criterion.id)}
+              {headline.criterion.candidatePts !== null && headline.criterion.basePts !== null ? `: ${headline.criterion.candidatePts.toFixed(1)} vs ${headline.criterion.basePts.toFixed(1)}` : ''}
+            </div>
+            <div className="gym-rounds-hero-s">
+              {headline.criterion.status === 'pass' && headline.card.verdict !== 'pass'
+                ? 'Gate cleared — promotion held safely until all paired checks clear'
+                : barWords(headline.criterion.bar)}
+            </div>
+          </div>
+          <div className="gym-rounds-hero-stat">
+            <span className="gym-rounds-hero-n">{fmtPts(headline.criterion.deltaPts)}</span>
+            <State tone={STATUS_TONE[headline.criterion.status]}>{STATUS_WORD[headline.criterion.status]}</State>
+          </div>
+        </div>
+      ) : null}
       <div className="gym-filters" data-testid="gym-rounds-filters">
         <FilterRow label="Quantisation" value={filter.quant} onPick={(quant) => set({ quant })} options={[...options.quants.map((q) => ({ id: q, label: quantWords(q) })), { id: 'all', label: 'All' }]} />
         <FilterRow label="Compared" value={filter.vs} onPick={(vs) => set({ vs })} options={[...options.vs.map((v) => ({ id: v, label: codeWords(v) })), { id: 'all', label: 'All' }]} />
@@ -726,8 +1016,11 @@ function RoundsSection({ s }: { s: GymStatus }) {
               {ids.map((id) => {
                 const row = cards.map((c) => c.criteria.find((k) => k.id === id))
                 const domain = deltaDomain(row)
+                const measured = row.filter((k): k is GymCriterion => k !== undefined)
+                const hasPass = measured.some((k) => k.status === 'pass')
+                const allUnderpowered = measured.length > 0 && measured.every((k) => k.status === 'underpowered')
                 return (
-                  <tr key={id}>
+                  <tr key={id} className={hasPass ? 'is-has-pass' : allUnderpowered ? 'is-low-signal' : undefined}>
                     <th scope="row">
                       {codeWords(id)}
                       <span className="gym-round-state">{barWords(bars.get(id) as GymCriterion['bar'])}</span>
@@ -817,56 +1110,108 @@ function DataSection({ s }: { s: GymStatus }) {
   if (!d && !g && !tp) return <Empty>The gym hasn’t reported on its data.</Empty>
   const ds = d?.dataset
   const history: GymCount[] = (d?.history ?? []).filter((h) => h.trainRows !== null).map((h) => ({ id: h.round, n: h.trainRows as number }))
+  const poolFirst = d && d.poolGrowth.length > 1 ? d.poolGrowth[0][1] : null
+  const poolLast = d && d.poolGrowth.length > 1 ? d.poolGrowth[d.poolGrowth.length - 1][1] : null
+  const poolAddedTotal = poolFirst !== null && poolLast !== null ? poolLast - poolFirst : null
+  const showDataKpis = Boolean(d?.pool || ds)
   return (
-    <div className="gym-grid">
-      {d?.pool ? (
-        <Card title="Pool" wide={d.poolGrowth.length > 1}>
-          <div className="gym-hero">
-            <span className="gym-hero-n">{n0(d.pool.rowsTotal)}</span>
-            <span className="gym-hero-sub">examples in the pool{d.pool.updatedAt !== null ? `, as of ${dayClock(d.pool.updatedAt)}` : ''}</span>
+    <>
+      {showDataKpis ? (
+        <div className="gym-kpis" data-testid="gym-data-kpis">
+          <div className="gym-kpi">
+            <div className="gym-kpi-k">Trace pool</div>
+            <div className="gym-kpi-v is-tone-brass">
+              {d?.pool?.rowsTotal !== null && d?.pool?.rowsTotal !== undefined ? fmtCount(d.pool.rowsTotal) : '—'}
+              {poolAddedTotal !== null && poolAddedTotal > 0 ? <span className="gym-delta-pill is-tone-brass">{`+${fmtBig(poolAddedTotal)}`}</span> : null}
+            </div>
+            <div className="gym-kpi-s">
+              {d && d.poolGrowth.length > 1 ? `${day(d.poolGrowth[0][0])} → ${day(d.poolGrowth[d.poolGrowth.length - 1][0])}` : 'Local Prometheus traces'}
+            </div>
           </div>
-          {d.poolGrowth.length > 1 ? (
-            <>
-              <h4 className="gym-sub">Examples in the pool, day by day</h4>
-              <LineChart series={d.poolGrowth} label="Examples in the pool" fmtX={day} fmtY={fmtCount} />
-            </>
-          ) : null}
-          <div className={d.poolGrowth.length > 1 ? 'gym-facts' : undefined}>
-            {d.pool.bySource.length > 0 ? (
-              <div>
-                <h4 className="gym-sub">All of it, by source</h4>
-                <Ranked rows={d.pool.bySource} />
+          <div className="gym-kpi">
+            <div className="gym-kpi-k">With tool calls</div>
+            <div className="gym-kpi-v is-tone-online">{ds?.toolCallShare !== null && ds?.toolCallShare !== undefined ? fmtShare(ds.toolCallShare) : '—'}</div>
+            <div className="gym-kpi-s">Real multi-step agent runs</div>
+          </div>
+          <div className="gym-kpi">
+            <div className="gym-kpi-k">Typical trace</div>
+            <div className="gym-kpi-v">{ds?.tokensP50 !== null && ds?.tokensP50 !== undefined ? fmtBig(ds.tokensP50) : '—'}</div>
+            <div className="gym-kpi-s">{ds?.tokensP90 !== null && ds?.tokensP90 !== undefined ? `Long p90: ${fmtCount(ds.tokensP90)} tokens` : 'Tokens per trace'}</div>
+          </div>
+          <div className="gym-kpi">
+            <div className="gym-kpi-k">Seed diversity</div>
+            <div className={`gym-kpi-v${ds?.seedsOverCap === 0 ? ' is-tone-online' : ''}`}>
+              {ds?.seedsOverCap === 0 ? '✓ Clean' : ds?.seedsOverCap !== null && ds?.seedsOverCap !== undefined ? fmtCount(ds.seedsOverCap) : '—'}
+            </div>
+            <div className="gym-kpi-s">{ds?.perSeedCap !== null && ds?.perSeedCap !== undefined ? `Cap ${fmtCount(ds.perSeedCap)}/seed · ${ds.seedsOverCap === 0 ? '0 over' : 'over cap'}` : 'Deduplicated seeds'}</div>
+          </div>
+        </div>
+      ) : null}
+      <div className="gym-grid">
+        {d?.pool ? (
+          <Card title="Pool" wide={d.poolGrowth.length > 1}>
+            <div className="gym-hero">
+              <span className="gym-hero-n">{n0(d.pool.rowsTotal)}</span>
+              <span className="gym-hero-sub">examples in the pool{d.pool.updatedAt !== null ? `, as of ${dayClock(d.pool.updatedAt)}` : ''}</span>
+            </div>
+            {d.poolGrowth.length > 1 ? (
+              <>
+                <div className="gym-sub-row">
+                  <h4 className="gym-sub">Examples in the pool, day by day</h4>
+                  {poolFirst !== null && poolLast !== null ? (
+                    <span className="gym-delta-pill is-tone-brass">
+                      {fmtCount(poolFirst)} → {fmtCount(poolLast)}
+                    </span>
+                  ) : null}
+                </div>
+                <LineChart tone="brass" series={d.poolGrowth} label="Examples in the pool" fmtX={day} fmtY={fmtCount} />
+              </>
+            ) : null}
+            <div className={d.poolGrowth.length > 1 ? 'gym-facts' : undefined}>
+              {d.pool.bySource.length > 0 ? (
+                <div>
+                  <h4 className="gym-sub">All of it, by source</h4>
+                  <Ranked rows={d.pool.bySource} tone="brass" />
+                </div>
+              ) : null}
+              {d.poolAdded.length > 0 ? (
+                <div>
+                  <h4 className="gym-sub">Added over these days, by source</h4>
+                  <Ranked rows={d.poolAdded} tone="online" />
+                </div>
+              ) : null}
+            </div>
+          </Card>
+        ) : null}
+        {history.length > 0 ? (
+          <Card title="Training examples, round by round">
+            <Ranked rows={history} tone="online" showShare={false} />
+          </Card>
+        ) : null}
+        {ds ? (
+          <Card title={`This round’s dataset${ds.name ? ` · ${ds.name}` : ''}`}>
+            {ds.toolCallShare !== null ? (
+              <div className="gym-comp-bar">
+                <div className="gym-comp-head">
+                  <span>Tool-call composition</span>
+                  <span className="gym-comp-val">{fmtShare(ds.toolCallShare)} tool calls</span>
+                </div>
+                <Meter percent={Math.round((ds.toolCallShare <= 1 ? ds.toolCallShare * 100 : ds.toolCallShare))} label={`${fmtShare(ds.toolCallShare)} of dataset examples include a tool call`} />
               </div>
             ) : null}
-            {d.poolAdded.length > 0 ? (
-              <div>
-                <h4 className="gym-sub">Added over these days, by source</h4>
-                <Ranked rows={d.poolAdded} />
-              </div>
-            ) : null}
-          </div>
-        </Card>
-      ) : null}
-      {history.length > 0 ? (
-        <Card title="Training examples, round by round">
-          <Ranked rows={history} />
-        </Card>
-      ) : null}
-      {ds ? (
-        <Card title={`This round’s dataset${ds.name ? ` · ${ds.name}` : ''}`}>
-          <KV label="Training examples">{n0(ds.trainRows)}</KV>
-          <KV label="Held out for validation">{n0(ds.valRows)}</KV>
-          <KV label="With a tool call">{n0(ds.toolCallShare, fmtShare)}</KV>
-          <KV label="Length, typical and long">{ds.tokensP50 !== null && ds.tokensP90 !== null ? `${fmtCount(ds.tokensP50)} and ${fmtCount(ds.tokensP90)} tokens` : NOT}</KV>
-          <KV label="Most examples from one seed">{n0(ds.perSeedCap)}</KV>
-          <KV label="Seeds over that cap">{ds.seedsOverCap === null ? NOT : ds.seedsOverCap === 0 ? <State tone="ok">None</State> : <State tone="warn">{fmtCount(ds.seedsOverCap)}</State>}</KV>
-          {ds.parts.map((p) => (
-            <KV key={p.name} label={`Part ${p.name}`}>
-              {n0(p.trainRows)}
-            </KV>
-          ))}
-        </Card>
-      ) : null}
+            <KV label="Training examples">{n0(ds.trainRows)}</KV>
+            <KV label="Held out for validation">{n0(ds.valRows)}</KV>
+            <KV label="With a tool call">{n0(ds.toolCallShare, fmtShare)}</KV>
+            <KV label="Length, typical and long">{ds.tokensP50 !== null && ds.tokensP90 !== null ? `${fmtCount(ds.tokensP50)} and ${fmtCount(ds.tokensP90)} tokens` : NOT}</KV>
+            <KV label="Most examples from one seed">{n0(ds.perSeedCap)}</KV>
+            <KV label="Seeds over that cap">{ds.seedsOverCap === null ? NOT : ds.seedsOverCap === 0 ? <State tone="ok">None</State> : <State tone="warn">{fmtCount(ds.seedsOverCap)}</State>}</KV>
+            {ds.parts.map((p) => (
+              <KV key={p.name} label={`Part ${p.name}`}>
+                {n0(p.trainRows)}
+              </KV>
+            ))}
+          </Card>
+        ) : null}
       {ds && ds.bySource.length > 0 ? (
         <Card title="Dataset by source">
           <Ranked rows={ds.bySource} />
@@ -954,7 +1299,8 @@ function DataSection({ s }: { s: GymStatus }) {
           ) : null}
         </Card>
       ) : null}
-    </div>
+      </div>
+    </>
   )
 }
 
@@ -962,8 +1308,51 @@ function DataSection({ s }: { s: GymStatus }) {
 function HostCard({ h, now }: { h: GymHost; now: number }) {
   const g = h.gpu
   const w = h.window
+  const peakTempC = h.gpuTemp.length > 0 ? Math.max(...h.gpuTemp.map((p) => p[1])) : null
+  const peakPowerW = h.gpuPower.length > 0 ? Math.max(...h.gpuPower.map((p) => p[1])) : null
+  const vramPct = g && g.vramUsedMib !== null && g.vramTotalMib ? Math.round(share(g.vramUsedMib, g.vramTotalMib)) : null
+  const powerPct = g && g.powerW !== null && g.powerLimitW ? Math.round(share(g.powerW, g.powerLimitW)) : null
+  const firstDisk = h.disk.find((d) => d.freeGib !== null && d.totalGib) ?? null
+  const hasGauges = Boolean(vramPct !== null || powerPct !== null || firstDisk)
   return (
     <Card title={codeWords(h.id)} wide>
+      {hasGauges ? (
+        <div className="gym-host-gauges">
+          {vramPct !== null && g && g.vramUsedMib !== null && g.vramTotalMib ? (
+            <div className="gym-gauge">
+              <div className="gym-gauge-k">GPU VRAM</div>
+              <div className="gym-gauge-v">
+                {(g.vramUsedMib / 1024).toFixed(1)} <span>/ {(g.vramTotalMib / 1024).toFixed(1)} GiB</span>
+              </div>
+              <Meter percent={vramPct} label={`GPU memory ${vramPct}% used`} />
+            </div>
+          ) : null}
+          {g && (g.powerW !== null || g.tempC !== null) ? (
+            <div className="gym-gauge">
+              <div className="gym-gauge-k">
+                GPU power{peakPowerW !== null ? ` · peak ${peakPowerW.toFixed(0)} W` : ''}
+              </div>
+              <div className="gym-gauge-v">
+                {g.powerW !== null ? `${g.powerW.toFixed(0)} W` : '—'}
+                <span>
+                  {g.powerLimitW !== null ? ` / ${g.powerLimitW.toFixed(0)} W` : ''}
+                  {g.tempC !== null ? ` · ${g.tempC.toFixed(0)} °C` : ''}
+                </span>
+              </div>
+              {powerPct !== null ? <Meter percent={powerPct} label={`GPU power ${powerPct}% of limit`} /> : null}
+            </div>
+          ) : null}
+          {firstDisk && firstDisk.freeGib !== null && firstDisk.totalGib ? (
+            <div className="gym-gauge">
+              <div className="gym-gauge-k">Disk free · {mountWords(firstDisk.mount)}</div>
+              <div className="gym-gauge-v">
+                {fmtGib(firstDisk.freeGib)} <span>/ {fmtGib(firstDisk.totalGib)}</span>
+              </div>
+              <Meter percent={share(firstDisk.freeGib, firstDisk.totalGib)} label={`Disk ${mountWords(firstDisk.mount)} ${Math.round(share(firstDisk.freeGib, firstDisk.totalGib))}% free`} />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       <div className="gym-host">
         <div className="gym-host-facts">
           <KV label="Reachable">{h.reachable === true ? <State tone="ok">Yes</State> : h.reachable === false ? <State tone="err">No</State> : NOT}</KV>
@@ -1042,10 +1431,16 @@ function HostCard({ h, now }: { h: GymHost; now: number }) {
         </div>
         {h.gpuTemp.length > 1 || h.gpuPower.length > 1 ? (
           <div className="gym-host-charts">
-            <h4 className="gym-sub">GPU temperature, °C, last 24 hours</h4>
-            <LineChart series={h.gpuTemp} label="GPU temperature" fmtX={dayClock} fmtY={(y) => `${y.toFixed(0)} °C`} />
-            <h4 className="gym-sub">GPU power, W, last 24 hours</h4>
-            <LineChart series={h.gpuPower} label="GPU power" fmtX={dayClock} fmtY={(y) => `${y.toFixed(0)} W`} />
+            <div className="gym-sub-row">
+              <h4 className="gym-sub">GPU temperature, °C, last 24 hours</h4>
+              {peakTempC !== null ? <span className="gym-delta-pill is-tone-sang">Peak {peakTempC.toFixed(0)} °C</span> : null}
+            </div>
+            <LineChart tone="sang" series={h.gpuTemp} label="GPU temperature" fmtX={dayClock} fmtY={(y) => `${y.toFixed(0)} °C`} />
+            <div className="gym-sub-row">
+              <h4 className="gym-sub">GPU power, W, last 24 hours</h4>
+              {peakPowerW !== null ? <span className="gym-delta-pill is-tone-brass">Peak {peakPowerW.toFixed(0)} W</span> : null}
+            </div>
+            <LineChart tone="brass" series={h.gpuPower} label="GPU power" fmtX={dayClock} fmtY={(y) => `${y.toFixed(0)} W`} />
           </div>
         ) : null}
       </div>
