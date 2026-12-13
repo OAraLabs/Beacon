@@ -33,10 +33,10 @@ const b = window.beacon
 /** The built-in Home row's selection key. Not a valid registry id (those cannot start with an underscore), so it cannot collide with an integration. */
 const HOME_ID = '__home__'
 
-const panel: CSSProperties = { flex: 1, height: '100vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }
-const head: CSSProperties = { padding: '10px 16px', borderBottom: '1px solid var(--c-line)', background: 'var(--c-raise)', display: 'flex', alignItems: 'center', gap: 10 }
-const body: CSSProperties = { flex: 1, display: 'flex', overflow: 'hidden' }
-const content: CSSProperties = { flex: 1, overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 14 }
+const panel: CSSProperties = { flex: 1, height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }
+const head: CSSProperties = { padding: '10px 16px', borderBottom: '1px solid var(--c-line)', background: 'var(--c-raise)', display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }
+const body: CSSProperties = { flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }
+const content: CSSProperties = { flexShrink: 0, padding: '12px 14px 28px', display: 'flex', flexDirection: 'column', gap: 14 }
 const listRow = (selected: boolean): CSSProperties => ({ display: 'flex', alignItems: 'center', gap: 10, height: 32, padding: '0 10px', borderRadius: 6, cursor: 'pointer', background: selected ? 'var(--sang-soft)' : 'transparent', minWidth: 0 })
 const summaryBar = (trouble: boolean): CSSProperties => ({ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 12px', borderRadius: 8, border: `1px solid ${trouble ? 'var(--lapis)' : 'var(--c-line)'}`, background: trouble ? 'var(--lapis-soft)' : 'transparent', fontSize: 12.5, color: 'var(--c-text)' })
 const countBadge: CSSProperties = { fontFamily: 'var(--font-mono, monospace)', fontSize: 10, color: 'var(--ink3)', background: 'var(--line3)', borderRadius: 4, padding: '1px 6px', flexShrink: 0 }
@@ -419,7 +419,7 @@ export function IntegrationsPanel({ onOpenConnectors }: { onOpenConnectors?: () 
         ) : null}
       </div>
       <div style={{ ...body, flexDirection: 'column', overflowY: 'auto' }}>
-        <div style={{ padding: '12px 14px 0', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ padding: '12px 14px 0', display: 'flex', flexDirection: 'column', gap: 8, flexShrink: 0 }}>
           {/* Beacon's own voice through Prometheus — not an integration entry (the contract below
               renders OTHER apps from their manifests). Above the connector list: it is the voice
               the composer uses, and its health belongs where the oara entry's health shows. */}
