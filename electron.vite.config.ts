@@ -221,6 +221,7 @@ export default defineConfig({
           'network-setting-smoke': resolve('src/main/network-setting-smoke.ts'),
           'gym-smoke': resolve('src/main/gym-smoke.ts'),
           'bots-smoke': resolve('src/main/bots-smoke.ts'),
+          'gym-control-smoke': resolve('src/main/gym-control-smoke.ts'),
           'openrouter-signin-smoke': resolve('src/main/openrouter-signin-smoke.ts'),
           'model-setup-smoke': resolve('src/main/model-setup-smoke.ts'),
           'model-keys-smoke': resolve('src/main/model-keys-smoke.ts'),

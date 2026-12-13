@@ -350,6 +350,33 @@ export interface GymEvent {
   value: number | null
   ok: boolean | null
 }
+/** The rehearsal model's promotion, as the gym's ledger says (gym-status/2's `promotion` section; null when the gym sends none). */
+export interface GymPromotion {
+  /** none | promoting | promoted | failed | rolling_back | rolled_back | unknown (another is shown as its name). */
+  state: string
+  since: number | null
+  action: 'promote' | 'rollback' | null
+  candidate: string | null
+  /** The instance the model was put on (an identifier, never an address). */
+  target: string | null
+  /** True when the target is the separate rehearsal instance: what this whole feature is for. */
+  rehearsal: boolean | null
+  /** The archived models Promote may be asked for. Empty: no Promote is drawn. */
+  candidates: string[]
+  rollbackAvailable: boolean | null
+  beforeMatch: boolean | null
+  realUntouched: boolean | null
+  steps: { id: string; status: string; at: number | null; why: string | null }[]
+  student: { unit: string; live: boolean } | null
+  guard: { active: boolean | null; everyS: number | null; belowMb: number | null } | null
+  memory: { availableMb: number | null; swapUsedMb: number | null } | null
+  memoryAt: number | null
+  probe: { ok: boolean | null; why: string | null; at: number | null; offered: number | null; promptTokens: number | null; round0Kind: string | null; round0ToolCalls: number | null; expectedToolCalled: boolean | null; memoryOffered: boolean | null; seconds: number | null } | null
+  shadow: { rows: number | null; comparable: number | null; agreementK: number | null; agreementN: number | null; sameToolK: number | null; sameToolN: number | null; argsEquivalentK: number | null; argsEquivalentN: number | null; answerEquivalentK: number | null; answerEquivalentN: number | null } | null
+  toolcheck: { advertised: number | null } | null
+  /** Newest first. */
+  history: { action: string; outcome: string; at: number | null }[]
+}
 export interface GymStatus {
   generatedAt: number
   sources: GymSource[]
@@ -369,6 +396,7 @@ export interface GymStatus {
   alerts: GymAlert[]
   /** Newest first. */
   timeline: GymEvent[]
+  promotion: GymPromotion | null
 }
 
 /** What main answers the panel. `sample`: read from a fixture file in a non-release build, not from a gym. */
@@ -421,6 +449,18 @@ const SLUG = /^[a-z0-9][a-z0-9_.:-]{0,39}$/
 export function slug(v: unknown): string | null {
   return typeof v === 'string' && SLUG.test(v) ? v : null
 }
+/** A string that is plainly an address or a computer's name on a network (a dotted quad, with or without a port; an IPv6 literal;
+ *  a name ending .local, .lan, .internal, .home, .localhost or .ts.net). NOT a promise that nothing else names a computer: a
+ *  bare name such as `my-laptop` is a valid identifier and cannot be told apart by its shape. The rule the plan and the
+ *  promotion record keep is "identifier shapes only, and the obvious addresses refused". */
+export function addressLike(s: string): boolean {
+  return /^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/.test(s) || (s.match(/:/g) ?? []).length >= 2 || /(^|\.)(local|lan|internal|localhost|home|ts\.net)$/.test(s)
+}
+/** An identifier that is also not plainly an address. */
+export function safeId(v: unknown): string | null {
+  const s = slug(v)
+  return s !== null && !addressLike(s) ? s : null
+}
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 const bool = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null)
 const obj = (v: unknown): Record<string, unknown> | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
@@ -437,6 +477,7 @@ function time(v: unknown): number | null {
   const t = Date.parse(v)
   return Number.isNaN(t) ? null : t
 }
+export const gymTime = time
 function oneOf<T extends string>(v: unknown, all: readonly T[], otherwise: T): T {
   return all.includes(v as T) ? (v as T) : otherwise
 }
@@ -616,6 +657,61 @@ function parsePostTrain(v: unknown): GymPostTrain | null {
     if (c && id !== null) candidates.push({ id, step: num(c.step), valLoss: num(c.val_loss), probeLoss: num(c.probe_loss) })
   }
   return { status: slug(p.status) ?? 'unknown', outcome: slug(p.outcome), currentStep: slug(p.current_step), currentCandidate: slug(p.current_candidate), updatedAt: time(p.updated_at), stepsDone: num(p.steps_done), stepsTotal: num(p.steps_total), steps, candidates }
+}
+
+function parsePromotion(v: unknown): GymPromotion | null {
+  const p = obj(v)
+  if (!p) return null
+  const steps: GymPromotion['steps'] = []
+  for (const raw of list(p.steps, 20)) {
+    const s = obj(raw)
+    const id = safeId(s?.id)
+    if (s && id !== null) steps.push({ id, status: oneOf(s.status, ['done', 'failed', 'skipped', 'unknown'], 'unknown'), at: time(s.at), why: safeId(s.why) })
+  }
+  const candidates: string[] = []
+  for (const raw of list(p.candidates, 20)) {
+    const c = safeId(raw)
+    if (c !== null) candidates.push(c)
+  }
+  const student = obj(p.student)
+  const guard = obj(p.guard)
+  const mem = obj(p.memory)
+  const pr = obj(p.probe)
+  const sh = obj(p.shadow)
+  const history: GymPromotion['history'] = []
+  for (const raw of list(p.history, 10)) {
+    const h = obj(raw)
+    const outcome = safeId(h?.outcome)
+    if (h && outcome !== null) history.push({ action: oneOf(h.action, ['promote', 'rollback', 'unknown'], 'unknown'), outcome, at: time(h.at) })
+  }
+  history.sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
+  const tc = obj(p.toolcheck)
+  return {
+    // The schema's own words for the state; one it does not list (a newer gym) is shown as the identifier it is.
+    state: safeId(p.state) ?? 'unknown',
+    since: time(p.since),
+    action: p.action === 'promote' || p.action === 'rollback' ? p.action : null,
+    candidate: safeId(p.candidate),
+    target: safeId(p.target),
+    rehearsal: bool(p.rehearsal),
+    candidates,
+    rollbackAvailable: bool(p.rollback_available),
+    beforeMatch: bool(p.before_match),
+    realUntouched: bool(p.real_untouched),
+    steps,
+    student: student ? { unit: oneOf(student.unit, ['active', 'inactive', 'absent', 'unknown'], 'unknown'), live: student.live === true } : null,
+    guard: guard ? { active: bool(guard.active), everyS: num(guard.every_s), belowMb: num(guard.below_mb) } : null,
+    memory: mem ? { availableMb: num(mem.available_mb), swapUsedMb: num(mem.swap_used_mb) } : null,
+    memoryAt: time(p.memory_at),
+    probe: pr
+      ? { ok: bool(pr.ok), why: safeId(pr.why), at: time(pr.at), offered: num(pr.offered), promptTokens: num(pr.student_prompt_tokens), round0Kind: safeId(pr.round0_kind), round0ToolCalls: num(pr.round0_tool_calls), expectedToolCalled: bool(pr.expected_tool_called), memoryOffered: bool(pr.memory_offered), seconds: num(pr.seconds) }
+      : null,
+    shadow: sh
+      ? { rows: num(sh.rows), comparable: num(sh.comparable), agreementK: num(sh.agreement_k), agreementN: num(sh.agreement_n), sameToolK: num(sh.same_tool_k), sameToolN: num(sh.same_tool_n), argsEquivalentK: num(sh.args_equivalent_k), argsEquivalentN: num(sh.args_equivalent_n), answerEquivalentK: num(sh.answer_equivalent_k), answerEquivalentN: num(sh.answer_equivalent_n) }
+      : null,
+    toolcheck: tc ? { advertised: num(tc.advertised) } : null,
+    history
+  }
 }
 
 function parseScorecards(v: unknown): GymScorecard[] {
@@ -908,7 +1004,8 @@ export function parseGymStatus(json: unknown): GymStatus | null {
     schedule,
     lastNight: parseLastNight(d.last_night),
     alerts,
-    timeline
+    timeline,
+    promotion: parsePromotion(d.promotion)
   }
 }
 

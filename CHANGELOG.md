@@ -6,6 +6,8 @@ later update themselves.
 
 ## Unreleased
 
+- **Gym › Now › Rehearsal model: Promote and Roll back (owner only; built against a fake service, nothing connects to a real gym yet).** The first buttons in Beacon that change something on the gym. They talk to a control service of their own, with a write token of its own (kept encrypted like Beacon's other keys, never the status token), over Tailscale only. A press asks for a plan; Beacon shows exactly what would change, in a window the system draws (every setting from and to, the computers touched, what restarts, the gate's result, whether it can be rolled back), with Cancel as the default button, and only a click on the action's own button sends it. A plan that ran out, or a setting that changed while the window was open, is never applied; a reply that is not clear is reported as not known and never sent again. Promote waits for a fresh status; Roll back does not. The Now view also reads the gym's own record of the promotion (the `promotion` section of the status: state, instance, student model, shadow comparison, steps, history), strictly and under the schema's own names.
+
 ## 0.6.3 (2026-12-12)
 
 Beacon 0.6.3 ships the curated **MCP Connector Gallery** with **1-click OAuth 2.1 browser sign-in** and **official brand logos**, **Screen Lasso**, **interactive HTML artifacts**, and a **Codex UI polish pass**.
