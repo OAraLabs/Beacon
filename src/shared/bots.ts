@@ -542,6 +542,212 @@ export function isBotsRouteMissing(status: number | null): boolean {
   return status === 404
 }
 
+// ── Mini-Armilla Visual Identity (display-only tags; zero security meaning) ───
+
+export type BotArmillaPigment = 'aureum' | 'sanguine' | 'viridis' | 'caerula' | 'amethyst' | 'argent'
+export type BotArmillaGeometry = 'santucci' | 'keplerian' | 'astrolabe'
+
+export interface BotArmillaPigmentMeta {
+  id: BotArmillaPigment
+  label: string
+  cssVar: string
+  note: string
+}
+
+export interface BotArmillaGeometryMeta {
+  id: BotArmillaGeometry
+  label: string
+  note: string
+}
+
+export const BOT_ARMILLA_PIGMENTS: readonly BotArmillaPigmentMeta[] = [
+  { id: 'aureum', label: 'Aureum', cssVar: '--armilla-pigment-aureum', note: 'Antique gold' },
+  { id: 'sanguine', label: 'Sanguine', cssVar: '--armilla-pigment-sanguine', note: 'Red chalk' },
+  { id: 'viridis', label: 'Viridis', cssVar: '--armilla-pigment-viridis', note: 'Verdigris jade' },
+  { id: 'caerula', label: 'Caerula', cssVar: '--armilla-pigment-caerula', note: 'Lapis blue' },
+  { id: 'amethyst', label: 'Amethyst', cssVar: '--armilla-pigment-amethyst', note: 'Twilight violet' },
+  { id: 'argent', label: 'Argent', cssVar: '--armilla-pigment-argent', note: 'Silverpoint' }
+] as const
+
+export const BOT_ARMILLA_GEOMETRIES: readonly BotArmillaGeometryMeta[] = [
+  { id: 'santucci', label: 'Santucci', note: 'Double-rail ecliptic + meridian' },
+  { id: 'keplerian', label: 'Keplerian', note: 'Nested harmonic gimbals' },
+  { id: 'astrolabe', label: 'Astrolabe', note: 'Graduated horizon rete' }
+] as const
+
+// Bot manifest tag namespaces for visual-only Armilla appearance (not Beacon SQLite settings keys).
+const VISUAL_TAG_PIGMENT_NS = 'armilla:'
+const VISUAL_TAG_RING_NS = 'ring:'
+
+const VALID_PIGMENTS = new Set<string>(BOT_ARMILLA_PIGMENTS.map((p) => p.id))
+const VALID_GEOMETRIES = new Set<string>(BOT_ARMILLA_GEOMETRIES.map((g) => g.id))
+
+export function isBotVisualTag(tag: string): boolean {
+  const clean = tag.trim().toLowerCase()
+  if (clean.startsWith(VISUAL_TAG_PIGMENT_NS)) {
+    return VALID_PIGMENTS.has(clean.slice(VISUAL_TAG_PIGMENT_NS.length))
+  }
+  if (clean.startsWith(VISUAL_TAG_RING_NS)) {
+    return VALID_GEOMETRIES.has(clean.slice(VISUAL_TAG_RING_NS.length))
+  }
+  return false
+}
+
+export function parseBotVisualsFromTags(tags: readonly string[]): {
+  pigment: BotArmillaPigment | null
+  geometry: BotArmillaGeometry | null
+  userTags: string[]
+} {
+  let pigment: BotArmillaPigment | null = null
+  let geometry: BotArmillaGeometry | null = null
+  const userTags: string[] = []
+  for (const raw of tags) {
+    const clean = raw.trim()
+    if (!clean) continue
+    const lower = clean.toLowerCase()
+    if (lower.startsWith(VISUAL_TAG_PIGMENT_NS)) {
+      const val = lower.slice(VISUAL_TAG_PIGMENT_NS.length)
+      if (VALID_PIGMENTS.has(val)) {
+        pigment = val as BotArmillaPigment
+        continue
+      }
+    }
+    if (lower.startsWith(VISUAL_TAG_RING_NS)) {
+      const val = lower.slice(VISUAL_TAG_RING_NS.length)
+      if (VALID_GEOMETRIES.has(val)) {
+        geometry = val as BotArmillaGeometry
+        continue
+      }
+    }
+    userTags.push(clean)
+  }
+  return { pigment, geometry, userTags }
+}
+
+export function mergeBotVisualTags(
+  userTags: readonly string[],
+  pigment: BotArmillaPigment | null,
+  geometry: BotArmillaGeometry | null
+): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const raw of userTags) {
+    const clean = raw.trim()
+    if (!clean || isBotVisualTag(clean) || seen.has(clean)) continue
+    seen.add(clean)
+    out.push(clean)
+  }
+  if (pigment && VALID_PIGMENTS.has(pigment)) {
+    const t = `${VISUAL_TAG_PIGMENT_NS}${pigment}`
+    if (!seen.has(t)) {
+      seen.add(t)
+      out.push(t)
+    }
+  }
+  if (geometry && VALID_GEOMETRIES.has(geometry)) {
+    const t = `${VISUAL_TAG_RING_NS}${geometry}`
+    if (!seen.has(t)) {
+      seen.add(t)
+      out.push(t)
+    }
+  }
+  return out
+}
+
+export function effectiveBotPigment(bot: Pick<BotSummaryDTO, 'tags' | 'exposure'>): BotArmillaPigment {
+  const parsed = parseBotVisualsFromTags(bot.tags)
+  if (parsed.pigment) return parsed.pigment
+  return bot.exposure === 'internet-facing' ? 'sanguine' : 'aureum'
+}
+
+export function effectiveBotGeometry(bot: Pick<BotSummaryDTO, 'tags'>): BotArmillaGeometry {
+  return parseBotVisualsFromTags(bot.tags).geometry ?? 'santucci'
+}
+
+// ── Local vs. Metered API Backend Classification ──────────────────────────────
+
+const LOCAL_BOT_BACKENDS = new Set<string>([
+  'local',
+  'local_default',
+  'llama_cpp',
+  'llama-cpp',
+  'llama.cpp',
+  'llamacpp',
+  'ollama',
+  'vllm',
+  'lmstudio',
+  'lm-studio',
+  'mlx',
+  'mlx_lm',
+  'stub'
+])
+
+const CLOUD_BOT_BACKENDS = new Set<string>([
+  'anthropic',
+  'claude',
+  'openai',
+  'gpt',
+  'qwen',
+  'dashscope',
+  'alibaba',
+  'glm',
+  'zhipu',
+  'zai',
+  'openrouter',
+  'xai',
+  'grok',
+  'google',
+  'gemini',
+  'deepseek',
+  'mistral',
+  'groq',
+  'together',
+  'fireworks',
+  'bedrock',
+  'azure',
+  'cohere',
+  'perplexity',
+  'moonshot',
+  'kimi',
+  'minimax'
+])
+
+/**
+ * Returns true when the bot's declared backend/plan runs on local hardware (free, no API spend).
+ * Returns false for cloud/API providers that require a daily USD spend cap.
+ */
+export function isLocalBotBackend(backend: string, plan?: string | null): boolean {
+  const b = backend.trim().toLowerCase()
+  const p = (plan ?? '').trim().toLowerCase()
+  if (!b) return p !== 'api' && p !== 'metered'
+  if (LOCAL_BOT_BACKENDS.has(b) || b.startsWith('local:') || b.startsWith('ollama:') || b.startsWith('llama')) {
+    return true
+  }
+  if (CLOUD_BOT_BACKENDS.has(b)) return false
+  if (p === 'local') return true
+  if (p === 'api' || p === 'metered') return false
+  return false
+}
+
+export function isLocalBot(bot: Pick<BotSummaryDTO, 'model'>): boolean {
+  return isLocalBotBackend(bot.model.backend, bot.model.plan)
+}
+
+/** Generate a valid lowercase Prometheus bot ID slug from a display name. */
+export function slugifyBotId(displayName: string): string {
+  const normalized = displayName
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '')
+    .slice(0, 64)
+  if (!normalized) return ''
+  if (!/^[a-z0-9]/.test(normalized)) return `bot-${normalized}`.slice(0, 64)
+  return normalized
+}
+
 // ── Organization: Groups & Tags (display-only, no security meaning) ───────────
 
 export function botGroupsList(bots: readonly BotSummaryDTO[]): string[] {
@@ -556,7 +762,8 @@ export function botTagsList(bots: readonly BotSummaryDTO[]): string[] {
   const seen = new Set<string>()
   for (const b of bots) {
     for (const t of b.tags) {
-      if (t.trim()) seen.add(t.trim())
+      const clean = t.trim()
+      if (clean && !isBotVisualTag(clean)) seen.add(clean)
     }
   }
   return [...seen].sort((a, z) => a.localeCompare(z))
@@ -624,6 +831,8 @@ export interface BotFormDraft {
   name: string
   group: string
   tagsText: string
+  armillaPigment: BotArmillaPigment | null
+  armillaGeometry: BotArmillaGeometry | null
   soulText: string
   deployment: BotDeployment
   exposure: 'internal' | 'internet-facing'
@@ -642,12 +851,99 @@ export interface BotFormDraft {
   routines: BotFormRoutine[]
 }
 
+export interface BotStarterArchetype {
+  key: string
+  title: string
+  subtitle: string
+  name: string
+  id: string
+  group: string
+  tags: readonly string[]
+  pigment: BotArmillaPigment
+  geometry: BotArmillaGeometry
+  profile: string
+  soulText: string
+  maxTurnsPerRun: number
+}
+
+export const BOT_STARTER_ARCHETYPES: readonly BotStarterArchetype[] = [
+  {
+    key: 'inbox-triage',
+    title: 'Inbox Triage',
+    subtitle: 'Sorts urgent threads & drafts replies for approval',
+    name: 'Inbox Triage',
+    id: 'inbox-triage',
+    group: 'Comms',
+    tags: ['triage', 'email'],
+    pigment: 'sanguine',
+    geometry: 'santucci',
+    profile: 'minimal',
+    soulText:
+      'Triage incoming messages by urgency, summarize key asks in crisp bullet points, and draft concise replies. Never send external messages without explicit owner approval.',
+    maxTurnsPerRun: 12
+  },
+  {
+    key: 'ci-guardian',
+    title: 'CI Guardian',
+    subtitle: 'Watches failing checks & isolates root causes',
+    name: 'CI Guardian',
+    id: 'ci-guardian',
+    group: 'Engineering',
+    tags: ['ci', 'builds'],
+    pigment: 'caerula',
+    geometry: 'keplerian',
+    profile: 'minimal',
+    soulText:
+      'Inspect failing test runs and build logs, isolate the exact root cause with file paths and line numbers, and propose minimal targeted fixes. Never push or merge without approval.',
+    maxTurnsPerRun: 16
+  },
+  {
+    key: 'research-scout',
+    title: 'Research Scout',
+    subtitle: 'Monitors sources & synthesizes structured notes',
+    name: 'Research Scout',
+    id: 'research-scout',
+    group: 'Research',
+    tags: ['research', 'notes'],
+    pigment: 'viridis',
+    geometry: 'astrolabe',
+    profile: 'research',
+    soulText:
+      'Gather primary sources, verify dates and figures, and write structured briefs with inline citations. Separate verified facts from open questions.',
+    maxTurnsPerRun: 16
+  },
+  {
+    key: 'daily-digest',
+    title: 'Daily Digest',
+    subtitle: 'Compiles a calm morning briefing of priorities',
+    name: 'Daily Digest',
+    id: 'daily-digest',
+    group: 'Briefings',
+    tags: ['daily', 'briefing'],
+    pigment: 'aureum',
+    geometry: 'santucci',
+    profile: 'minimal',
+    soulText:
+      'Compile a concise morning digest highlighting top priorities, pending blockers, and upcoming deadlines. Keep every item scannable in under two minutes.',
+    maxTurnsPerRun: 10
+  }
+] as const
+
+export const BOT_SOUL_BOUNDARY_CHIPS: readonly { label: string; snippet: string }[] = [
+  { label: 'Ask before sending', snippet: 'Never send external messages or make changes without explicit owner approval.' },
+  { label: 'Concise bullets', snippet: 'Keep summaries concise, scannable, and structured in short bullet points.' },
+  { label: 'Cite paths & sources', snippet: 'Always cite exact file paths, line numbers, or source links for claims.' },
+  { label: 'Read-only analysis', snippet: 'Inspect and report findings only; do not modify files unless explicitly asked.' }
+] as const
+
 export function emptyBotFormDraft(): BotFormDraft {
   return {
     id: '',
     name: '',
     group: '',
     tagsText: '',
+    armillaPigment: null,
+    armillaGeometry: null,
     soulText: '',
     deployment: 'light',
     exposure: 'internal',
@@ -667,14 +963,32 @@ export function emptyBotFormDraft(): BotFormDraft {
   }
 }
 
+export function botDraftFromArchetype(archetype: BotStarterArchetype): BotFormDraft {
+  return {
+    ...emptyBotFormDraft(),
+    id: archetype.id,
+    name: archetype.name,
+    group: archetype.group,
+    tagsText: archetype.tags.join(', '),
+    armillaPigment: archetype.pigment,
+    armillaGeometry: archetype.geometry,
+    soulText: archetype.soulText,
+    profile: archetype.profile,
+    maxTurnsPerRun: String(archetype.maxTurnsPerRun)
+  }
+}
+
 export function botFormDraftFromSummary(bot: BotSummaryDTO): BotFormDraft {
   const exposure: 'internal' | 'internet-facing' =
     bot.exposure === 'internet-facing' ? 'internet-facing' : 'internal'
+  const visuals = parseBotVisualsFromTags(bot.tags)
   return {
     id: bot.id,
     name: bot.name,
     group: bot.group ?? '',
-    tagsText: bot.tags.join(', '),
+    tagsText: visuals.userTags.join(', '),
+    armillaPigment: visuals.pigment,
+    armillaGeometry: visuals.geometry,
     soulText: bot.soul_text ?? '',
     deployment: bot.deployment,
     exposure,
@@ -745,8 +1059,12 @@ export function validateBotFormDraft(
     return 'Daily spend cap is required.'
   }
   const spend = Number(draft.spendDailyUsd)
+  const localBackend = isLocalBotBackend(draft.modelBackend, draft.modelPlan)
   if (!Number.isFinite(spend) || spend < 0) {
     return 'Daily spend cap must be a non-negative number.'
+  }
+  if (!localBackend && spend <= 0) {
+    return 'API bots require a positive daily spend cap (USD).'
   }
   if (!draft.maxTurnsPerRun.trim()) {
     return 'Max turns per run is required.'
@@ -783,7 +1101,7 @@ export function buildBotPayload(
     ...(mode === 'create' ? { id: draft.id.trim().toLowerCase() } : {}),
     name: draft.name.trim(),
     group: groupClean || null,
-    tags: parseCsvList(draft.tagsText),
+    tags: mergeBotVisualTags(parseCsvList(draft.tagsText), draft.armillaPigment, draft.armillaGeometry),
     deployment: draft.deployment,
     exposure: draft.exposure,
     memory,
@@ -791,7 +1109,11 @@ export function buildBotPayload(
     enabled: draft.enabled,
     model: modelObj,
     limits: {
-      spend_daily_usd: Number(draft.spendDailyUsd),
+      spend_daily_usd:
+        isLocalBotBackend(draft.modelBackend, draft.modelPlan) &&
+        (!Number.isFinite(Number(draft.spendDailyUsd)) || Number(draft.spendDailyUsd) <= 0)
+          ? 5.0
+          : Number(draft.spendDailyUsd),
       max_turns_per_run: Number(draft.maxTurnsPerRun)
     },
     allowed_tools: parseCsvList(draft.allowedToolsText),

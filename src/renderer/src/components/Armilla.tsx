@@ -3,7 +3,14 @@ import type { ConnectionStatus } from '@shared/ipc'
 import type { ViewId } from '@shared/views'
 import { categorize, eventRowTs } from '@shared/gateway-events'
 import { nextFrameDelay } from '@shared/armilla-pace'
-import { botSessionId, parseBotsRoster, type BotSummaryDTO } from '@shared/bots'
+import {
+  botSessionId,
+  isLocalBot,
+  parseBotVisualsFromTags,
+  parseBotsRoster,
+  type BotArmillaPigment,
+  type BotSummaryDTO
+} from '@shared/bots'
 import {
   ARMILLA_FRAME_KEY,
   TAU,
@@ -106,6 +113,7 @@ interface CodexPalette {
   ink3: RGB
   idle: RGB
   arc: RGB
+  pigments: Record<BotArmillaPigment, RGB>
 }
 
 let colorProbeCtx: CanvasRenderingContext2D | null = null
@@ -198,7 +206,15 @@ function readCodexPalette(): CodexPalette {
     ink: tok('--ink', '--c-text', [236, 227, 204]),
     ink3: tok('--ink3', '--ink2', [179, 160, 117]),
     idle: tok('--idle', '--ink4', [154, 138, 94]),
-    arc: tok('--c-arc', '--sang', [184, 71, 58])
+    arc: tok('--c-arc', '--sang', [184, 71, 58]),
+    pigments: {
+      aureum: tok('--armilla-pigment-aureum', '--armilla-gold-hi', [226, 201, 151]),
+      sanguine: tok('--armilla-pigment-sanguine', '--sang', [209, 91, 75]),
+      viridis: tok('--armilla-pigment-viridis', '--online', [70, 169, 140]),
+      caerula: tok('--armilla-pigment-caerula', '--lapis', [91, 155, 213]),
+      amethyst: tok('--armilla-pigment-amethyst', '--lapis', [164, 127, 212]),
+      argent: tok('--armilla-pigment-argent', '--armilla-axis', [200, 211, 230])
+    }
   }
 }
 
@@ -215,6 +231,13 @@ function metalRgb(token: BotMetalToken, pal: CodexPalette): RGB {
     default:
       return pal.goldHi
   }
+}
+
+function satelliteRgb(bot: ArmillaBotSatellite, dna: BotOrbitalDNA, pal: CodexPalette): RGB {
+  if (bot.pigment && pal.pigments[bot.pigment]) {
+    return pal.pigments[bot.pigment]
+  }
+  return metalRgb(dna.metalToken, pal)
 }
 
 function rotX(p: Vec3, a: number): Vec3 {
@@ -255,6 +278,7 @@ function cronTs(raw: unknown): number {
 }
 
 function botSummaryToSatellite(b: BotSummaryDTO): ArmillaBotSatellite {
+  const visuals = parseBotVisualsFromTags(b.tags)
   return {
     id: b.id,
     name: b.name || b.id,
@@ -264,7 +288,10 @@ function botSummaryToSatellite(b: BotSummaryDTO): ArmillaBotSatellite {
     paused: b.paused,
     spendUsed: b.spent_today_usd,
     spendCap: b.limits.spend_daily_usd,
-    tenureDays: 30
+    tenureDays: 30,
+    ...(visuals.pigment ? { pigment: visuals.pigment } : {}),
+    ...(visuals.geometry ? { ringGeometry: visuals.geometry } : {}),
+    isLocal: isLocalBot(b)
   }
 }
 
@@ -1153,7 +1180,7 @@ export function Armilla({
         })
         const centerCam = toCam(centerWorld)
         const centerProj = proj(centerCam)
-        const botRgb = metalRgb(dna.metalToken, pal)
+        const botRgb = satelliteRgb(bot, dna, pal)
 
         // Fine dashed Da Vinci sighting chord from Mother Core to hovered Baby Armilla
         if (isHovered) {
@@ -1178,8 +1205,11 @@ export function Armilla({
           hovered: isHovered
         })
 
-        const spendText =
-          bot.spendCap > 0 ? `$${bot.spendUsed.toFixed(2)}/$${bot.spendCap.toFixed(2)}` : `$${bot.spendUsed.toFixed(2)}`
+        const spendText = bot.isLocal
+          ? 'Local · Free'
+          : bot.spendCap > 0
+            ? `$${bot.spendUsed.toFixed(2)}/$${bot.spendCap.toFixed(2)}`
+            : `$${bot.spendUsed.toFixed(2)}`
         hits.push({
           kind: 'bot',
           id: bot.id,
@@ -1356,7 +1386,8 @@ export function Armilla({
         } else if (it.kind === 'baby') {
           const p = proj(it.cam)
           const bot = it.bot
-          const botRgb = metalRgb(it.dna.metalToken, pal)
+          const botRgb = satelliteRgb(bot, it.dna, pal)
+          const outerRingRgb = bot.pigment ? mixRgb(goldHi, botRgb, 0.58) : goldHi
           const depthFactor = Math.max(0.58, Math.min(1.18, p.s))
           const br = (it.hovered ? 17.5 : 14) * depthFactor * it.scaleAnim
           const spinRate = bot.running ? 2.1 : 0.95
@@ -1386,8 +1417,8 @@ export function Armilla({
             ctx.stroke()
           }
 
-          // Daily USD spend arc around mini rim
-          if (it.dna.spendRatio > 0.01) {
+          // Daily USD spend arc around mini rim (API bots only — local bots are free)
+          if (!bot.isLocal && it.dna.spendRatio > 0.01) {
             const spendRgb = it.dna.spendRatio >= 0.9 ? pal.sang : pal.online
             ctx.strokeStyle = paint(spendRgb, it.hovered ? 0.95 : 0.72)
             ctx.lineWidth = 1.8
@@ -1396,25 +1427,60 @@ export function Armilla({
             ctx.stroke()
           }
 
-          // Baby Armilla Ring 1 (Tilted fine champagne-gold outer ring)
-          ctx.strokeStyle = paint(goldHi, it.hovered ? 0.94 : 0.7)
-          ctx.lineWidth = 1.25
-          ctx.save()
-          ctx.rotate(0.45 + Math.sin(spin * 0.5) * 0.15)
-          ctx.beginPath()
-          ctx.ellipse(0, 0, br, br * Math.max(0.28, Math.abs(Math.cos(spin))), 0, 0, TAU)
-          ctx.stroke()
-          ctx.restore()
+          if (bot.ringGeometry === 'astrolabe') {
+            // Astrolabe bezel + rotating sighting alidade
+            ctx.strokeStyle = paint(botRgb, frozenBlend > 0.5 ? 0.35 : it.hovered ? 0.96 : 0.78)
+            ctx.lineWidth = 1.35
+            ctx.beginPath()
+            ctx.arc(0, 0, br, 0, TAU)
+            ctx.stroke()
 
-          // Baby Armilla Ring 2 (Counter-rotating status meridian ring)
-          ctx.strokeStyle = paint(botRgb, frozenBlend > 0.5 ? 0.35 : it.hovered ? 0.94 : 0.62)
-          ctx.lineWidth = 1.05
-          ctx.save()
-          ctx.rotate(-0.65)
-          ctx.beginPath()
-          ctx.ellipse(0, 0, br * 0.82, br * 0.82 * Math.max(0.24, Math.abs(Math.sin(spin * 1.3))), 0, 0, TAU)
-          ctx.stroke()
-          ctx.restore()
+            ctx.strokeStyle = paint(outerRingRgb, it.hovered ? 0.88 : 0.62)
+            ctx.lineWidth = 1.0
+            ctx.save()
+            ctx.rotate(spin * 0.8)
+            ctx.beginPath()
+            ctx.ellipse(0, 0, br * 0.76, br * 0.52, 0, 0, TAU)
+            ctx.stroke()
+            ctx.strokeStyle = paint(pal.axis, 0.72)
+            ctx.beginPath()
+            ctx.moveTo(-br * 0.94, 0)
+            ctx.lineTo(br * 0.94, 0)
+            ctx.stroke()
+            ctx.restore()
+          } else {
+            // Baby Armilla Ring 1 (Tilted outer ring)
+            ctx.strokeStyle = paint(outerRingRgb, it.hovered ? 0.94 : 0.74)
+            ctx.lineWidth = 1.25
+            ctx.save()
+            ctx.rotate(0.45 + Math.sin(spin * 0.5) * 0.15)
+            ctx.beginPath()
+            ctx.ellipse(0, 0, br, br * Math.max(0.28, Math.abs(Math.cos(spin))), 0, 0, TAU)
+            ctx.stroke()
+            ctx.restore()
+
+            // Baby Armilla Ring 2 (Counter-rotating meridian ring)
+            ctx.strokeStyle = paint(botRgb, frozenBlend > 0.5 ? 0.35 : it.hovered ? 0.96 : 0.72)
+            ctx.lineWidth = 1.1
+            ctx.save()
+            ctx.rotate(-0.65)
+            ctx.beginPath()
+            ctx.ellipse(0, 0, br * 0.82, br * 0.82 * Math.max(0.24, Math.abs(Math.sin(spin * 1.3))), 0, 0, TAU)
+            ctx.stroke()
+            ctx.restore()
+
+            // Keplerian third inner harmonic gimbal ring
+            if (bot.ringGeometry === 'keplerian') {
+              ctx.strokeStyle = paint(botRgb, frozenBlend > 0.5 ? 0.28 : it.hovered ? 0.9 : 0.6)
+              ctx.lineWidth = 0.95
+              ctx.save()
+              ctx.rotate(1.15 - spin * 0.6)
+              ctx.beginPath()
+              ctx.ellipse(0, 0, br * 0.58, br * 0.58 * Math.max(0.26, Math.abs(Math.cos(spin * 1.7))), 0, 0, TAU)
+              ctx.stroke()
+              ctx.restore()
+            }
+          }
 
           // Micro Silver Polar Axis
           ctx.strokeStyle = paint(pal.axis, 0.55)
@@ -1425,7 +1491,7 @@ export function Armilla({
           ctx.stroke()
 
           // Baby Core Glow + Pinpoint Jewel
-          const coreRgb = frozenBlend > 0.5 ? pal.frozenHi : bot.exposure === 'internet-facing' ? pal.sang : botRgb
+          const coreRgb = frozenBlend > 0.5 ? pal.frozenHi : bot.exposure === 'internet-facing' && !bot.pigment ? pal.sang : botRgb
           const cg = ctx.createRadialGradient(0, 0, 0.5, 0, 0, br * 0.78)
           cg.addColorStop(0, paint(coreRgb, 0.9))
           cg.addColorStop(1, paint(coreRgb, 0))

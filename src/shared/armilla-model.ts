@@ -6,6 +6,8 @@
 // Privacy guarantee: buildZeroPiiColophon() consumes ONLY aggregate counts — never names,
 // paths, hostnames, model strings, or prompts.
 
+import type { BotArmillaGeometry, BotArmillaPigment } from './bots'
+
 export type ArmillaLinkState = 'connected' | 'linking' | 'idle' | 'failed'
 export type ArmillaVoicePhase = 'off' | 'listening' | 'capturing' | 'processing' | 'speaking'
 export type InstrumentFrame = 'santucci' | 'keplerian' | 'astrolabe'
@@ -34,6 +36,12 @@ export interface ArmillaBotSatellite {
   tenureDays: number
   pinned?: boolean
   metal?: BotMetalToken
+  /** Optional display-only Codex pigment from bot tags (`armilla:<pigment>`). */
+  pigment?: BotArmillaPigment
+  /** Optional display-only ring geometry from bot tags (`ring:<geometry>`). */
+  ringGeometry?: BotArmillaGeometry
+  /** True when the bot runs on a local backend (free, no USD budget). */
+  isLocal?: boolean
 }
 
 export interface ArmillaCronOrbit {

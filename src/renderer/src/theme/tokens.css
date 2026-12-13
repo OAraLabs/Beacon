@@ -234,6 +234,13 @@
   --armilla-dream-lo: #384468; /* Sentinel dream back depth tone */
   --armilla-frozen-hi: #7e8694; /* frozen desaturated metal */
   --armilla-frozen-lo: #30343e; /* frozen back depth tone */
+  /* Bot Mini-Armilla Codex ring pigments (decorative strokes & swatch dots) */
+  --armilla-pigment-aureum: #e2c997; /* antique gold */
+  --armilla-pigment-sanguine: #d15b4b; /* sanguine crimson */
+  --armilla-pigment-viridis: #46a98c; /* viridis jade */
+  --armilla-pigment-caerula: #5b9bd5; /* caerula lapis */
+  --armilla-pigment-amethyst: #a47fd4; /* amethyst violet */
+  --armilla-pigment-argent: #c8d3e6; /* argent silver */
 }
 
 /* ===== LVX (light / vellum) — neutral overrides; accents stay shared =====
@@ -321,6 +328,12 @@
   --armilla-dream-lo: #b4c3dc;
   --armilla-frozen-hi: #787f8a;
   --armilla-frozen-lo: #c4c9d1;
+  --armilla-pigment-aureum: #9c7934;
+  --armilla-pigment-sanguine: #b8473a;
+  --armilla-pigment-viridis: #267860;
+  --armilla-pigment-caerula: #2f5e88;
+  --armilla-pigment-amethyst: #6e4ea3;
+  --armilla-pigment-argent: #56657a;
 }
 
 /* ===== NIGREDO (dark) — The Camera Obscura. The sealed room: near-absolute black, neutral
@@ -666,6 +679,12 @@
   --armilla-dream-lo: #aec2cf;
   --armilla-frozen-hi: #6c7570;
   --armilla-frozen-lo: #bfc6c2;
+  --armilla-pigment-aureum: #8f6f2e;
+  --armilla-pigment-sanguine: #b24438;
+  --armilla-pigment-viridis: #26735d;
+  --armilla-pigment-caerula: #305d84;
+  --armilla-pigment-amethyst: #6a4c9c;
+  --armilla-pigment-argent: #4d5d57;
 }
 
 /* ===== AETHER (light) — The Frost Codex. Moonstone and steel; the codex etched in glass.
@@ -747,6 +766,12 @@
   --armilla-dream-lo: #a8bed1;
   --armilla-frozen-hi: #6d7b85;
   --armilla-frozen-lo: #bec7ce;
+  --armilla-pigment-aureum: #8c6d2f;
+  --armilla-pigment-sanguine: #b54538;
+  --armilla-pigment-viridis: #25725c;
+  --armilla-pigment-caerula: #2b5a84;
+  --armilla-pigment-amethyst: #684b9a;
+  --armilla-pigment-argent: #4a5e6e;
 }
 
 /* ── Base behaviors every component inherits ───────────────────────────────── */
