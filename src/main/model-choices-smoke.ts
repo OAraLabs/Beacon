@@ -6,9 +6,9 @@
  */
 import { readFileSync } from 'node:fs'
 import { isAllowedDaemonPath } from '@shared/daemon-api'
-import { addChoiceFailure, canTakeOtherModel, modelChoicesPath, modelNameProblem, parseAddChoice } from '@shared/model-choices'
+import { addChoiceFailure, canTakeOtherModel, modelChoiceDeletePath, modelChoicesPath, modelNameProblem, parseAddChoice, removeChoiceFailure } from '@shared/model-choices'
 
-const MIN_CHECKS = 40
+const MIN_CHECKS = 48
 let checks = 0
 let failures = 0
 function check(cond: boolean, name: string): void {
@@ -94,5 +94,17 @@ check(R.extra_field.json.error === 'invalid_request' && R.not_object.json.error 
 check(R.unknown_preset.status === 404 && /no longer offers Claude/.test(addChoiceFailure(asErr(R.unknown_preset), 'Claude')), 'unknown_preset names the provider')
 check(R.backend_preset.json.error === 'unknown_preset', 'the default local key is not a preset at all (Beacon never offers the row there)')
 check(R.as_device.status === 403 && /Only the owner/.test(addChoiceFailure(asErr(R.as_device), 'Claude')), "an approved device: operator_only (with the gate's detail, not a message), said as owner-only")
-check(R.delete_builtin.json.error === 'not_listed' && R.delete_default.json.error === 'is_default' && R.delete_added.status === 200 && R.delete_again.json.error === 'not_listed', 'DELETE answers as agreed (Beacon does not offer it yet)')
+check(R.delete_builtin.json.error === 'not_listed' && R.delete_default.json.error === 'is_default' && R.delete_added.status === 200 && R.delete_again.json.error === 'not_listed', 'DELETE answers as agreed')
 check(Array.isArray(R.tripwire) && R.tripwire.length === 0, 'recorded with nothing listening beyond loopback')
+
+console.log('8. DELETE path, refusals, and Config -> Models wiring')
+check(modelChoiceDeletePath('xai', 'grok-4.8') === '/api/models/xai/choices/grok-4.8' && isAllowedDaemonPath(modelChoiceDeletePath('xai', 'grok-4.8')), 'DELETE path is allowed by the bridge')
+check(modelChoiceDeletePath('qwen', 'org/qwen5@latest') === '/api/models/qwen/choices/org/qwen5%40latest' && isAllowedDaemonPath(modelChoiceDeletePath('qwen', 'org/qwen5@latest')), 'slashes in model names stay path separators while special chars are encoded')
+const delErr = (status: number, body: unknown): Error => new Error(`HTTP ${status}: DELETE /api/models/xai/choices/m — ${JSON.stringify(body)}`)
+check(/Only the owner/.test(removeChoiceFailure(delErr(403, { error: 'operator_only' }), 'xAI')), 'DELETE 403 operator_only')
+check(/default model/.test(removeChoiceFailure(delErr(409, { error: 'is_default' }), 'xAI')), 'DELETE 409 is_default')
+check(/Only versions you added/.test(removeChoiceFailure(delErr(404, { error: 'not_listed' }), 'xAI')), 'DELETE 404 not_listed')
+check(/Update Prometheus/.test(removeChoiceFailure(delErr(404, { detail: 'Not Found' }), 'xAI')) && /Update Prometheus/.test(removeChoiceFailure(delErr(405, { detail: 'Method Not Allowed' }), 'xAI')), 'DELETE on old daemon says to update Prometheus')
+const keysTab = readFileSync(new URL('../../src/renderer/src/components/ModelKeysTab.tsx', import.meta.url), 'utf8')
+check(/daemon\.write\(modelChoicesPath\(serviceId\), \{ model: name \}, 'POST'\)/.test(keysTab) && /daemon\.write\(modelChoiceDeletePath\(serviceId, model\), undefined, 'DELETE'\)/.test(keysTab), 'Config -> Models wires both POST add and DELETE remove through Prometheus')
+check(/canEdit=\{svc\.kind === 'llm' && isOwner\}/.test(keysTab) && /canEdit && v\.removable/.test(keysTab), 'Config -> Models gates add/remove on owner + LLM preset, and remove on v.removable')

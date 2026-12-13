@@ -27,6 +27,16 @@ import {
   type ModelVersion
 } from '@shared/model-versions'
 import {
+  addChoiceFailure,
+  MODEL_CHOICES_COPY as MC,
+  modelChoiceDeletePath,
+  modelChoicesFill,
+  modelChoicesPath,
+  modelNameProblem,
+  parseAddChoice,
+  removeChoiceFailure
+} from '@shared/model-choices'
+import {
   coerceOAuthStatus,
   formatExpiry,
   oauthPhase,
@@ -334,23 +344,217 @@ function VersionList({
   )
 }
 
-/** The expanded version panel — its own row, so the summary row never wraps (R13). */
+/** The expanded version panel — its own row, so the summary row never wraps (R13).
+ *  Owners can add new model versions live (POST /api/models/{preset}/choices, no restart) and
+ *  remove versions they added (DELETE /api/models/{preset}/choices/{model}) without touching
+ *  subscription plans or keys. */
 function VersionPanel({
   serviceId,
-  versions
+  serviceLabel,
+  versions,
+  canEdit,
+  initialAdding,
+  onModelsUpdated
 }: {
   serviceId: string
+  serviceLabel: string
   versions: ModelVersion[]
+  canEdit: boolean
+  initialAdding: boolean
+  onModelsUpdated: (modelsBody: unknown | null) => void
 }): React.JSX.Element {
+  const [addingOpen, setAddingOpen] = useState(initialAdding)
+  const [draft, setDraft] = useState('')
+  const [addBusy, setAddBusy] = useState(false)
+  const [removingModel, setRemovingModel] = useState<string | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+
+  const submitAdd = async (): Promise<void> => {
+    const b = window.beacon
+    if (!b || addBusy || removingModel) return
+    const problem = modelNameProblem(draft)
+    if (problem) {
+      setErr(problem)
+      return
+    }
+    const name = draft.trim()
+    setAddBusy(true)
+    setErr(null)
+    try {
+      const res = await b.daemon.write(modelChoicesPath(serviceId), { model: name }, 'POST')
+      const answer = parseAddChoice(res, serviceId, name)
+      if (answer.kind === 'refused') {
+        setErr(answer.message)
+        return
+      }
+      setDraft('')
+      setAddingOpen(false)
+      onModelsUpdated(answer.catalog ? { models: answer.catalog.models } : null)
+    } catch (e) {
+      setErr(addChoiceFailure(e, serviceLabel))
+    } finally {
+      setAddBusy(false)
+    }
+  }
+
+  const removeModel = async (model: string): Promise<void> => {
+    const b = window.beacon
+    if (!b || addBusy || removingModel) return
+    setRemovingModel(model)
+    setErr(null)
+    try {
+      const res = await b.daemon.write(modelChoiceDeletePath(serviceId, model), undefined, 'DELETE')
+      const raw = res && typeof res === 'object' ? (res as { models?: unknown }).models : null
+      onModelsUpdated(Array.isArray(raw) ? { models: raw } : null)
+    } catch (e) {
+      setErr(removeChoiceFailure(e, serviceLabel))
+    } finally {
+      setRemovingModel(null)
+    }
+  }
+
+  const busy = addBusy || removingModel !== null
+
   return (
-    <div style={{ padding: '2px 0 8px 106px', display: 'flex', flexDirection: 'column', gap: 3 }}>
-      {versions.map((v) => (
-        <div key={v.key} style={{ display: 'flex', alignItems: 'baseline', gap: 8, fontFamily: MONO, fontSize: 11, color: 'var(--ink3)' }}>
-          <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v.model}</span>
-          {v.isDefault ? <span style={{ fontSize: 10, color: 'var(--ink4)' }}>default</span> : null}
-          <span style={{ fontSize: 10, color: 'var(--ink4)' }}>{usageHint(serviceId, v)}</span>
+    <div style={{ padding: '2px 0 8px 106px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+      {versions.map((v) => {
+        const isRemoving = removingModel === v.model
+        return (
+          <div key={v.key} style={{ display: 'flex', alignItems: 'center', gap: 8, fontFamily: MONO, fontSize: 11, color: 'var(--ink3)' }}>
+            <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v.model}</span>
+            {v.isDefault ? <span style={{ fontSize: 10, color: 'var(--ink4)' }}>default</span> : null}
+            <span style={{ fontSize: 10, color: 'var(--ink4)' }}>{usageHint(serviceId, v)}</span>
+            {canEdit && v.removable ? (
+              <button
+                type="button"
+                data-testid="version-remove"
+                data-model={v.model}
+                disabled={busy}
+                onClick={() => void removeModel(v.model)}
+                style={{
+                  font: 'inherit',
+                  fontSize: 10,
+                  padding: '1px 6px',
+                  borderRadius: 4,
+                  border: '1px solid var(--c-line)',
+                  background: 'transparent',
+                  color: busy ? 'var(--c-text-faint)' : 'var(--c-err)',
+                  cursor: busy ? 'not-allowed' : 'pointer',
+                  flexShrink: 0
+                }}
+              >
+                {isRemoving ? MC.removing : MC.removeVersion}
+              </button>
+            ) : null}
+          </div>
+        )
+      })}
+      {canEdit ? (
+        addingOpen ? (
+          <div data-testid="version-add-form" data-preset={serviceId} style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4, maxWidth: 460 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <input
+                autoFocus
+                data-testid="version-add-input"
+                aria-label={`${MC.addVersion} ${serviceLabel}`}
+                placeholder={modelChoicesFill(MC.placeholder, { vendor: serviceLabel })}
+                spellCheck={false}
+                value={draft}
+                disabled={busy}
+                onChange={(e) => {
+                  setDraft(e.target.value)
+                  setErr(null)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    void submitAdd()
+                  } else if (e.key === 'Escape') {
+                    e.stopPropagation()
+                    setAddingOpen(false)
+                    setDraft('')
+                    setErr(null)
+                  }
+                }}
+                style={{
+                  flex: 1,
+                  minWidth: 180,
+                  font: 'inherit',
+                  fontSize: 11.5,
+                  fontFamily: MONO,
+                  padding: '4px 8px',
+                  borderRadius: 6,
+                  border: '1px solid var(--c-line)',
+                  background: 'var(--c-inset)',
+                  color: busy ? 'var(--c-text-faint)' : 'var(--c-text)',
+                  cursor: busy ? 'not-allowed' : 'text',
+                  outline: 'none'
+                }}
+              />
+              <button
+                type="button"
+                data-testid="version-add-submit"
+                disabled={busy}
+                onClick={() => void submitAdd()}
+                style={saveBtn(busy, false)}
+              >
+                {addBusy ? MC.adding : MC.addVersionSave}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setAddingOpen(false)
+                  setDraft('')
+                  setErr(null)
+                }}
+                style={{
+                  font: 'inherit',
+                  fontSize: 11,
+                  padding: '4px 8px',
+                  border: 'none',
+                  background: 'transparent',
+                  color: busy ? 'var(--c-text-faint)' : 'var(--ink3)',
+                  cursor: busy ? 'not-allowed' : 'pointer'
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--c-text-dim)' }}>{modelChoicesFill(MC.tabHint, { vendor: serviceLabel })}</div>
+          </div>
+        ) : (
+          <div style={{ marginTop: 2 }}>
+            <button
+              type="button"
+              data-testid="version-add"
+              data-preset={serviceId}
+              disabled={busy}
+              onClick={() => {
+                setAddingOpen(true)
+                setErr(null)
+              }}
+              style={{
+                font: 'inherit',
+                fontSize: 11,
+                fontFamily: MONO,
+                padding: '2px 0',
+                border: 'none',
+                background: 'transparent',
+                color: busy ? 'var(--c-text-faint)' : 'var(--accent)',
+                cursor: busy ? 'not-allowed' : 'pointer'
+              }}
+            >
+              {MC.addVersion}
+            </button>
+          </div>
+        )
+      ) : null}
+      {err ? (
+        <div role="alert" data-testid="version-error" style={{ fontSize: 11, color: 'var(--c-err)' }}>
+          {err}
         </div>
-      ))}
+      ) : null}
     </div>
   )
 }
@@ -361,8 +565,10 @@ function ServiceRow({
   plansOn,
   regions,
   versions,
+  isOwner,
   onCatalog,
-  onAuthChanged
+  onAuthChanged,
+  onModelsUpdated
 }: {
   svc: ProviderKeyServiceDTO
   /** "SuperGrok subscription" / "API key" — how the provider is connected right
@@ -373,14 +579,19 @@ function ServiceRow({
   /** The regions a workspace plan can be in (the catalog's workspace_regions). */
   regions: string[]
   /** Every selectable version for this provider, default first (Prometheus PR 542).
-   * Empty / single → the row renders the plain model string exactly as before. */
+   * Empty / single → the row renders the plain model string (with a quiet + Add chip for owners on LLM services). */
   versions: ModelVersion[]
+  /** True when this Beacon is the owner of the connected Prometheus (only owners can add/remove model versions). */
+  isOwner: boolean
   onCatalog: (data: unknown) => void
   /** OAuth sign-in/out below changed what the daemon would use — refetch badges. */
   onAuthChanged: () => void
+  /** A custom version was added or removed — apply the fresh models catalog (or refetch when null). */
+  onModelsUpdated: (modelsBody: unknown | null) => void
 }) {
   const [typed, setTyped] = useState<Record<string, string>>({})
   const [versionsOpen, setVersionsOpen] = useState(false)
+  const [autoAddVersion, setAutoAddVersion] = useState(false)
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -454,7 +665,32 @@ function ServiceRow({
         <ServiceBadge name={`${svc.id} ${svc.label}`} size={13} />
         <span style={{ fontSize: 13, color: 'var(--ink)', width: 96, flexShrink: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{svc.label}</span>
         {hasVersionChoice(versions) ? (
-          <VersionList versions={versions} open={versionsOpen} onToggle={() => setVersionsOpen((o) => !o)} />
+          <VersionList
+            versions={versions}
+            open={versionsOpen}
+            onToggle={() => {
+              setAutoAddVersion(false)
+              setVersionsOpen((o) => !o)
+            }}
+          />
+        ) : svc.kind === 'llm' && isOwner ? (
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
+            <span style={{ fontFamily: MONO, fontSize: 11, color: 'var(--ink4)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {svc.default_model ?? ''}
+            </span>
+            <button
+              type="button"
+              data-testid="version-add-trigger"
+              style={countChip}
+              aria-expanded={versionsOpen}
+              onClick={() => {
+                setAutoAddVersion(!versionsOpen)
+                setVersionsOpen((o) => !o)
+              }}
+            >
+              {MC.addVersion}
+            </button>
+          </span>
         ) : (
           <span style={{ fontFamily: MONO, fontSize: 11, color: 'var(--ink4)', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {svc.default_model ?? ''}
@@ -504,8 +740,15 @@ function ServiceRow({
           {w}
         </div>
       ))}
-      {versionsOpen && hasVersionChoice(versions) ? (
-        <VersionPanel serviceId={svc.id} versions={versions} />
+      {versionsOpen && (hasVersionChoice(versions) || (svc.kind === 'llm' && isOwner)) ? (
+        <VersionPanel
+          serviceId={svc.id}
+          serviceLabel={svc.label}
+          versions={versions}
+          canEdit={svc.kind === 'llm' && isOwner}
+          initialAdding={autoAddVersion}
+          onModelsUpdated={onModelsUpdated}
+        />
       ) : null}
       {open ? (
         <div style={{ ...card, margin: '0 0 8px' }}>
@@ -892,8 +1135,17 @@ export function ModelKeysTab({ data }: { data: unknown }) {
                 plansOn={plansSupported(catalog)}
                 regions={workspaceRegions(catalog)}
                 versions={versionsFor(catalogVersionIndex, svc.id)}
+                isOwner={role === 'owner'}
                 onCatalog={setCatalog}
                 onAuthChanged={() => setAuthEpoch((e) => e + 1)}
+                onModelsUpdated={(modelsBody) => {
+                  if (modelsBody) {
+                    setCatalogVersionIndex(catalogVersions(modelsBody))
+                    setAuthBadges(catalogAuthBadges(modelsBody))
+                  } else {
+                    setAuthEpoch((e) => e + 1)
+                  }
+                }}
               />
             ))}
           </div>

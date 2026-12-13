@@ -104,6 +104,21 @@ check('junk rows yield nothing', Object.keys(catalogVersions({ models: [null, 7,
   'a row without a usable model must not become a phantom version')
 check('old daemon has no note', catalogNoteSummary({}) === null)
 
+// --- removable flag (owner-added versions only) ----------------------------
+check('old daemon rows default to removable=false', qwen.every((v) => v.removable === false),
+  'an older daemon that omits removable must not show remove controls')
+const withCustom = catalogVersions({
+  models: [
+    { key: 'qwen', model: 'qwen3.8-max', provider: 'qwen', removable: false },
+    { key: 'qwen:qwen5-preview', model: 'qwen5-preview', provider: 'qwen', removable: true },
+    { key: 'qwen:truthy-non-bool', model: 'truthy-non-bool', provider: 'qwen', removable: 'yes' }
+  ]
+})
+const qwenCustom = versionsFor(withCustom, 'qwen')
+check('only strict removable:true is removable', qwenCustom.find((v) => v.model === 'qwen5-preview')?.removable === true)
+check('default row is not removable', qwenCustom.find((v) => v.model === 'qwen3.8-max')?.removable === false)
+check('non-boolean removable is ignored', qwenCustom.find((v) => v.model === 'truthy-non-bool')?.removable === false)
+
 if (failures > 0) {
   console.error(`\nmodel-versions smoke: ${failures} failure(s)`)
   process.exit(1)

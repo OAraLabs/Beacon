@@ -19,16 +19,31 @@ export function modelChoicesPath(preset: string): string {
   return `/api/models/${encodeURIComponent(preset)}/choices`
 }
 
+/** Path for DELETE /api/models/{preset}/choices/{model:path}. Preserves slashes inside a model id (e.g. org/model)
+ *  while encoding every segment cleanly. */
+export function modelChoiceDeletePath(preset: string, model: string): string {
+  const encodedModel = model
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/')
+  return `/api/models/${encodeURIComponent(preset)}/choices/${encodedModel}`
+}
+
 /** The characters Prometheus accepts in a model name (PUT /api/model's bad_model rule). */
 const NAME = /^[A-Za-z0-9._:/@+-]+$/
 const MAX = 200
 
 export const MODEL_CHOICES_COPY = {
   other: 'Other model…',
+  addVersion: '+ Add version',
+  addVersionSave: 'Add',
+  removeVersion: 'Remove',
+  removing: 'Removing…',
   placeholder: 'Model name, as {vendor} spells it',
   add: 'Use',
   adding: 'Adding…',
   hint: 'Prometheus adds it to {vendor}’s list and switches this chat to it.',
+  tabHint: 'Added to {vendor}’s list right away — no restart or Prometheus update needed.',
   empty: 'Type the model’s name first.',
   tooLong: 'That name is too long.',
   badChars: 'Use letters, numbers and . _ : / @ + - only.',
@@ -41,8 +56,20 @@ export const MODEL_CHOICES_COPY = {
     no_config_file: "Prometheus wasn't started from a settings file, so a model can't be added here.",
     invalid_request: "Beacon couldn't add this model just now."
   },
+  removeRefused: {
+    operator_only: 'Only the owner of this Prometheus can remove a model.',
+    unknown_preset: 'Prometheus no longer offers {vendor}.',
+    bad_model: "Prometheus didn't recognize that model name.",
+    backend_preset: '{vendor} runs on your own hardware and lists the models it serves itself.',
+    is_default: 'That is {vendor}’s default model, so it can’t be removed here.',
+    not_listed: 'Only versions you added can be removed here.',
+    persist_failed: "Prometheus couldn't save this. Nothing changed.",
+    no_config_file: "Prometheus wasn't started from a settings file, so a model can't be removed here."
+  },
   old: 'Update Prometheus to add a model from Beacon.',
-  failed: "Beacon couldn't add this model just now."
+  removeOld: 'Update Prometheus to remove a model from Beacon.',
+  failed: "Beacon couldn't add this model just now.",
+  removeFailed: "Beacon couldn't remove this model just now."
 } as const
 
 const fill = (s: string, vars: Record<string, string>): string => s.replace(/\{(\w+)\}/g, (_, k: string) => vars[k] ?? '')
@@ -84,8 +111,7 @@ export function parseAddChoice(body: unknown, preset: string, name: string): Add
   return { kind: 'added', key, catalog }
 }
 
-/** A failed POST, from the bridge's error ("HTTP 409: POST /api/models/x/choices — {body}"), in Beacon's words. */
-export function addChoiceFailure(err: unknown, vendor: string): string {
+function parseErrorStatusAndCode(err: unknown): { status: number; code: string; detail: string } {
   const msg = err instanceof Error ? err.message : String(err ?? '')
   const status = Number(/HTTP (\d{3})/.exec(msg)?.[1] ?? 0)
   let code = ''
@@ -100,11 +126,26 @@ export function addChoiceFailure(err: unknown, vendor: string): string {
       /* not JSON */
     }
   }
+  return { status, code, detail }
+}
+
+/** A failed POST, from the bridge's error ("HTTP 409: POST /api/models/x/choices — {body}"), in Beacon's words. */
+export function addChoiceFailure(err: unknown, vendor: string): string {
+  const { status, code, detail } = parseErrorStatusAndCode(err)
   const words = (MODEL_CHOICES_COPY.refused as Record<string, string>)[code]
   if (words) return fill(words, { vendor })
   // A Prometheus without the route: FastAPI's own 404 (or its page catch-all's 405).
   if ((status === 404 && detail === 'Not Found' && !code) || status === 405) return MODEL_CHOICES_COPY.old
   return MODEL_CHOICES_COPY.failed
+}
+
+/** A failed DELETE, from the bridge's error, in Beacon's words. */
+export function removeChoiceFailure(err: unknown, vendor: string): string {
+  const { status, code, detail } = parseErrorStatusAndCode(err)
+  const words = (MODEL_CHOICES_COPY.removeRefused as Record<string, string>)[code]
+  if (words) return fill(words, { vendor })
+  if ((status === 404 && detail === 'Not Found' && !code) || status === 405) return MODEL_CHOICES_COPY.removeOld
+  return MODEL_CHOICES_COPY.removeFailed
 }
 
 export const modelChoicesFill = fill
