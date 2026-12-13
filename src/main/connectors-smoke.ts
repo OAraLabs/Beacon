@@ -295,9 +295,7 @@ console.log('[smoke] === 6. curated remote connector gallery catalog ===')
     'airtable',
     'neon',
     'canva',
-    'webflow',
-    'paypal',
-    'square'
+    'webflow'
   ]) {
     const p = CONNECTOR_CATALOG.find((x) => x.id === oauthOnlyId)!
     assert(p.authMode === 'oauth-only' && p.oauthCapable === true && p.tokenRequired === false, `${oauthOnlyId}: honestly marked oauth-only`)

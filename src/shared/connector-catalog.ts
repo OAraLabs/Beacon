@@ -509,38 +509,6 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = [
     oauthCapable: true,
     docsUrl: 'https://developers.webflow.com/',
     keywords: ['webflow', 'websites', 'cms', 'pages', 'design', 'publish']
-  },
-  {
-    id: 'paypal',
-    name: 'PayPal',
-    tagline: 'Manage PayPal invoices, orders, products, and dispute summaries.',
-    category: 'design',
-    icon: 'tasks',
-    kind: 'url',
-    url: 'https://mcp.paypal.com/mcp',
-    transport: 'streamable-http',
-    authMode: 'oauth-only',
-    tokenRequired: false,
-    tokenHint: 'PayPal’s hosted MCP server uses browser OAuth 2.1 sign-in.',
-    oauthCapable: true,
-    docsUrl: 'https://developer.paypal.com/',
-    keywords: ['paypal', 'payments', 'invoices', 'orders', 'commerce', 'billing']
-  },
-  {
-    id: 'square',
-    name: 'Square',
-    tagline: 'Inspect Square payments, catalog items, orders, customers, and locations.',
-    category: 'design',
-    icon: 'tasks',
-    kind: 'url',
-    url: 'https://mcp.squareup.com/mcp',
-    transport: 'streamable-http',
-    authMode: 'oauth-only',
-    tokenRequired: false,
-    tokenHint: 'Square’s hosted MCP server uses browser OAuth 2.1 sign-in.',
-    oauthCapable: true,
-    docsUrl: 'https://developer.squareup.com/',
-    keywords: ['square', 'payments', 'pos', 'catalog', 'orders', 'commerce']
   }
 ]
 
