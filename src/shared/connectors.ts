@@ -322,7 +322,7 @@ export function scrubWriteError(message: string, body: unknown): string {
   if (Array.isArray(list)) for (const e of list) if (e && typeof e === 'object' && typeof (e as Record<string, unknown>).api_key === 'string') values.push(((e as Record<string, unknown>).api_key as string).trim())
   const custom = ((body as Record<string, unknown>).stt as Record<string, unknown> | undefined)?.custom as Record<string, unknown> | undefined
   if (custom && typeof custom === 'object' && typeof custom.key === 'string') values.push(custom.key.trim())
-  for (const direct of ['code', 'state']) {
+  for (const direct of ['code', 'state', 'client_secret']) {
     const v = (body as Record<string, unknown>)[direct]
     if (typeof v === 'string' && v.trim()) values.push(v.trim())
   }
@@ -450,6 +450,12 @@ export const MCP_OAUTH_CALLBACK_PATH = '/oauth/callback'
 /** Maximum time the loopback listener may remain open waiting for one callback (10 minutes). */
 export const MCP_OAUTH_WAIT_MS = 10 * 60 * 1000
 export const MCP_SERVER_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/
+
+export interface McpOAuthPrepareOptions {
+  clientId?: string
+  clientSecret?: string
+  scopes?: readonly string[]
+}
 
 export interface McpOAuthPrepareOk {
   ok: true

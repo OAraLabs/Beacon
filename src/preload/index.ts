@@ -459,7 +459,8 @@ const api: BeaconBridge = {
     save: (provider: string, version: string, useNewKey: boolean) => ipcRenderer.invoke(IPC.MAIN_MODEL_SAVE, provider, version, useNewKey)
   },
   mcpOAuth: {
-    prepare: (serverName: string) => ipcRenderer.invoke(IPC.MCP_OAUTH_PREPARE, serverName),
+    prepare: (serverName: string, options?: import('@shared/connectors').McpOAuthPrepareOptions) =>
+      ipcRenderer.invoke(IPC.MCP_OAUTH_PREPARE, serverName, options),
     confirm: (flowId: string) => ipcRenderer.invoke(IPC.MCP_OAUTH_CONFIRM, flowId),
     cancel: () => ipcRenderer.invoke(IPC.MCP_OAUTH_CANCEL)
   },

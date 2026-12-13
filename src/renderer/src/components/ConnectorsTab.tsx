@@ -207,6 +207,9 @@ function ServerCard({
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [oauthPending, setOauthPending] = useState<McpOAuthPrepareOk | null>(null)
   const [oauthBusy, setOauthBusy] = useState<'preparing' | 'waiting' | 'signing-out' | null>(null)
+  const [showClientAppForm, setShowClientAppForm] = useState(false)
+  const [cardClientId, setCardClientId] = useState('')
+  const [cardClientSecret, setCardClientSecret] = useState('')
   const mountedRef = useRef(true)
   const oauthActiveRef = useRef(false)
   oauthActiveRef.current = !!oauthPending || oauthBusy === 'preparing' || oauthBusy === 'waiting'
@@ -241,29 +244,60 @@ function ServerCard({
     }
   }
 
+  const matchedPreset = findPresetForServer(s)
+  const needsClientApp = matchedPreset?.authMode === 'oauth-client-app'
+
   const prepareOAuth = async (): Promise<void> => {
-    if (oauthBusy) return
+    if (oauthBusy || oauthPending) return
+    if (needsClientApp && !showClientAppForm) {
+      setShowClientAppForm(true)
+      return
+    }
+    const trimmedCid = cardClientId.trim()
+    const trimmedCsec = cardClientSecret.trim()
+    if (needsClientApp && !trimmedCid) {
+      onNote(s.id, `Paste your OAuth Client ID for ${matchedPreset?.name ?? s.name} before signing in.`)
+      return
+    }
+    const hadClientSecret = trimmedCsec.length > 0
+    const secretRetryHint = hadClientSecret ? ' Re-enter your Client Secret to retry.' : ''
+    setCardClientSecret('')
     onOAuthClaim(ownerKey)
     setOauthBusy('preparing')
     onNote(s.id, 'Discovering OAuth sign-in details…')
     try {
-      const res = await window.beacon?.mcpOAuth.prepare(s.id)
+      const opts = needsClientApp
+        ? {
+            clientId: trimmedCid,
+            ...(trimmedCsec ? { clientSecret: trimmedCsec } : {}),
+            ...(matchedPreset?.defaultScopes?.length ? { scopes: matchedPreset.defaultScopes } : {})
+          }
+        : undefined
+      const res = await window.beacon?.mcpOAuth.prepare(s.id, opts)
       if (!mountedRef.current) {
         if (res?.ok) void window.beacon?.mcpOAuth.cancel()
         return
       }
       if (!res || !res.ok) {
-        onNote(s.id, res?.detail ?? 'Could not start browser sign-in.')
+        onNote(s.id, `${res?.detail ?? 'Could not start browser sign-in.'}${secretRetryHint}`)
         setOauthBusy(null)
         return
       }
+      setShowClientAppForm(false)
+      setCardClientId('')
       setOauthPending(res)
       setOauthBusy(null)
       onNote(s.id, '')
     } catch (e) {
       if (!mountedRef.current) return
       setOauthBusy(null)
-      onNote(s.id, writeFailure(e instanceof Error ? e.message : String(e)).words)
+      onNote(
+        s.id,
+        `${writeFailure(
+          e instanceof Error ? e.message : String(e),
+          trimmedCsec ? { client_secret: trimmedCsec } : undefined
+        ).words}${secretRetryHint}`
+      )
     }
   }
 
@@ -325,7 +359,7 @@ function ServerCard({
   const oauthStatus = s.oauth?.status ?? 'none'
   const issuerHost = oauthIssuerHostLabel(s.oauth?.issuer)
   const oauthBusyFlag = oauthBusy !== null
-  const matchedPreset = findPresetForServer(s)
+  const signInDisabled = oauthBusyFlag || !!oauthPending
   return (
     <div style={card} data-testid={`connector-installed-${s.id}`}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -353,8 +387,8 @@ function ServerCard({
           <>
             {isRemote && oauthStatus !== 'connected' ? (
               <button
-                style={oauthStatus === 'expired' ? accentBtn(oauthBusyFlag) : { ...btn(), cursor: oauthBusyFlag ? 'not-allowed' : 'pointer', color: oauthBusyFlag ? 'var(--c-text-faint)' : 'var(--c-text)' }}
-                disabled={oauthBusyFlag}
+                style={oauthStatus === 'expired' ? accentBtn(signInDisabled) : { ...btn(), cursor: signInDisabled ? 'not-allowed' : 'pointer', color: signInDisabled ? 'var(--c-text-faint)' : 'var(--c-text)' }}
+                disabled={signInDisabled}
                 onClick={() => void prepareOAuth()}
               >
                 {oauthBusy === 'preparing' ? 'Preparing…' : oauthStatus === 'expired' ? 'Reconnect' : 'Sign in'}
@@ -402,6 +436,69 @@ function ServerCard({
       {s.headerNames.length > 0 ? (
         <div style={{ fontSize: 11, color: 'var(--c-text-dim)', margin: '4px 0 0 18px' }}>
           Signs in with a token Prometheus keeps ({s.headerNames.join(', ')}). It is never shown here.
+        </div>
+      ) : null}
+      {showClientAppForm && needsClientApp && !oauthPending ? (
+        <div
+          style={{
+            margin: '8px 0 0 18px',
+            padding: '10px 12px',
+            borderRadius: 6,
+            border: '1px solid var(--c-line)',
+            background: 'var(--c-inset)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8
+          }}
+        >
+          {matchedPreset?.tokenHint ? (
+            <div style={{ fontSize: 11, color: 'var(--c-text-dim)', lineHeight: 1.45 }}>{matchedPreset.tokenHint}</div>
+          ) : null}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 8 }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, color: 'var(--c-text-dim)' }}>
+              <span>OAuth Client ID</span>
+              <input
+                style={{ ...input, fontFamily: MONO, color: oauthBusyFlag ? 'var(--c-text-faint)' : 'var(--c-text)', cursor: oauthBusyFlag ? 'not-allowed' : 'text' }}
+                value={cardClientId}
+                disabled={oauthBusyFlag}
+                onChange={(e) => setCardClientId(e.target.value)}
+                placeholder="123456-….apps.googleusercontent.com"
+                spellCheck={false}
+                autoCapitalize="off"
+                aria-label="OAuth Client ID"
+              />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, color: 'var(--c-text-dim)' }}>
+              <span>OAuth Client Secret (optional)</span>
+              <input
+                type="password"
+                style={{ ...input, fontFamily: MONO, color: oauthBusyFlag ? 'var(--c-text-faint)' : 'var(--c-text)', cursor: oauthBusyFlag ? 'not-allowed' : 'text' }}
+                value={cardClientSecret}
+                disabled={oauthBusyFlag}
+                onChange={(e) => setCardClientSecret(e.target.value)}
+                placeholder="GOCSPX-… (for Desktop OAuth clients)"
+                spellCheck={false}
+                autoComplete="new-password"
+                aria-label="OAuth Client Secret"
+              />
+            </label>
+          </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <button style={accentBtn(oauthBusyFlag)} disabled={oauthBusyFlag} onClick={() => void prepareOAuth()}>
+              {oauthBusy === 'preparing' ? 'Preparing…' : 'Continue to sign in'}
+            </button>
+            <button
+              style={{ ...btn(), color: oauthBusyFlag ? 'var(--c-text-faint)' : 'var(--c-text-dim)', cursor: oauthBusyFlag ? 'not-allowed' : 'pointer' }}
+              disabled={oauthBusyFlag}
+              onClick={() => {
+                setShowClientAppForm(false)
+                setCardClientId('')
+                setCardClientSecret('')
+              }}
+            >
+              Cancel
+            </button>
+          </div>
         </div>
       ) : null}
       {oauthPending ? (
@@ -492,6 +589,8 @@ function PresetSetupSheet({
   const [oauthStage, setOauthStage] = useState<'idle' | 'creating' | 'preparing' | 'waiting'>('idle')
   const [createdName, setCreatedName] = useState<string | null>(null)
   const [showTokenForm, setShowTokenForm] = useState(() => preset.authMode !== 'oauth-or-token')
+  const [clientId, setClientId] = useState('')
+  const [clientSecret, setClientSecret] = useState('')
 
   const mountedRef = useRef(true)
   const closedRef = useRef(false)
@@ -520,6 +619,8 @@ function PresetSetupSheet({
     setOauthStage('idle')
     setCreatedName(null)
     setShowTokenForm(preset.authMode !== 'oauth-or-token')
+    setClientId('')
+    setClientSecret('')
   }, [preset])
 
   useEffect(() => {
@@ -530,6 +631,7 @@ function PresetSetupSheet({
 
   const clearSecrets = (): void => {
     setDraft((prev) => ({ ...prev, token: '' }))
+    setClientSecret('')
   }
 
   const close = (): void => {
@@ -589,7 +691,15 @@ function PresetSetupSheet({
       setNote(problem)
       return
     }
+    const isClientApp = preset.authMode === 'oauth-client-app'
+    const trimmedCid = clientId.trim()
+    const trimmedCsec = clientSecret.trim()
+    if (isClientApp && !trimmedCid) {
+      setNote(`Paste your OAuth Client ID for ${preset.name} before signing in.`)
+      return
+    }
     const name = draft.name.trim()
+    const secretRetryHint = isClientApp && trimmedCsec.length > 0 ? ' Re-enter your Client Secret to retry.' : ''
     clearSecrets()
     onOAuthClaim(ownerKey)
     let addedHere = createdName === name
@@ -603,7 +713,7 @@ function PresetSetupSheet({
         if (!mountedRef.current || closedRef.current) return
         if (r?.error) {
           setOauthStage('idle')
-          setNote(writeFailure(`HTTP 200: POST ${MCP_SERVERS_PATH} — ${r.error}`, body).words)
+          setNote(`${writeFailure(`HTTP 200: POST ${MCP_SERVERS_PATH} — ${r.error}`, body).words}${secretRetryHint}`)
           return
         }
         setCreatedName(name)
@@ -618,7 +728,7 @@ function PresetSetupSheet({
           reload()
           return
         }
-        setNote(f.words)
+        setNote(`${f.words}${secretRetryHint}`)
         return
       }
     }
@@ -627,7 +737,14 @@ function PresetSetupSheet({
     setOauthStage('preparing')
     setNote(`Discovering OAuth sign-in details for ${preset.name}…`)
     try {
-      const prep = await window.beacon?.mcpOAuth.prepare(name)
+      const prepOpts = isClientApp
+        ? {
+            clientId: trimmedCid,
+            ...(trimmedCsec ? { clientSecret: trimmedCsec } : {}),
+            ...(preset.defaultScopes?.length ? { scopes: preset.defaultScopes } : {})
+          }
+        : undefined
+      const prep = await window.beacon?.mcpOAuth.prepare(name, prepOpts)
       if (!mountedRef.current || closedRef.current) {
         if (prep?.ok) void window.beacon?.mcpOAuth.cancel()
         return
@@ -649,7 +766,10 @@ function PresetSetupSheet({
     } catch (e) {
       if (!mountedRef.current || closedRef.current) return
       setOauthStage('idle')
-      const msg = writeFailure(e instanceof Error ? e.message : String(e)).words
+      const msg = writeFailure(
+        e instanceof Error ? e.message : String(e),
+        trimmedCsec ? { client_secret: trimmedCsec } : undefined
+      ).words
       if (addedHere) {
         onNotice(msg)
         reload()
@@ -715,7 +835,8 @@ function PresetSetupSheet({
 
   const hint: CSSProperties = { fontSize: 11, color: 'var(--c-text-dim)', lineHeight: 1.45 }
   const fieldLabel: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, color: 'var(--c-text-dim)' }
-  const isOAuthOnly = preset.authMode === 'oauth-only'
+  const isOAuthOnly = preset.authMode === 'oauth-only' || preset.authMode === 'oauth-client-app'
+  const isOAuthClientApp = preset.authMode === 'oauth-client-app'
   const isOAuthOrToken = preset.authMode === 'oauth-or-token'
   const oauthDisabled = busy || oauthStage !== 'idle' || !!oauthPending
 
@@ -762,7 +883,11 @@ function PresetSetupSheet({
                 color: 'var(--c-text-dim)'
               }}
             >
-              {isOAuthOnly ? `remote · ${preset.transport} · oauth only` : `remote · ${preset.transport}`}
+              {isOAuthClientApp
+                ? `remote · ${preset.transport} · oauth app`
+                : isOAuthOnly
+                  ? `remote · ${preset.transport} · oauth only`
+                  : `remote · ${preset.transport}`}
             </span>
           </div>
           <div style={{ fontSize: 12, color: 'var(--c-text-dim)', marginTop: 2 }}>{preset.tagline}</div>
@@ -823,6 +948,37 @@ function PresetSetupSheet({
       {preset.oauthCapable ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           {preset.tokenHint ? <div style={hint}>{preset.tokenHint}</div> : null}
+          {isOAuthClientApp && !oauthPending ? (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+              <label style={fieldLabel}>
+                <span>OAuth Client ID</span>
+                <input
+                  style={{ ...input, fontFamily: MONO, color: oauthDisabled ? 'var(--c-text-faint)' : 'var(--c-text)', cursor: oauthDisabled ? 'not-allowed' : 'text' }}
+                  value={clientId}
+                  disabled={oauthDisabled}
+                  onChange={(e) => setClientId(e.target.value)}
+                  placeholder="123456-….apps.googleusercontent.com"
+                  spellCheck={false}
+                  autoCapitalize="off"
+                  aria-label="Preset OAuth Client ID"
+                />
+              </label>
+              <label style={fieldLabel}>
+                <span>OAuth Client Secret (optional)</span>
+                <input
+                  type="password"
+                  style={{ ...input, fontFamily: MONO, color: oauthDisabled ? 'var(--c-text-faint)' : 'var(--c-text)', cursor: oauthDisabled ? 'not-allowed' : 'text' }}
+                  value={clientSecret}
+                  disabled={oauthDisabled}
+                  onChange={(e) => setClientSecret(e.target.value)}
+                  placeholder="GOCSPX-… (for Desktop OAuth clients)"
+                  spellCheck={false}
+                  autoComplete="new-password"
+                  aria-label="Preset OAuth Client Secret"
+                />
+              </label>
+            </div>
+          ) : null}
           {oauthPending ? (
             <OAuthConfirmBanner
               pending={oauthPending}
@@ -1311,11 +1467,13 @@ export function ConnectorsTab({ initial, reload }: { initial: unknown; reload: (
                                 color: 'var(--c-text-faint)'
                               }}
                             >
-                              {preset.authMode === 'oauth-only'
-                                ? 'remote · oauth'
-                                : preset.authMode === 'oauth-or-token'
-                                  ? 'remote · oauth / token'
-                                  : 'remote'}
+                              {preset.authMode === 'oauth-client-app'
+                                ? 'remote · oauth app'
+                                : preset.authMode === 'oauth-only'
+                                  ? 'remote · oauth'
+                                  : preset.authMode === 'oauth-or-token'
+                                    ? 'remote · oauth / token'
+                                    : 'remote'}
                             </span>
                           </div>
                           <div style={{ fontSize: 11.5, color: 'var(--c-text-dim)', lineHeight: 1.4, marginTop: 3 }}>
