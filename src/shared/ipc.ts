@@ -1406,7 +1406,7 @@ export interface BeaconBridge {
   }
   /** Config → Connectors MCP OAuth 2.1 sign-in. Loopback listener, state, authorize URL and code live in main. */
   mcpOAuth: {
-    prepare(serverName: string): Promise<import('./connectors').McpOAuthPrepareResult>
+    prepare(serverName: string, options?: import('./connectors').McpOAuthPrepareOptions): Promise<import('./connectors').McpOAuthPrepareResult>
     confirm(flowId: string): Promise<import('./connectors').McpOAuthConfirmResult>
     cancel(): Promise<void>
   }

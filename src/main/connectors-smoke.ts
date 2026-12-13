@@ -277,6 +277,26 @@ console.log('[smoke] === 6. curated remote connector gallery catalog ===')
     assert(/https:\/\//i.test(presetProblem(ha, { name: 'home-assistant', url: badHa, token: 'tok-ha-12345' })), `Home Assistant refuses non-loopback plain http (${badHa})`)
   }
 
+  for (const clientAppId of ['gmail', 'google-calendar', 'google-drive', 'google-docs', 'google-sheets', 'google-slides']) {
+    const p = CONNECTOR_CATALOG.find((x) => x.id === clientAppId)!
+    assert(
+      p.authMode === 'oauth-client-app' &&
+        p.oauthCapable === true &&
+        p.tokenRequired === false &&
+        p.url.startsWith('https://') &&
+        Array.isArray(p.defaultScopes) &&
+        p.defaultScopes.length > 0,
+      `${clientAppId}: honestly marked oauth-client-app with https URL and defaultScopes`
+    )
+    const b = presetServerBody(p, { name: p.id, url: p.url, token: 'ignored-token' })
+    assert(!('headers' in b), `${clientAppId}: presetServerBody never sends a static token header`)
+  }
+  const secretScrub = scrubWriteError(
+    'HTTP 400: POST /api/mcp/servers/gmail/oauth/start — refused GOCSPX-secret-val-9999',
+    { client_secret: 'GOCSPX-secret-val-9999' }
+  )
+  assert(!secretScrub.includes('GOCSPX-secret-val-9999'), 'scrubWriteError blanks OAuth client_secret')
+
   for (const oauthOnlyId of [
     'notion',
     'atlassian',

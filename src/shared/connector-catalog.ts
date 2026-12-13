@@ -20,7 +20,7 @@ import {
 import type { ServiceIconId } from './service-icons'
 
 export type ConnectorCategory = 'productivity' | 'developer' | 'data' | 'design'
-export type ConnectorAuthMode = 'oauth-only' | 'oauth-or-token' | 'token-only' | 'optional-token'
+export type ConnectorAuthMode = 'oauth-only' | 'oauth-client-app' | 'oauth-or-token' | 'token-only' | 'optional-token'
 
 export interface ConnectorCategoryMeta {
   id: ConnectorCategory
@@ -72,12 +72,137 @@ export interface ConnectorPreset {
   tokenHint?: string
   /** True when the remote server supports MCP OAuth 2.1 browser sign-in. */
   oauthCapable?: boolean
+  /** Default OAuth scopes requested for pre-registered OAuth client-app presets (e.g. Google Workspace). */
+  defaultScopes?: readonly string[]
   docsUrl: string
   keywords: readonly string[]
 }
 
+const GOOGLE_OAUTH_HINT =
+  'Uses Google’s official remote MCP server directly from your machine (no third-party proxy). Create one Desktop app OAuth Client ID + Secret in Google Cloud Console (reusable across Gmail, Calendar, Drive, Docs, Sheets & Slides) — requires Prometheus 0.10.2 or later.'
+
 export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = [
   // ── Workspace & Productivity ──────────────────────────────────────────────
+  {
+    id: 'gmail',
+    name: 'Gmail',
+    tagline: 'Search threads, read messages, and draft replies in your Gmail account.',
+    category: 'productivity',
+    icon: 'mail',
+    kind: 'url',
+    url: 'https://gmailmcp.googleapis.com/mcp/v1',
+    transport: 'streamable-http',
+    authMode: 'oauth-client-app',
+    tokenRequired: false,
+    tokenHint: GOOGLE_OAUTH_HINT,
+    oauthCapable: true,
+    defaultScopes: [
+      'https://www.googleapis.com/auth/gmail.readonly',
+      'https://www.googleapis.com/auth/gmail.compose'
+    ],
+    docsUrl: 'https://console.cloud.google.com/apis/credentials',
+    keywords: ['gmail', 'google', 'email', 'mail', 'inbox', 'messages', 'workspace']
+  },
+  {
+    id: 'google-calendar',
+    name: 'Google Calendar',
+    tagline: 'Check upcoming events, availability, and create or update calendar invites.',
+    category: 'productivity',
+    icon: 'calendar',
+    kind: 'url',
+    url: 'https://calendarmcp.googleapis.com/mcp/v1',
+    transport: 'streamable-http',
+    authMode: 'oauth-client-app',
+    tokenRequired: false,
+    tokenHint: GOOGLE_OAUTH_HINT,
+    oauthCapable: true,
+    defaultScopes: [
+      'https://www.googleapis.com/auth/calendar.readonly',
+      'https://www.googleapis.com/auth/calendar.events'
+    ],
+    docsUrl: 'https://console.cloud.google.com/apis/credentials',
+    keywords: ['google', 'calendar', 'gcal', 'events', 'schedule', 'meetings', 'workspace']
+  },
+  {
+    id: 'google-drive',
+    name: 'Google Drive',
+    tagline: 'Search, read, and organize files and folders in Google Drive.',
+    category: 'productivity',
+    icon: 'files',
+    kind: 'url',
+    url: 'https://drivemcp.googleapis.com/mcp/v1',
+    transport: 'streamable-http',
+    authMode: 'oauth-client-app',
+    tokenRequired: false,
+    tokenHint: GOOGLE_OAUTH_HINT,
+    oauthCapable: true,
+    defaultScopes: [
+      'https://www.googleapis.com/auth/drive.readonly',
+      'https://www.googleapis.com/auth/drive.file'
+    ],
+    docsUrl: 'https://console.cloud.google.com/apis/credentials',
+    keywords: ['google', 'drive', 'gdrive', 'files', 'storage', 'folders', 'workspace']
+  },
+  {
+    id: 'google-docs',
+    name: 'Google Docs',
+    tagline: 'Read, draft, and edit Google Docs documents directly.',
+    category: 'productivity',
+    icon: 'files',
+    kind: 'url',
+    url: 'https://docsmcp.googleapis.com/mcp/v1',
+    transport: 'streamable-http',
+    authMode: 'oauth-client-app',
+    tokenRequired: false,
+    tokenHint: GOOGLE_OAUTH_HINT,
+    oauthCapable: true,
+    defaultScopes: [
+      'https://www.googleapis.com/auth/documents',
+      'https://www.googleapis.com/auth/drive.readonly'
+    ],
+    docsUrl: 'https://console.cloud.google.com/apis/credentials',
+    keywords: ['google', 'docs', 'gdocs', 'documents', 'writing', 'notes', 'workspace']
+  },
+  {
+    id: 'google-sheets',
+    name: 'Google Sheets',
+    tagline: 'Read, query, and update spreadsheets and cell ranges in Google Sheets.',
+    category: 'productivity',
+    icon: 'database',
+    kind: 'url',
+    url: 'https://sheetsmcp.googleapis.com/mcp/v1',
+    transport: 'streamable-http',
+    authMode: 'oauth-client-app',
+    tokenRequired: false,
+    tokenHint: GOOGLE_OAUTH_HINT,
+    oauthCapable: true,
+    defaultScopes: [
+      'https://www.googleapis.com/auth/spreadsheets',
+      'https://www.googleapis.com/auth/drive.readonly'
+    ],
+    docsUrl: 'https://console.cloud.google.com/apis/credentials',
+    keywords: ['google', 'sheets', 'gsheets', 'spreadsheets', 'tables', 'data', 'workspace']
+  },
+  {
+    id: 'google-slides',
+    name: 'Google Slides',
+    tagline: 'Inspect, create, and update slide decks in Google Slides.',
+    category: 'productivity',
+    icon: 'skills',
+    kind: 'url',
+    url: 'https://slidesmcp.googleapis.com/mcp/v1',
+    transport: 'streamable-http',
+    authMode: 'oauth-client-app',
+    tokenRequired: false,
+    tokenHint: GOOGLE_OAUTH_HINT,
+    oauthCapable: true,
+    defaultScopes: [
+      'https://www.googleapis.com/auth/presentations',
+      'https://www.googleapis.com/auth/drive.readonly'
+    ],
+    docsUrl: 'https://console.cloud.google.com/apis/credentials',
+    keywords: ['google', 'slides', 'gslides', 'presentations', 'decks', 'workspace']
+  },
   {
     id: 'notion',
     name: 'Notion',
@@ -600,7 +725,7 @@ function presetBaseProblem(preset: ConnectorPreset, draft: PresetDraft, token: s
 
 /** Validate a preset token/direct setup submission before any write. Returns '' when valid, else a clear message. */
 export function presetProblem(preset: ConnectorPreset, draft: PresetDraft): string {
-  if (preset.authMode === 'oauth-only') {
+  if (preset.authMode === 'oauth-only' || preset.authMode === 'oauth-client-app') {
     return presetBaseProblem(preset, draft, '')
   }
   if (preset.tokenRequired && !draft.token.trim()) {
@@ -623,7 +748,7 @@ export function presetServerBody(preset: ConnectorPreset, draft: PresetDraft): R
     name,
     url,
     transport: preset.transport,
-    token: preset.authMode === 'oauth-only' ? '' : draft.token,
+    token: preset.authMode === 'oauth-only' || preset.authMode === 'oauth-client-app' ? '' : draft.token,
     headerName: preset.headerName ?? DEFAULT_TOKEN_HEADER
   })
 }

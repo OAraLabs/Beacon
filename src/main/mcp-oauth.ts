@@ -25,6 +25,7 @@ import {
   validateOAuthHttpsUrl,
   writeFailure,
   type McpOAuthConfirmResult,
+  type McpOAuthPrepareOptions,
   type McpOAuthPrepareResult
 } from '@shared/connectors'
 import type { DaemonWriteMethod } from '@shared/ipc'
@@ -100,10 +101,28 @@ export class McpOAuthFlowManager {
 
   /** Phase 1: bind a 127.0.0.1 ephemeral listener, call `/oauth/start`, and return the issuer host
    *  for explicit user confirmation. Never opens the browser and never returns `state` or `authorize_url`. */
-  async prepare(serverName: string): Promise<McpOAuthPrepareResult> {
+  async prepare(serverName: string, options?: McpOAuthPrepareOptions): Promise<McpOAuthPrepareResult> {
     const name = typeof serverName === 'string' ? serverName.trim() : ''
     if (!MCP_SERVER_NAME_RE.test(name)) {
       return { ok: false, kind: 'refused', detail: 'Invalid connector server name.' }
+    }
+    const ctrl = /[\r\n\0-\x1f\x7f]/
+    const clientId = typeof options?.clientId === 'string' ? options.clientId.trim() : ''
+    const clientSecret = typeof options?.clientSecret === 'string' ? options.clientSecret.trim() : ''
+    if (clientId && (clientId.length > 512 || /\s/.test(clientId) || ctrl.test(clientId))) {
+      return { ok: false, kind: 'refused', detail: 'Invalid OAuth Client ID.' }
+    }
+    if (clientSecret && !clientId) {
+      return { ok: false, kind: 'refused', detail: 'An OAuth Client ID is required when a Client Secret is provided.' }
+    }
+    if (clientSecret && (clientSecret.length > 1024 || ctrl.test(clientSecret))) {
+      return { ok: false, kind: 'refused', detail: 'Invalid OAuth Client Secret.' }
+    }
+    const scopes = Array.isArray(options?.scopes)
+      ? options.scopes.map((s) => (typeof s === 'string' ? s.trim() : '')).filter(Boolean)
+      : []
+    if (scopes.length > 64 || scopes.some((s) => s.length > 256 || /\s/.test(s) || ctrl.test(s))) {
+      return { ok: false, kind: 'refused', detail: 'Invalid OAuth scopes.' }
     }
     if (!this.deps.isConnected()) {
       return { ok: false, kind: 'not-connected', detail: 'Beacon is not connected to Prometheus.' }
@@ -156,14 +175,18 @@ export class McpOAuthFlowManager {
 
     const redirectUri = `http://127.0.0.1:${port}${MCP_OAUTH_CALLBACK_PATH}`
     const startPath = `${MCP_SERVERS_PATH}/${encodeURIComponent(name)}/oauth/start`
+    const startBody: Record<string, unknown> = { redirect_uri: redirectUri }
+    if (clientId) startBody.client_id = clientId
+    if (clientSecret) startBody.client_secret = clientSecret
+    if (scopes.length > 0) startBody.scopes = scopes
 
     let rawStart: unknown
     try {
-      rawStart = await this.deps.writeDaemon(startPath, { redirect_uri: redirectUri }, 'POST')
+      rawStart = await this.deps.writeDaemon(startPath, startBody, 'POST')
     } catch (err) {
       closeServer(server)
       const msg = err instanceof Error ? err.message : String(err)
-      const failure = writeFailure(msg)
+      const failure = writeFailure(msg, startBody)
       if (failure.kind === 'main-key') {
         return { ok: false, kind: 'main-key', detail: failure.words }
       }

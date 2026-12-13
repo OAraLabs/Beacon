@@ -333,6 +333,59 @@ async function run(): Promise<void> {
     assert(!res.ok && res.kind === 'timed-out' && mgr.port === null, 'timeout closes listener and returns timed-out', res)
   }
 
+  console.log('[mcp-oauth-smoke] === 3b. pre-registered client_id + client_secret + scopes ===')
+  {
+    const writes: Array<{ path: string; body: unknown; method?: string }> = []
+    const SECRET = 'GOCSPX-super-secret-client-012345'
+    const mgr = new McpOAuthFlowManager({
+      isConnected: () => true,
+      openExternal: async () => undefined,
+      writeDaemon: async (path, body, method) => {
+        writes.push({ path, body, method })
+        return {
+          ok: true,
+          authorize_url: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=cid&state=x',
+          issuer: 'https://accounts.google.com',
+          state: 'g'.repeat(43),
+          expires_in: 600
+        }
+      }
+    })
+    const badOrphan = await mgr.prepare('gmail', { clientSecret: SECRET })
+    assert(!badOrphan.ok && badOrphan.kind === 'refused' && writes.length === 0, 'clientSecret without clientId is refused before any network call')
+    const badCtrl = await mgr.prepare('gmail', { clientId: 'cid-123', clientSecret: 'bad\r\nsecret' })
+    assert(!badCtrl.ok && badCtrl.kind === 'refused' && writes.length === 0, 'control characters in clientSecret are refused before any network call')
+
+    const prep = await mgr.prepare('gmail', {
+      clientId: '123456.apps.googleusercontent.com',
+      clientSecret: SECRET,
+      scopes: ['https://www.googleapis.com/auth/gmail.readonly']
+    })
+    assert(prep.ok && prep.issuerHost === 'accounts.google.com' && !JSON.stringify(prep).includes(SECRET), 'prepare() forwards client credentials, returns issuer host, and never echoes clientSecret')
+    const startBody = writes[0]?.body as Record<string, unknown>
+    assert(
+      startBody?.client_id === '123456.apps.googleusercontent.com' &&
+        startBody?.client_secret === SECRET &&
+        Array.isArray(startBody?.scopes) &&
+        (startBody.scopes as string[])[0] === 'https://www.googleapis.com/auth/gmail.readonly',
+      'POST /oauth/start carries client_id, client_secret, and scopes'
+    )
+    mgr.cancel()
+  }
+
+  {
+    const SECRET = 'GOCSPX-echoed-secret-99887766'
+    const mgr = new McpOAuthFlowManager({
+      isConnected: () => true,
+      openExternal: async () => undefined,
+      writeDaemon: async () => {
+        throw new Error(`HTTP 400: POST /api/mcp/servers/gmail/oauth/start — bad secret ${SECRET}`)
+      }
+    })
+    const prep = await mgr.prepare('gmail', { clientId: 'cid-123', clientSecret: SECRET })
+    assert(!prep.ok && !prep.detail.includes(SECRET), 'client_secret is scrubbed from /oauth/start error messages', prep)
+  }
+
   console.log('[mcp-oauth-smoke] === 4. static security guards ===')
   {
     const mainSrc = readFileSync(join(process.cwd(), 'src/main/mcp-oauth.ts'), 'utf8')
