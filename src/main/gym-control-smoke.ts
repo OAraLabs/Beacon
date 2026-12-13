@@ -175,7 +175,7 @@ function assert(cond: boolean, label: string, detail?: string): void {
   console.log(`[gym-control-smoke] ${cond ? 'PASS' : 'FAIL'}  ${label}${!cond && detail ? `  — ${detail}` : ''}`)
   if (!cond) failures++
 }
-const EXPECTED = 59
+const EXPECTED = 61
 process.on('exit', () => {
   if (process.argv.includes('--serve')) return
   if (checks !== EXPECTED) {
@@ -238,6 +238,26 @@ async function main(): Promise<void> {
     r.owner.v = false
     const res = await r.control.run('promote', 'rehearsal_r5_final_q4')
     assert(res.kind === 'not-owner' && r.fake.seen.length === 0 && r.confirms.length === 0, 'owner only: a device that is not known to be the owner asks nothing, shows nothing, sends nothing')
+    const sDenied = r.control.settings()
+    const aDenied = await r.control.setAddress('')
+    const tDenied = r.control.setToken('')
+    r.owner.v = true
+    const started = await r.control.run('promote', 'rehearsal_r5_final_q4')
+    const seenBeforeDrop = r.fake.seen.length
+    r.owner.v = false
+    const opDenied = await r.control.op()
+    assert(
+      started.kind === 'started' &&
+        sDenied.address === '' &&
+        !sDenied.hasToken &&
+        !aDenied.ok &&
+        !tDenied.ok &&
+        opDenied.kind === 'none' &&
+        r.fake.seen.length === seenBeforeDrop &&
+        r.saved.address !== '' &&
+        r.saved.token !== '',
+      'owner only: settings, setAddress, setToken and op are all gated in main; losing ownership stops op polling with zero network calls and preserves saved settings'
+    )
     r.fake.stop()
   }
   {
@@ -564,6 +584,7 @@ async function main(): Promise<void> {
     const card = src('src/renderer/src/components/GymControlCard.tsx')
     const used = [...new Set(card.match(/\bgymControl\.[a-zA-Z]+/g) ?? [])].sort().join()
     assert(used === 'gymControl.op,gymControl.run,gymControl.setAddress,gymControl.setToken,gymControl.settings' && !/fetch\(|plan_id|plan_hash|planId|planHash|\/v1\//.test(card) && /type="password"/.test(card) && /import \{ GymControlCard \}/.test(src('src/renderer/src/components/GymPanel.tsx')), 'the card only asks (run, op and the settings): it holds no plan, hash or address of the service, and the token field hides what is typed', used)
+    assert(/if \(!owner \|\| !running\) return/.test(card) && /r\.kind === 'unknown'[\s\S]{0,200}status: 'unknown'/.test(card), 'the card gates op polling on owner && running and marks an ambiguous apply outcome unknown so Promote stays disabled')
     assert(!/console\.(log|warn|error|info|debug)/.test(control + ipcSrc + dialogSrc + src('src/shared/gym-control.ts')), 'no control file writes to a log, so none can write the token or a plan to one')
   }
 }

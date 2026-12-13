@@ -51,7 +51,8 @@ export const GYM_CONTROL_COPY = {
   noResolve: 'Beacon couldn’t find that computer. Check the name, and that Tailscale is running on this computer.',
   badToken: 'That doesn’t look like a token: it should be one run of letters, digits and symbols with no spaces.',
   noKeychain: 'Beacon couldn’t reach this computer’s keychain, so the token was not kept.',
-  noAddressYet: 'Save the control service’s address first: a token is kept for the computer it was made for.'
+  noAddressYet: 'Save the control service’s address first: a token is kept for the computer it was made for.',
+  notOwner: 'Only the owner of this Prometheus can change the gym control settings.'
 } as const
 
 export type GymControlAddress = { ok: true; url: string; host: string } | { ok: false; reason: string }

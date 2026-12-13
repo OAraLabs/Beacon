@@ -156,7 +156,7 @@ export function GymControlCard({ s, now }: { s: GymStatus; now: number }) {
   // sit on "running" for good with both buttons off.
   const running = op !== null && op.op.status === 'running'
   useEffect(() => {
-    if (!running) return
+    if (!owner || !running) return
     let gone = false
     let fails = 0
     const poll = (): void => {
@@ -181,7 +181,7 @@ export function GymControlCard({ s, now }: { s: GymStatus; now: number }) {
       gone = true
       clearInterval(id)
     }
-  }, [running])
+  }, [owner, running])
 
   const p: GymPromotion | null = s.promotion
   const view = controlView({ role: role ?? null, configured: settings.address !== '' && settings.hasToken, promotion: p, stale: isStale(s, now), opRunning: running, opUnknown: op !== null && op.op.status === 'unknown', waiting })
@@ -198,6 +198,11 @@ export function GymControlCard({ s, now }: { s: GymStatus; now: number }) {
         tell({ said: runWords(r), op: { action: r.action, op: { status: 'running', step: null, at: Date.now(), outcome: null, beforeMatch: null, realUntouched: null } } })
         const o = await b.gymControl.op()
         if (o.kind === 'shown') tell({ op: { action: o.action, op: o.op } })
+      } else if (r.kind === 'unknown') {
+        tell({
+          said: runWords(r),
+          op: { action: r.action, op: { status: 'unknown', step: null, at: Date.now(), outcome: null, beforeMatch: null, realUntouched: null } }
+        })
       } else tell({ said: runWords(r) })
     } catch {
       tell({ said: 'Beacon couldn’t ask the control service. Nothing was changed.' })

@@ -173,6 +173,7 @@ export class GymControl {
   }
 
   settings(): GymControlSettings {
+    if (!this.deps.isOwner()) return { address: '', hasToken: false }
     return { address: this.deps.address() ?? '', hasToken: this.token() !== null }
   }
 
@@ -191,6 +192,7 @@ export class GymControl {
 
   /** Keep a new address ('' forgets it, and its token with it). The token belongs to the computer it was made for. */
   async setAddress(raw: unknown): Promise<GymControlAddress | { ok: true; url: ''; host: '' }> {
+    if (!this.deps.isOwner()) return { ok: false, reason: GYM_CONTROL_COPY.notOwner }
     if (typeof raw !== 'string' || raw.length > 300) return { ok: false, reason: GYM_CONTROL_COPY.notUrl }
     if (raw.trim() === '') {
       if (this.sealed() !== null && !this.forgetToken()) return { ok: false, reason: GYM_CONTROL_COPY.noKeychain }
@@ -216,6 +218,7 @@ export class GymControl {
   }
 
   setToken(raw: unknown): { ok: true } | { ok: false; reason: string } {
+    if (!this.deps.isOwner()) return { ok: false, reason: GYM_CONTROL_COPY.notOwner }
     const forget = typeof raw === 'string' && raw.trim() === ''
     const token = forget ? null : gymToken(raw)
     if (!forget && token === null) return { ok: false, reason: GYM_CONTROL_COPY.badToken }
@@ -345,6 +348,7 @@ export class GymControl {
 
   /** The operation last started from here, read from the service. Read only. */
   async op(): Promise<GymOpRead> {
+    if (!this.deps.isOwner()) return { kind: 'none' }
     const cur = this.current
     if (!cur) return { kind: 'none' }
     const to = await this.ready()
