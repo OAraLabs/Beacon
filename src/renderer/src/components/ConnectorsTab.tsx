@@ -248,7 +248,7 @@ function ServerCard({
   const needsClientApp = matchedPreset?.authMode === 'oauth-client-app'
 
   const prepareOAuth = async (): Promise<void> => {
-    if (oauthBusy) return
+    if (oauthBusy || oauthPending) return
     if (needsClientApp && !showClientAppForm) {
       setShowClientAppForm(true)
       return
@@ -259,6 +259,8 @@ function ServerCard({
       onNote(s.id, `Paste your OAuth Client ID for ${matchedPreset?.name ?? s.name} before signing in.`)
       return
     }
+    const hadClientSecret = trimmedCsec.length > 0
+    const secretRetryHint = hadClientSecret ? ' Re-enter your Client Secret to retry.' : ''
     setCardClientSecret('')
     onOAuthClaim(ownerKey)
     setOauthBusy('preparing')
@@ -277,7 +279,7 @@ function ServerCard({
         return
       }
       if (!res || !res.ok) {
-        onNote(s.id, res?.detail ?? 'Could not start browser sign-in.')
+        onNote(s.id, `${res?.detail ?? 'Could not start browser sign-in.'}${secretRetryHint}`)
         setOauthBusy(null)
         return
       }
@@ -291,10 +293,10 @@ function ServerCard({
       setOauthBusy(null)
       onNote(
         s.id,
-        writeFailure(
+        `${writeFailure(
           e instanceof Error ? e.message : String(e),
           trimmedCsec ? { client_secret: trimmedCsec } : undefined
-        ).words
+        ).words}${secretRetryHint}`
       )
     }
   }
@@ -357,6 +359,7 @@ function ServerCard({
   const oauthStatus = s.oauth?.status ?? 'none'
   const issuerHost = oauthIssuerHostLabel(s.oauth?.issuer)
   const oauthBusyFlag = oauthBusy !== null
+  const signInDisabled = oauthBusyFlag || !!oauthPending
   return (
     <div style={card} data-testid={`connector-installed-${s.id}`}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -384,8 +387,8 @@ function ServerCard({
           <>
             {isRemote && oauthStatus !== 'connected' ? (
               <button
-                style={oauthStatus === 'expired' ? accentBtn(oauthBusyFlag) : { ...btn(), cursor: oauthBusyFlag ? 'not-allowed' : 'pointer', color: oauthBusyFlag ? 'var(--c-text-faint)' : 'var(--c-text)' }}
-                disabled={oauthBusyFlag}
+                style={oauthStatus === 'expired' ? accentBtn(signInDisabled) : { ...btn(), cursor: signInDisabled ? 'not-allowed' : 'pointer', color: signInDisabled ? 'var(--c-text-faint)' : 'var(--c-text)' }}
+                disabled={signInDisabled}
                 onClick={() => void prepareOAuth()}
               >
                 {oauthBusy === 'preparing' ? 'Preparing…' : oauthStatus === 'expired' ? 'Reconnect' : 'Sign in'}
@@ -475,7 +478,7 @@ function ServerCard({
                 onChange={(e) => setCardClientSecret(e.target.value)}
                 placeholder="GOCSPX-… (for Desktop OAuth clients)"
                 spellCheck={false}
-                autoComplete="off"
+                autoComplete="new-password"
                 aria-label="OAuth Client Secret"
               />
             </label>
@@ -696,6 +699,7 @@ function PresetSetupSheet({
       return
     }
     const name = draft.name.trim()
+    const secretRetryHint = isClientApp && trimmedCsec.length > 0 ? ' Re-enter your Client Secret to retry.' : ''
     clearSecrets()
     onOAuthClaim(ownerKey)
     let addedHere = createdName === name
@@ -709,7 +713,7 @@ function PresetSetupSheet({
         if (!mountedRef.current || closedRef.current) return
         if (r?.error) {
           setOauthStage('idle')
-          setNote(writeFailure(`HTTP 200: POST ${MCP_SERVERS_PATH} — ${r.error}`, body).words)
+          setNote(`${writeFailure(`HTTP 200: POST ${MCP_SERVERS_PATH} — ${r.error}`, body).words}${secretRetryHint}`)
           return
         }
         setCreatedName(name)
@@ -724,7 +728,7 @@ function PresetSetupSheet({
           reload()
           return
         }
-        setNote(f.words)
+        setNote(`${f.words}${secretRetryHint}`)
         return
       }
     }
@@ -969,7 +973,7 @@ function PresetSetupSheet({
                   onChange={(e) => setClientSecret(e.target.value)}
                   placeholder="GOCSPX-… (for Desktop OAuth clients)"
                   spellCheck={false}
-                  autoComplete="off"
+                  autoComplete="new-password"
                   aria-label="Preset OAuth Client Secret"
                 />
               </label>

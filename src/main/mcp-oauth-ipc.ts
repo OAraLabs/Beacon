@@ -16,10 +16,19 @@ export function registerMcpOAuthHandlers(flow: McpOAuthFlowManager): void {
         return { ok: false, kind: 'refused', detail: 'Invalid OAuth sign-in options.' }
       }
       const o = rawOpts as Record<string, unknown>
+      if (o.clientId !== undefined && typeof o.clientId !== 'string') {
+        return { ok: false, kind: 'refused', detail: 'Invalid OAuth Client ID.' }
+      }
+      if (o.clientSecret !== undefined && typeof o.clientSecret !== 'string') {
+        return { ok: false, kind: 'refused', detail: 'Invalid OAuth Client Secret.' }
+      }
+      if (o.scopes !== undefined && (!Array.isArray(o.scopes) || o.scopes.some((s) => typeof s !== 'string'))) {
+        return { ok: false, kind: 'refused', detail: 'Invalid OAuth scopes.' }
+      }
       options = {
-        ...(typeof o.clientId === 'string' ? { clientId: o.clientId } : {}),
-        ...(typeof o.clientSecret === 'string' ? { clientSecret: o.clientSecret } : {}),
-        ...(Array.isArray(o.scopes) ? { scopes: o.scopes.filter((s): s is string => typeof s === 'string') } : {})
+        ...(o.clientId !== undefined ? { clientId: o.clientId } : {}),
+        ...(o.clientSecret !== undefined ? { clientSecret: o.clientSecret } : {}),
+        ...(o.scopes !== undefined ? { scopes: o.scopes as string[] } : {})
       }
     }
     return flow.prepare(serverName, options)

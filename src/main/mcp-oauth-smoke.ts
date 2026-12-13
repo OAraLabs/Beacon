@@ -355,6 +355,16 @@ async function run(): Promise<void> {
     assert(!badOrphan.ok && badOrphan.kind === 'refused' && writes.length === 0, 'clientSecret without clientId is refused before any network call')
     const badCtrl = await mgr.prepare('gmail', { clientId: 'cid-123', clientSecret: 'bad\r\nsecret' })
     assert(!badCtrl.ok && badCtrl.kind === 'refused' && writes.length === 0, 'control characters in clientSecret are refused before any network call')
+    const badTrailCtrl = await mgr.prepare('gmail', { clientId: 'cid-123', clientSecret: `${SECRET}\n` })
+    assert(!badTrailCtrl.ok && badTrailCtrl.kind === 'refused' && writes.length === 0, 'trailing newline control char in clientSecret is refused before trim')
+    const badTypes1 = await mgr.prepare('gmail', { clientId: 123 as unknown as string })
+    const badTypes2 = await mgr.prepare('gmail', { clientId: 'cid-123', clientSecret: 123 as unknown as string })
+    const badTypes3 = await mgr.prepare('gmail', { clientId: 'cid-123', scopes: ['ok', 123 as unknown as string] })
+    const badTypes4 = await mgr.prepare('gmail', { clientId: 'cid-123', scopes: 'not-an-array' as unknown as string[] })
+    assert(
+      !badTypes1.ok && !badTypes2.ok && !badTypes3.ok && !badTypes4.ok && writes.length === 0 && mgr.port === null,
+      'malformed option field types are explicitly refused before binding a listener or contacting Prometheus'
+    )
 
     const prep = await mgr.prepare('gmail', {
       clientId: '123456.apps.googleusercontent.com',

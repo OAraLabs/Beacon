@@ -107,21 +107,40 @@ export class McpOAuthFlowManager {
       return { ok: false, kind: 'refused', detail: 'Invalid connector server name.' }
     }
     const ctrl = /[\r\n\0-\x1f\x7f]/
-    const clientId = typeof options?.clientId === 'string' ? options.clientId.trim() : ''
-    const clientSecret = typeof options?.clientSecret === 'string' ? options.clientSecret.trim() : ''
-    if (clientId && (clientId.length > 512 || /\s/.test(clientId) || ctrl.test(clientId))) {
+    if (options !== undefined && options !== null && (typeof options !== 'object' || Array.isArray(options))) {
+      return { ok: false, kind: 'refused', detail: 'Invalid OAuth sign-in options.' }
+    }
+    if (options?.clientId !== undefined && typeof options.clientId !== 'string') {
+      return { ok: false, kind: 'refused', detail: 'Invalid OAuth Client ID.' }
+    }
+    if (options?.clientSecret !== undefined && typeof options.clientSecret !== 'string') {
+      return { ok: false, kind: 'refused', detail: 'Invalid OAuth Client Secret.' }
+    }
+    if (options?.scopes !== undefined && (!Array.isArray(options.scopes) || options.scopes.some((s) => typeof s !== 'string'))) {
+      return { ok: false, kind: 'refused', detail: 'Invalid OAuth scopes.' }
+    }
+    const rawClientId = options?.clientId ?? ''
+    const rawClientSecret = options?.clientSecret ?? ''
+    if (rawClientId.length > 512 || ctrl.test(rawClientId)) {
+      return { ok: false, kind: 'refused', detail: 'Invalid OAuth Client ID.' }
+    }
+    if (rawClientSecret.length > 1024 || ctrl.test(rawClientSecret)) {
+      return { ok: false, kind: 'refused', detail: 'Invalid OAuth Client Secret.' }
+    }
+    const clientId = rawClientId.trim()
+    const clientSecret = rawClientSecret.trim()
+    if (clientId && /\s/.test(clientId)) {
       return { ok: false, kind: 'refused', detail: 'Invalid OAuth Client ID.' }
     }
     if (clientSecret && !clientId) {
       return { ok: false, kind: 'refused', detail: 'An OAuth Client ID is required when a Client Secret is provided.' }
     }
-    if (clientSecret && (clientSecret.length > 1024 || ctrl.test(clientSecret))) {
-      return { ok: false, kind: 'refused', detail: 'Invalid OAuth Client Secret.' }
+    const rawScopes = options?.scopes ?? []
+    if (rawScopes.length > 64 || rawScopes.some((s) => s.length > 256 || ctrl.test(s))) {
+      return { ok: false, kind: 'refused', detail: 'Invalid OAuth scopes.' }
     }
-    const scopes = Array.isArray(options?.scopes)
-      ? options.scopes.map((s) => (typeof s === 'string' ? s.trim() : '')).filter(Boolean)
-      : []
-    if (scopes.length > 64 || scopes.some((s) => s.length > 256 || /\s/.test(s) || ctrl.test(s))) {
+    const scopes = rawScopes.map((s) => s.trim()).filter(Boolean)
+    if (scopes.some((s) => /\s/.test(s))) {
       return { ok: false, kind: 'refused', detail: 'Invalid OAuth scopes.' }
     }
     if (!this.deps.isConnected()) {
