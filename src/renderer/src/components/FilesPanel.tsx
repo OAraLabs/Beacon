@@ -75,9 +75,17 @@ export function FilesPanel() {
   const { open } = usePreview()
   const [path, setPath] = useState('')
   const [entries, setEntries] = useState<FileEntry[]>([])
+  const [query, setQuery] = useState('')
+  const [copiedPath, setCopiedPath] = useState<string | null>(null)
   const [listErr, setListErr] = useState(false)
   const [authErr, setAuthErr] = useState(false)
   const [opened, setOpened] = useState<string | null>(null)
+
+  const handleCopy = (rel: string): void => {
+    copyText(rel)
+    setCopiedPath(rel)
+    window.setTimeout(() => setCopiedPath((cur) => (cur === rel ? null : cur)), 1800)
+  }
 
   useEffect(() => {
     let alive = true
@@ -101,6 +109,9 @@ export function FilesPanel() {
   }, [path])
 
   const crumbs = breadcrumbs(path)
+  const filtered = query.trim()
+    ? entries.filter((e) => e.name.toLowerCase().includes(query.trim().toLowerCase()))
+    : entries
 
   if (authErr)
     return (
@@ -120,39 +131,63 @@ export function FilesPanel() {
           <span key={c.path} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             {i > 0 ? <span style={{ color: 'var(--c-text-faint)' }}>/</span> : null}
             <button
-              onClick={() => setPath(c.path)}
+              onClick={() => {
+                setPath(c.path)
+                setQuery('')
+              }}
               style={{ background: 'transparent', border: 'none', cursor: 'pointer', font: 'inherit', fontSize: 13, color: i === crumbs.length - 1 ? 'var(--c-text)' : 'var(--c-arc)' }}
             >
               {c.name}
             </button>
           </span>
         ))}
+        <span style={{ flex: 1 }} />
+        <input
+          className="cd-input"
+          style={{ width: 190, padding: '4px 10px', fontSize: 12 }}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Filter files…"
+          aria-label="Filter files in this folder"
+          spellCheck={false}
+        />
       </div>
       <div style={{ flex: 1, overflowY: 'auto' }}>
         {path ? (
-          <button style={rowBtn(false)} onClick={() => setPath(parentFilePath(path))}>
+          <button
+            style={rowBtn(false)}
+            onClick={() => {
+              setPath(parentFilePath(path))
+              setQuery('')
+            }}
+          >
             <span style={{ width: 16 }}>↩</span>
             <span style={{ fontFamily: MONO, fontSize: 13 }}>..</span>
           </button>
         ) : null}
         {listErr ? (
           <div style={{ padding: 14, color: 'var(--c-err)', fontSize: 13 }}>Failed to list (daemon /api/files).</div>
-        ) : entries.length === 0 ? (
+        ) : filtered.length === 0 ? (
           <div style={{ padding: 14, color: 'var(--c-text-dim)', fontSize: 13 }}>
-            {path
-              ? 'Empty folder.'
-              : 'Nothing here yet — this browses the agent’s workspace on the daemon. Ask it to save a file and it shows up here.'}
+            {query.trim()
+              ? `No files match “${query.trim()}” in this folder.`
+              : path
+                ? 'Empty folder.'
+                : 'Nothing here yet — this browses the agent’s workspace on the daemon. Ask it to save a file and it shows up here.'}
           </div>
         ) : (
-          entries.map((e) => {
+          filtered.map((e) => {
             const rel = joinFilePath(path, e.name)
+            const isCopied = copiedPath === rel
             return (
               <div key={e.name} style={rowWrap(e.type === 'file' && opened === rel)}>
                 <button
                   style={rowMain}
                   onClick={() => {
-                    if (e.type === 'dir') setPath(rel)
-                    else {
+                    if (e.type === 'dir') {
+                      setPath(rel)
+                      setQuery('')
+                    } else {
                       setOpened(rel)
                       open({ kind: 'file', path: rel })
                     }
@@ -162,8 +197,13 @@ export function FilesPanel() {
                   <span style={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.name}</span>
                   {e.type === 'file' ? <span style={{ fontSize: 11, color: 'var(--c-text-faint)', flexShrink: 0 }}>{fmtBytes(e.size)}</span> : null}
                 </button>
-                <button style={copyBtn} title={`Copy path: ${rel}`} aria-label={`Copy path: ${rel}`} onClick={() => copyText(rel)}>
-                  <Icon name="copy" size={12} />
+                <button
+                  style={{ ...copyBtn, color: isCopied ? 'var(--c-ok-text)' : 'var(--c-text-faint)' }}
+                  title={`Copy path: ${rel}`}
+                  aria-label={`Copy path: ${rel}`}
+                  onClick={() => handleCopy(rel)}
+                >
+                  {isCopied ? 'Copied ✓' : <Icon name="copy" size={12} />}
                 </button>
               </div>
             )
