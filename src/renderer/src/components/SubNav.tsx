@@ -11,6 +11,17 @@ import { useUiMode } from '../ui-mode-store'
 
 const LABEL = Object.fromEntries(NAV_VIEWS.map((v) => [v.id, v.label])) as Record<ViewId, string>
 
+const SUBNAV_HINT: Partial<Record<ViewId, string>> = {
+  files: 'Browse files in the daemon workspace',
+  artifacts: 'Interactive offline mini-apps, reports, and files Prometheus created',
+  board: 'Shared kanban you and Prometheus work together — dispatch stories to chat',
+  documents: 'Editable markdown notes, plans, and specs on disk',
+  wiki: 'Compiled agent knowledge base and durable memory',
+  checkpoints: 'Inspect per-turn file diffs and restore any change with one click',
+  skills: 'Show Prometheus a workflow once — turn recordings into reusable skills',
+  integrations: 'Connected services, voice health, and MCP connectors'
+}
+
 export function SubNav({
   view,
   onSelect,
@@ -24,9 +35,13 @@ export function SubNav({
   // The pills are the mode's (@shared/ui-mode): everyday mode's Workspace has four, not eight.
   const group = subNavForView(view, navTreeFor(useUiMode()))
   if (!group) return null
+  const hint = SUBNAV_HINT[view]
   return (
     <header className="subnav" data-testid="subnav">
-      <h1 className="subnav-title">{group.label}</h1>
+      <div className="subnav-top">
+        <h1 className="subnav-title">{group.label}</h1>
+        {hint ? <span className="subnav-hint">{hint}</span> : null}
+      </div>
       <nav className="subnav-pills" aria-label={`${group.label} sections`}>
         {group.children.map((id) => {
           const active = id === view

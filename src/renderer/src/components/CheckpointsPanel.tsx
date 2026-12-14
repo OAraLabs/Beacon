@@ -50,9 +50,6 @@ import { InlineConfirm } from './InlineDialogs'
 
 const MONO = 'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)'
 const panel: CSSProperties = { flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }
-const head: CSSProperties = { padding: '10px 16px', borderBottom: '1px solid var(--c-line)', background: 'var(--c-raise)', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }
-const title: CSSProperties = { fontSize: 15, fontWeight: 600, color: 'var(--c-text)' }
-const sub: CSSProperties = { fontSize: 12, color: 'var(--c-text-dim)', fontFamily: MONO, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '50%' }
 const rowWrap = (active: boolean): CSSProperties => ({
   display: 'flex',
   flexDirection: 'column',
@@ -490,16 +487,24 @@ export function CheckpointsPanel({ sessions, active }: { sessions: SessionSummar
   }, [active, workspace])
 
   const header = (
-    <div style={head}>
-      <span style={title}>Checkpoints</span>
-      <span style={sub} title={active}>
-        {session?.title || active || 'no session selected'}
-      </span>
-      {rows.length > 0 ? <span style={{ fontSize: 12, color: 'var(--c-text-faint)' }}>{rows.length}</span> : null}
-      <span style={{ flex: 1 }} />
-      <button style={btn(!active)} disabled={!active} onClick={() => setNonce((n) => n + 1)}>
-        Refresh
-      </button>
+    <div style={{ padding: '14px 18px 0', flexShrink: 0 }}>
+      <div className="cd-hero">
+        <div className="cd-hero-copy">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' }}>
+            <h2 className="cd-hero-title">File Checkpoints &amp; Folder Scope</h2>
+            <span className="cd-pill" title={active}>{session?.title || active || 'No chat selected'}</span>
+            {rows.length > 0 ? <span className="cd-pill cd-pill-arc">{rows.length} turn{rows.length === 1 ? '' : 's'}</span> : null}
+          </div>
+          <p className="cd-hero-sub">
+            Every file Prometheus edits in this chat is snapshotted first. Inspect unified diffs before rolling any turn back.
+          </p>
+        </div>
+        <div className="cd-hero-actions">
+          <button type="button" className="cd-btn cd-btn-sm" disabled={!active} onClick={() => setNonce((n) => n + 1)}>
+            ↻ Refresh
+          </button>
+        </div>
+      </div>
     </div>
   )
 
@@ -529,21 +534,38 @@ export function CheckpointsPanel({ sessions, active }: { sessions: SessionSummar
   return (
     <div style={panel}>
       {header}
-      <div style={{ padding: '8px 16px', fontSize: 12, color: 'var(--c-text-dim)', fontFamily: MONO, borderBottom: '1px solid var(--c-line)', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={wsPath ?? undefined}>
-          {workspace === undefined ? 'workspace: …' : wsPath ? `workspace: ${wsPath}` : workspace === null ? 'workspace: unknown (daemon predates /workspace)' : 'workspace: none bound — checkpoints are not taken for this session'}
+      <div style={{ padding: '10px 18px 10px', borderBottom: '1px solid var(--c-line)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <span className="cd-eyebrow">Folder Scope</span>
+        <span
+          className={wsPath ? 'cd-pill cd-pill-ok' : 'cd-pill'}
+          style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}
+          title={wsPath ?? undefined}
+        >
+          {workspace === undefined
+            ? 'Checking folder…'
+            : wsPath
+              ? `✓ Scoped to ${wsPath}`
+              : workspace === null
+                ? 'Folder scope unavailable on this daemon'
+                : 'No folder scoped — checkpoints pause until a folder is bound'}
         </span>
+        <span style={{ flex: 1 }} />
         {canBind && wsMode === 'idle' ? (
-          <>
-            <button style={btn(wsBusy)} disabled={wsBusy} onClick={openPicker}>
-              {wsPath ? 'Change…' : 'Bind…'}
+          <div className="cd-pills">
+            <button type="button" className="cd-btn cd-btn-sm" disabled={wsBusy} onClick={openPicker}>
+              {wsPath ? 'Change Folder…' : 'Bind Folder…'}
             </button>
             {wsPath ? (
-              <button style={btn(wsBusy)} disabled={wsBusy} onClick={() => { setWsErr(null); setWsOutcome(null); setWsMode('clearing') }}>
-                Clear…
+              <button
+                type="button"
+                className="cd-btn cd-btn-sm"
+                disabled={wsBusy}
+                onClick={() => { setWsErr(null); setWsOutcome(null); setWsMode('clearing') }}
+              >
+                Reset to Default
               </button>
             ) : null}
-          </>
+          </div>
         ) : null}
       </div>
       {wsOutcome ? (
@@ -569,19 +591,18 @@ export function CheckpointsPanel({ sessions, active }: { sessions: SessionSummar
       ) : null}
       {wsMode === 'picking' ? (
         <div style={pickerBox}>
-          <div style={{ fontSize: 13, color: 'var(--c-text)', fontWeight: 600 }}>Bind a workspace to this conversation</div>
+          <div style={{ fontSize: 13.5, color: 'var(--c-text)', fontWeight: 600 }}>Choose Folder Scope for This Chat</div>
           <div style={{ fontSize: 12, color: 'var(--c-text-dim)', lineHeight: 1.45 }}>
-            Binding does not add a directory — it REPLACES this conversation’s write boundary with the one
-            you pick.{' '}
+            Binding replaces this chat&apos;s write boundary with the folder you pick — Prometheus can only edit files inside it.{' '}
             {wsPath
-              ? `Right now that boundary is ${wsPath}.`
+              ? `Currently scoped to ${wsPath}.`
               : roots?.length
-                ? `Right now it follows the daemon’s ${roots.length} configured root${roots.length === 1 ? '' : 's'}.`
-                : 'The daemon did not report its configured roots.'}
+                ? `Currently follows the ${roots.length} default allowed folder${roots.length === 1 ? '' : 's'}.`
+                : 'Default allowed folders were not reported by the daemon.'}
           </div>
           {candidates.length === 0 ? (
             <div style={{ fontSize: 12, color: 'var(--c-text-faint)' }}>
-              The daemon offered no candidates — type an absolute path below.
+              No preset folders offered — enter a full folder path below.
             </div>
           ) : (
             candidates.map((c) => (
@@ -592,7 +613,7 @@ export function CheckpointsPanel({ sessions, active }: { sessions: SessionSummar
                 title={c.path}
               >
                 <span style={{ fontSize: 12, fontFamily: MONO, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.path}</span>
-                <span style={{ fontSize: 11, color: 'var(--c-text-faint)', fontFamily: MONO, flexShrink: 0 }}>{c.kind === 'cwd' ? 'daemon cwd' : 'gate root'}</span>
+                <span style={{ fontSize: 11, color: 'var(--c-text-faint)', fontFamily: MONO, flexShrink: 0 }}>{c.kind === 'cwd' ? 'current folder' : 'allowed root'}</span>
                 <span style={effectBadge(boundaryEffect(c.path, baseline))}>
                   {boundaryEffect(c.path, baseline) === 'widens' ? '▲ ' : ''}{boundaryEffectLabel(boundaryEffect(c.path, baseline))}
                 </span>

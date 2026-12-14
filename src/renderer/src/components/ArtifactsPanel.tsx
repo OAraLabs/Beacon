@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ArtifactEntry } from '@shared/ipc'
 import {
   filterArtifacts,
@@ -15,49 +15,48 @@ import { ARTIFACT_STARTER_APPS } from '@shared/artifact-runtime'
 import { usePreview } from '../preview-store'
 import { Icon } from './Icon'
 
-// Artifacts — the agent's OUTBOX as a first-class surface (roadmap item 4).
-//
-// Nested under Workspace in the rail rather than promoted to a top-level entry: it earns a view
-// because artifacts have a different producer, lifecycle and trust story than workspace Files —
-// the same boundary the vault draws between raw/ and wiki/ — but it does not earn one of the
-// dozen slots people scan first.
-//
-// Before this, artifacts existed in the app only as download chips under a reply, and only when
-// the reply happened to name the file. Everything else the agent produced was unreachable without
-// asking it in chat.
+// Artifacts (Codex Gallery + List View) — the agent's outbox as a first-class surface.
+// Card gallery by default so interactive mini-apps stand out; 1-click List toggle for scanning
+// large artifact collections cleanly.
 
-const panel: CSSProperties = { flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }
-const head: CSSProperties = {
-  padding: '10px 16px',
-  borderBottom: '1px solid var(--c-line)',
-  display: 'flex',
-  alignItems: 'center',
-  gap: 14,
-  flexShrink: 0
-}
-const input: CSSProperties = {
-  marginLeft: 'auto',
-  padding: '4px 9px',
-  fontSize: 12,
-  background: 'var(--c-inset)',
-  border: '1px solid var(--c-line)',
-  borderRadius: 6,
-  color: 'var(--c-text)',
-  outline: 'none',
-  minWidth: 160
-}
-const note: CSSProperties = { padding: '48px 16px', textAlign: 'center', color: 'var(--c-text-dim)', fontSize: 13 }
+type ArtifactCategory = 'all' | 'apps' | 'docs' | 'media'
+type ViewMode = 'cards' | 'list'
 
-// One glyph for every artifact, deliberately: the icon set has no image or binary mark, and a
-// three-entry map with three identical values reads as differentiation that is not happening.
-const ROW_ICON = 'document' as const
+const VIEW_MODE_KEY = 'beacon:artifacts:viewMode'
+
+function loadInitialViewMode(): ViewMode {
+  try {
+    return window.localStorage.getItem(VIEW_MODE_KEY) === 'list' ? 'list' : 'cards'
+  } catch {
+    return 'cards'
+  }
+}
+
+function artifactCategory(a: ArtifactEntry): Exclude<ArtifactCategory, 'all'> {
+  const rk = renderKindFor(a.mime, a.name)
+  if (rk === 'html') return 'apps'
+  const pk = previewKindFor(a.mime, a.name)
+  if (pk === 'image' || rk === 'svg' || /^audio\/|^video\//i.test(a.mime || '')) return 'media'
+  return 'docs'
+}
 
 export function ArtifactsPanel({ onBuildArtifact }: { onBuildArtifact?: (prompt: string) => void } = {}) {
   const [items, setItems] = useState<ArtifactEntry[] | null>(null)
   const [filter, setFilter] = useState('')
+  const [category, setCategory] = useState<ArtifactCategory>('all')
+  const [viewMode, setViewMode] = useState<ViewMode>(loadInitialViewMode)
   const [busy, setBusy] = useState<string | null>(null)
   const [rowNote, setRowNote] = useState<Record<string, string>>({})
   const preview = usePreview()
+
+  const changeViewMode = (mode: ViewMode): void => {
+    setViewMode(mode)
+    try {
+      window.localStorage.setItem(VIEW_MODE_KEY, mode)
+    } catch {
+      // ignore storage refusal
+    }
+  }
 
   const load = useCallback(() => {
     const b = window.beacon
@@ -65,18 +64,32 @@ export function ArtifactsPanel({ onBuildArtifact }: { onBuildArtifact?: (prompt:
     void b.artifacts
       .list()
       .then((rows) => setItems(Array.isArray(rows) ? rows : []))
-      // An older daemon has no /api/artifacts; main already degrades that to [], so an empty list
-      // here means "nothing to show", not "something broke".
       .catch(() => setItems([]))
   }, [])
 
   useEffect(() => load(), [load])
 
-  const rows = useMemo(() => sortArtifacts(filterArtifacts(items ?? [], filter)), [items, filter])
+  const counts = useMemo(() => {
+    const list = items ?? []
+    let apps = 0
+    let docs = 0
+    let media = 0
+    for (const a of list) {
+      const c = artifactCategory(a)
+      if (c === 'apps') apps++
+      else if (c === 'media') media++
+      else docs++
+    }
+    return { all: list.length, apps, docs, media }
+  }, [items])
+
+  const rows = useMemo(() => {
+    const sorted = sortArtifacts(filterArtifacts(items ?? [], filter))
+    if (category === 'all') return sorted
+    return sorted.filter((a) => artifactCategory(a) === category)
+  }, [items, filter, category])
 
   const open = (a: ArtifactEntry): void => {
-    // A pdf skips the peek read entirely — its preview IS the render (Chromium's viewer, full
-    // bytes over beacon-artifact://), and the 512 KB text peek has nothing to say about it.
     if (renderKindFor(a.mime, a.name) === 'pdf') {
       preview.open(renderTargetFor(a, 'pdf'))
       return
@@ -90,14 +103,10 @@ export function ArtifactsPanel({ onBuildArtifact }: { onBuildArtifact?: (prompt:
         if (!p) return
         const notice = previewNotice(p, a.name)
         const rk = renderKindFor(a.mime, a.name)
-        // html/svg open RENDERED (with a Source toggle). The read is still what gates it — a
-        // failed or refused read falls through to the same refusal surfaces as everything else.
         if (rk && p.kind === 'text') preview.open(renderTargetFor(a, rk, { text: p.text, truncated: p.truncated }))
         else if (p.kind === 'text') preview.open({ kind: 'text', title: notice, body: p.text })
         else if (p.kind === 'image') preview.open({ kind: 'image', dataUrl: p.dataUrl, title: a.name })
         else {
-          // Refusals are shown in BOTH places: in the pane where the content was expected, and on
-          // the row that was clicked. A pane that simply fails to open reads as a dead button.
           preview.open({ kind: 'text', title: a.name, body: notice })
           setRowNote((n) => ({ ...n, [a.id]: notice }))
         }
@@ -117,171 +126,222 @@ export function ArtifactsPanel({ onBuildArtifact }: { onBuildArtifact?: (prompt:
   }
 
   return (
-    <div style={panel}>
-      <div style={head}>
-                <span style={{ fontSize: 11, color: 'var(--c-text-dim)' }}>
-          {items === null ? 'loading…' : `${items.length} from the agent's outbox`}
-        </span>
-        <input
-          style={input}
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder="Filter artifacts…"
-          aria-label="Filter artifacts"
-          spellCheck={false}
-        />
-        <button
-          onClick={load}
-          title="Refresh"
-          aria-label="Refresh artifacts"
-          style={{ background: 'transparent', border: 'none', color: 'var(--c-text-dim)', cursor: 'pointer', display: 'inline-flex' }}
-        >
-          <Icon name="refresh" size={14} />
-        </button>
-      </div>
-
-      {onBuildArtifact ? (
-        <div
-          style={{
-            padding: '8px 16px',
-            borderBottom: '1px solid var(--c-line)',
-            background: 'var(--c-raise)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            flexWrap: 'wrap',
-            flexShrink: 0
-          }}
-        >
-          <span style={{ fontSize: 11, color: 'var(--c-text-dim)', marginRight: 2 }}>Build mini-app:</span>
-          {ARTIFACT_STARTER_APPS.map((app) => (
-            <button
-              key={app.id}
-              type="button"
-              onClick={() => onBuildArtifact(app.prompt)}
-              style={{
-                font: 'inherit',
-                fontSize: 11,
-                padding: '3px 9px',
-                borderRadius: 6,
-                border: '1px solid var(--c-line)',
-                background: 'var(--c-inset)',
-                color: 'var(--c-text)',
-                cursor: 'pointer'
-              }}
-              title={app.prompt}
-            >
-              + {app.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
-
-      <div style={{ flex: 1, overflowY: 'auto' }}>
-        {items === null ? (
-          <div style={note}>Loading…</div>
-        ) : rows.length === 0 ? (
-          <div style={note}>
-            {items.length === 0
-              ? 'No artifacts yet — files and interactive mini-apps the agent produces land here.'
-              : `Nothing matches “${filter.trim()}”.`}
-          </div>
-        ) : (
-          rows.map((a) => {
-            const kind = previewKindFor(a.mime, a.name)
-            const rk = renderKindFor(a.mime, a.name)
-            const when = fmtArtifactTime(a.mtime)
-            return (
-              <div key={a.id} style={{ borderBottom: '1px solid var(--c-line)' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 16px' }}>
-                  <span style={{ display: 'inline-flex', color: 'var(--c-text-faint)', flexShrink: 0 }} aria-hidden>
-                    <Icon name={ROW_ICON} size={14} />
-                  </span>
-                  <button
-                    onClick={() => open(a)}
-                    disabled={busy === a.id}
-                    title={kind === 'binary' ? `${a.name} — no inline preview for this type` : `Preview ${a.name}`}
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      textAlign: 'left',
-                      background: 'transparent',
-                      border: 'none',
-                      color: busy === a.id ? 'var(--c-text-faint)' : 'var(--c-text)',
-                      cursor: busy === a.id ? 'not-allowed' : 'pointer',
-                      font: 'inherit',
-                      fontSize: 13,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap'
-                    }}
-                  >
-                    {a.name}
-                  </button>
-                  {rk === 'html' ? (
-                    <span
-                      style={{
-                        fontSize: 10,
-                        padding: '1px 6px',
-                        borderRadius: 4,
-                        background: 'var(--c-inset)',
-                        color: 'var(--c-text-dim)',
-                        flexShrink: 0
-                      }}
+    <div className="cd-shell">
+      <div className="cd-scroll">
+        <div className="cd-max">
+          {/* Codex Hero */}
+          <div className="cd-hero">
+            <div className="cd-hero-copy">
+              <h2 className="cd-hero-title">Agent Artifacts &amp; Mini-Apps</h2>
+              <p className="cd-hero-sub">
+                Open interactive offline HTML apps right inside Beacon, preview generated reports, or save files to Downloads.
+              </p>
+            </div>
+            <div className="cd-hero-actions">
+              {onBuildArtifact ? (
+                <div className="cd-chips">
+                  {ARTIFACT_STARTER_APPS.map((app, i) => (
+                    <button
+                      key={app.id}
+                      type="button"
+                      className={i === 0 ? 'cd-btn cd-btn-primary cd-btn-sm' : 'cd-btn cd-btn-sm'}
+                      onClick={() => onBuildArtifact(app.prompt)}
+                      title={app.prompt}
                     >
-                      App
-                    </span>
-                  ) : null}
-                  <span
-                    title={a.mime || 'unknown type'}
-                    style={{
-                      fontSize: 11,
-                      color: 'var(--c-text-faint)',
-                      // NOT flexShrink: 0 — the live docx mime is 71 characters and an
-                      // unshrinkable column pushes size, time and Save off the row.
-                      minWidth: 0,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                      maxWidth: 90,
-                      textAlign: 'right'
-                    }}
-                  >
-                    {shortType(a.mime, a.name)}
-                  </span>
-                  <span style={{ fontSize: 11, color: 'var(--c-text-dim)', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
-                    {fmtSize(a.size)}
-                  </span>
-                  {when ? (
-                    <span style={{ fontSize: 11, color: 'var(--c-text-faint)', flexShrink: 0, minWidth: 56, textAlign: 'right' }}>{when}</span>
-                  ) : null}
-                  <button
-                    onClick={() => download(a)}
-                    title={`Download ${a.name}`}
-                    aria-label={`Download ${a.name}`}
-                    style={{
-                      background: 'transparent',
-                      border: '1px solid var(--c-line)',
-                      borderRadius: 6,
-                      color: 'var(--c-text-dim)',
-                      cursor: 'pointer',
-                      fontSize: 11,
-                      padding: '2px 8px',
-                      flexShrink: 0
-                    }}
-                  >
-                    Save
-                  </button>
+                      + {app.label}
+                    </button>
+                  ))}
                 </div>
-                {rowNote[a.id] ? (
-                  <div style={{ padding: '0 16px 8px 40px', fontSize: 11, color: 'var(--c-text-dim)' }} role="status">
-                    {rowNote[a.id]}
-                  </div>
-                ) : null}
+              ) : null}
+            </div>
+          </div>
+
+          {/* Filter + Cards/List Toggle Toolbar */}
+          <div className="ws-toolbar">
+            <div className="cd-chips" role="tablist" aria-label="Filter by artifact type">
+              {(
+                [
+                  { id: 'all', label: `All (${counts.all})` },
+                  { id: 'apps', label: `Interactive Apps (${counts.apps})` },
+                  { id: 'docs', label: `Reports & Docs (${counts.docs})` },
+                  { id: 'media', label: `Media (${counts.media})` }
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={category === tab.id}
+                  className={`cd-chip${category === tab.id ? ' is-sel' : ''}`}
+                  onClick={() => setCategory(tab.id)}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <input
+                className="cd-input"
+                style={{ width: 200, padding: '5px 10px', fontSize: 12 }}
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Filter artifacts…"
+                aria-label="Filter artifacts"
+                spellCheck={false}
+              />
+              <div className="cd-seg" role="group" aria-label="View layout">
+                <button
+                  type="button"
+                  className={`cd-seg-btn${viewMode === 'cards' ? ' is-active' : ''}`}
+                  aria-pressed={viewMode === 'cards'}
+                  onClick={() => changeViewMode('cards')}
+                  title="Card gallery view"
+                >
+                  Cards
+                </button>
+                <button
+                  type="button"
+                  className={`cd-seg-btn${viewMode === 'list' ? ' is-active' : ''}`}
+                  aria-pressed={viewMode === 'list'}
+                  onClick={() => changeViewMode('list')}
+                  title="Compact line-item list view"
+                >
+                  List
+                </button>
               </div>
-            )
-          })
-        )}
+              <button type="button" className="cd-btn cd-btn-sm" onClick={load} title="Refresh artifacts" aria-label="Refresh artifacts">
+                <Icon name="refresh" size={13} />
+              </button>
+            </div>
+          </div>
+
+          {/* Content: Empty / Cards / Compact List */}
+          {items === null ? (
+            <div className="cd-card"><span className="cd-hint">Loading artifacts…</span></div>
+          ) : rows.length === 0 ? (
+            <div className="cd-card cd-card-subtle" style={{ alignItems: 'center', textAlign: 'center', padding: '32px 20px' }}>
+              <strong style={{ fontSize: 14, color: 'var(--ink)' }}>
+                {items.length === 0 ? 'No artifacts yet' : 'No matching artifacts'}
+              </strong>
+              <p className="cd-hero-sub" style={{ maxWidth: 440 }}>
+                {items.length === 0
+                  ? 'Interactive offline mini-apps, reports, CSVs, and files Prometheus creates land here automatically.'
+                  : filter.trim()
+                    ? `Nothing matches “${filter.trim()}” in this category.`
+                    : 'No artifacts in this category yet.'}
+              </p>
+            </div>
+          ) : viewMode === 'cards' ? (
+            <div className="ws-grid">
+              {rows.map((a) => {
+                const kind = previewKindFor(a.mime, a.name)
+                const rk = renderKindFor(a.mime, a.name)
+                const isApp = rk === 'html'
+                const when = fmtArtifactTime(a.mtime)
+                return (
+                  <div key={a.id} className={`ws-card${isApp ? ' ws-card-featured' : ''}`}>
+                    <div className="cd-card-head">
+                      <span className={isApp ? 'cd-pill cd-pill-arc' : 'cd-pill'}>
+                        {isApp ? '✦ Interactive App' : shortType(a.mime, a.name)}
+                      </span>
+                      <span className="cd-hint cd-mono" style={{ fontSize: 10.5 }}>
+                        {fmtSize(a.size)}{when ? ` · ${when}` : ''}
+                      </span>
+                    </div>
+                    <div className="ws-card-title" title={a.name}>{a.name}</div>
+                    {rowNote[a.id] ? (
+                      <div className="cd-hint" role="status">{rowNote[a.id]}</div>
+                    ) : null}
+                    <div className="cd-pills" style={{ marginTop: 'auto', paddingTop: 2 }}>
+                      <button
+                        type="button"
+                        className={`cd-btn cd-btn-sm${isApp ? ' cd-btn-primary' : ''}`}
+                        disabled={busy === a.id}
+                        onClick={() => open(a)}
+                        title={kind === 'binary' ? `${a.name} — no inline preview for this type` : `Preview ${a.name}`}
+                      >
+                        {busy === a.id ? 'Opening…' : isApp ? 'Open App' : 'Preview'}
+                      </button>
+                      <button
+                        type="button"
+                        className="cd-btn cd-btn-sm"
+                        onClick={() => download(a)}
+                        title={`Download ${a.name}`}
+                        aria-label={`Download ${a.name}`}
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          ) : (
+            <div className="ws-list">
+              {rows.map((a) => {
+                const kind = previewKindFor(a.mime, a.name)
+                const rk = renderKindFor(a.mime, a.name)
+                const isApp = rk === 'html'
+                const when = fmtArtifactTime(a.mtime)
+                return (
+                  <div key={a.id} style={{ borderBottom: '1px solid var(--line)' }}>
+                    <div className="ws-list-row">
+                      <span style={{ display: 'inline-flex', color: 'var(--c-text-faint)', flexShrink: 0 }} aria-hidden>
+                        <Icon name="document" size={14} />
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => open(a)}
+                        disabled={busy === a.id}
+                        title={kind === 'binary' ? `${a.name} — no inline preview for this type` : `Preview ${a.name}`}
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          textAlign: 'left',
+                          background: 'transparent',
+                          border: 'none',
+                          color: busy === a.id ? 'var(--c-text-faint)' : 'var(--c-text)',
+                          cursor: busy === a.id ? 'not-allowed' : 'pointer',
+                          font: 'inherit',
+                          fontSize: 13,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap'
+                        }}
+                      >
+                        {a.name}
+                      </button>
+                      {isApp ? <span className="cd-pill cd-pill-arc" style={{ fontSize: 9.5, padding: '1px 7px' }}>App</span> : null}
+                      <span className="cd-hint cd-mono" style={{ maxWidth: 96, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'right' }} title={a.mime || 'unknown type'}>
+                        {shortType(a.mime, a.name)}
+                      </span>
+                      <span className="cd-hint cd-mono" style={{ fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
+                        {fmtSize(a.size)}
+                      </span>
+                      {when ? <span className="cd-hint cd-mono" style={{ flexShrink: 0, minWidth: 54, textAlign: 'right' }}>{when}</span> : null}
+                      <button
+                        type="button"
+                        className="cd-btn cd-btn-sm"
+                        style={{ padding: '2px 9px', fontSize: 11 }}
+                        onClick={() => download(a)}
+                        title={`Download ${a.name}`}
+                        aria-label={`Download ${a.name}`}
+                      >
+                        Save
+                      </button>
+                    </div>
+                    {rowNote[a.id] ? (
+                      <div style={{ padding: '0 14px 8px 38px', fontSize: 11, color: 'var(--c-text-dim)' }} role="status">
+                        {rowNote[a.id]}
+                      </div>
+                    ) : null}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   )

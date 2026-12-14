@@ -1,57 +1,23 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { asList, isAuthError, mergeSkillPins, type SkillDTO, type SkillDraftDTO, type SkillListDTO } from '@shared/daemon-api'
 import { buildSkillRunGoal } from '@shared/lasso'
 import { formatRecordElapsed, idleSkillRecordState, type SkillRecordState } from '@shared/skill-record'
 import { usePreview } from '../preview-store'
 import { NotAuthorized } from './NotAuthorized'
 
-// Skills view (Gap 4): the GEPA skill-draft review loop, formerly Telegram-only. Polls the daemon's
-// pending drafts (GET /api/learning/skill-drafts), shows the proposed SKILL.md, and resolves it
-// binary (accept / reject) over the same REST paths the Telegram reviewer uses. Polling matches the
-// approvals pattern (REST-poll, no WS push).
+// Skills view (Codex SkillForge Stage) — record a workflow once, import walkthrough videos or URLs,
+// review proposed skill drafts (accept/reject), and manage installed + pinned skills.
 
-const panel: CSSProperties = { flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }
-const head: CSSProperties = { padding: '10px 16px', borderBottom: '1px solid var(--c-line)', background: 'var(--c-raise)', flexShrink: 0 }
-const body: CSSProperties = { flex: 1, overflowY: 'auto', padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }
-const card: CSSProperties = { background: 'var(--c-base)', border: '1px solid var(--c-line)', borderRadius: 10, overflow: 'hidden', flexShrink: 0 }
-const cardHead: CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderBottom: '1px solid var(--c-line)', background: 'var(--c-raise)' }
-const cardBody: CSSProperties = { padding: '10px 14px' }
-// Disabled is a visible state (see DevicesPanel btn): the flag drives prop + style together.
-const btn = (c: string, disabled = false): CSSProperties => ({
-  padding: '5px 12px',
-  fontSize: 12,
-  fontWeight: 600,
-  background: 'transparent',
-  border: `1px solid ${disabled ? 'var(--c-line)' : c}`,
-  borderRadius: 6,
-  color: disabled ? 'var(--c-text-faint)' : c,
-  cursor: disabled ? 'not-allowed' : 'pointer',
-  font: 'inherit'
-})
-const empty: CSSProperties = { padding: 40, textAlign: 'center', color: 'var(--c-text-dim)', fontSize: 13, lineHeight: 1.6 }
-const primaryBtn = (disabled = false): CSSProperties => ({
-  padding: '5px 12px',
-  fontSize: 12,
-  fontWeight: 600,
-  background: disabled ? 'var(--c-inset)' : 'var(--sang)',
-  border: `1px solid ${disabled ? 'var(--c-line)' : 'var(--sang)'}`,
-  borderRadius: 6,
-  color: disabled ? 'var(--c-text-faint)' : 'var(--on-sang)',
-  cursor: disabled ? 'not-allowed' : 'pointer',
-  font: 'inherit',
-  whiteSpace: 'nowrap'
-})
-const urlInputStyle = (disabled = false): CSSProperties => ({
-  flex: 1,
-  minWidth: 180,
-  padding: '5px 10px',
-  fontSize: 12,
-  borderRadius: 6,
-  border: '1px solid var(--c-line)',
-  background: 'var(--c-inset)',
-  color: disabled ? 'var(--c-text-faint)' : 'var(--c-text)',
-  font: 'inherit'
-})
+type ViewMode = 'cards' | 'list'
+const SKILLS_VIEW_KEY = 'beacon:skills:viewMode'
+
+function loadInitialViewMode(): ViewMode {
+  try {
+    return window.localStorage.getItem(SKILLS_VIEW_KEY) === 'list' ? 'list' : 'cards'
+  } catch {
+    return 'cards'
+  }
+}
 
 function age(iso?: string): string {
   const t = iso ? Date.parse(iso) : NaN
@@ -70,7 +36,6 @@ function DraftCard({ draft, onResolved }: { draft: SkillDraftDTO; onResolved?: (
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // Lazy-fetch the draft body on first expand — the list endpoint ships sidecars only.
   const toggle = async (): Promise<void> => {
     const b = window.beacon
     if (!b) return
@@ -92,84 +57,67 @@ function DraftCard({ draft, onResolved }: { draft: SkillDraftDTO; onResolved?: (
     setBusy(true)
     setError(null)
     try {
-      // Beacon redline: an edited draft is accepted as-edited (the daemon persists the edit).
       const body = action === 'accept' && edited !== null && edited !== content ? { content: edited } : undefined
       await b.daemon.write(`/api/learning/skill-drafts/${encodeURIComponent(draft.draft_id)}/${action}`, body, 'POST')
       onResolved?.(action)
-      // Refresh immediately (and the 5s poll reconciles); an accept rejected (422) throws,
-      // leaving the draft in place with the reason surfaced inline.
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      setError(msg.includes('422') ? 'Daemon rejected the content (missing/invalid frontmatter name:) — edit the draft file and retry.' : msg)
+      setError(msg.includes('422') ? 'Daemon rejected the content (missing/invalid frontmatter name:) — edit the draft and retry.' : msg)
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <div style={card}>
-      <div style={cardHead}>
-        <span style={{ fontSize: 14 }}>🧠</span>
+    <div className="cd-card cd-card-hero">
+      <div className="cd-card-head">
         <div style={{ minWidth: 0, flex: 1 }}>
-          <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-text)' }}>{draft.title ?? draft.name ?? draft.draft_id}</div>
-          <div style={{ fontSize: 11, color: 'var(--c-text-dim)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {draft.description || 'no description'}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <strong className="cd-mono" style={{ fontSize: 13.5, color: 'var(--ink)' }}>
+              {draft.title ?? draft.name ?? draft.draft_id}
+            </strong>
+            <span className="cd-pill cd-pill-warn">Proposed Draft</span>
+          </div>
+          <div className="cd-hint" style={{ marginTop: 3 }}>
+            {draft.description || 'No description provided'}
           </div>
         </div>
-        <span style={{ fontSize: 11, color: 'var(--c-text-faint)', flexShrink: 0 }}>
-          {draft.source ?? '?'} · {age(draft.created_at)}
-        </span>
-        <span style={{ fontSize: 11, color: 'var(--c-text-faint)', flexShrink: 0 }}>
-          {draft.step_count ?? 0} steps{typeof draft.parameter_count === 'number' ? ` · ${draft.parameter_count} params` : ''}
-        </span>
+        <div className="cd-pills">
+          <span className="cd-pill">{draft.source ?? 'recording'} · {age(draft.created_at)}</span>
+          <span className="cd-pill">
+            {draft.step_count ?? 0} steps{typeof draft.parameter_count === 'number' ? ` · ${draft.parameter_count} params` : ''}
+          </span>
+        </div>
       </div>
-      <div style={cardBody}>
-        <button
-          style={{ ...btn('var(--c-text-dim)'), marginBottom: open ? 8 : 0, fontSize: 11 }}
-          onClick={() => void toggle()}
-        >
-          {open ? 'Hide draft' : 'Show draft'}
-        </button>
-        {open && (
-          <>
+
+      {open ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <textarea
+            className="cd-textarea cd-mono"
             value={edited ?? content ?? ''}
             onChange={(e) => setEdited(e.target.value)}
             readOnly={content === null}
             spellCheck={false}
-            style={{
-              width: '100%',
-              margin: 0,
-              padding: '10px 12px',
-              background: 'var(--c-inset)',
-              border: '1px solid var(--c-line)',
-              borderRadius: 6,
-              color: 'var(--c-text)',
-              fontFamily: 'var(--font-mono, monospace)',
-              fontSize: 12,
-              lineHeight: 1.5,
-              minHeight: 160,
-              maxHeight: 320,
-              resize: 'vertical',
-              overflowY: 'auto'
-            }}
-          >
-            {content ?? ''}
-          </textarea>
-          {content === null && <div style={{ marginTop: 4, fontSize: 11, color: 'var(--c-text-faint)' }}>loading…</div>}
-          </>
-        )}
-        {edited !== null && edited !== content && (
-          <div style={{ marginTop: 6, fontSize: 11, color: 'var(--c-warn)' }}>edited — accepting will install your version</div>
-        )}
-        {error && (
-          <div style={{ marginTop: 8, fontSize: 12, color: 'var(--c-err)' }}>{error}</div>
-        )}
-        <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-          <button style={btn('var(--c-ok)', busy)} disabled={busy} title={busy ? 'Working…' : undefined} onClick={() => void resolve('accept')}>
-            Accept
+            style={{ minHeight: 170, maxHeight: 340, resize: 'vertical', lineHeight: 1.5 }}
+          />
+          {content === null ? <div className="cd-hint">Loading draft SKILL.md…</div> : null}
+          {edited !== null && edited !== content ? (
+            <div className="cd-pill cd-pill-warn" style={{ alignSelf: 'flex-start' }}>Edited — accepting installs your version</div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {error ? <div className="cd-banner cd-banner-err" style={{ fontSize: 12 }}>{error}</div> : null}
+
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+        <button type="button" className="cd-btn cd-btn-sm" onClick={() => void toggle()}>
+          {open ? 'Hide SKILL.md' : 'Inspect & Edit SKILL.md'}
+        </button>
+        <div className="cd-pills">
+          <button type="button" className="cd-btn cd-btn-primary cd-btn-sm" disabled={busy} onClick={() => void resolve('accept')}>
+            {busy ? 'Working…' : 'Accept & Install'}
           </button>
-          <button style={btn('var(--c-err)', busy)} disabled={busy} title={busy ? 'Working…' : undefined} onClick={() => void resolve('reject')}>
+          <button type="button" className="cd-btn cd-btn-danger cd-btn-sm" disabled={busy} onClick={() => void resolve('reject')}>
             Reject
           </button>
         </div>
@@ -180,19 +128,31 @@ function DraftCard({ draft, onResolved }: { draft: SkillDraftDTO; onResolved?: (
 
 export function SkillsPanel() {
   const [section, setSection] = useState<'installed' | 'drafts'>('installed')
+  const [viewMode, setViewMode] = useState<ViewMode>(loadInitialViewMode)
+  const [query, setQuery] = useState('')
   const [drafts, setDrafts] = useState<SkillDraftDTO[]>([])
   const [installed, setInstalled] = useState<SkillDTO[]>([])
   const [pins, setPins] = useState<Record<string, { pinned: boolean; state?: string }>>({})
   const [pinBusy, setPinBusy] = useState<string | null>(null)
   const [authErr, setAuthErr] = useState(false)
   const [seen, setSeen] = useState(false)
-  const [recOpen, setRecOpen] = useState(false)
+  const [urlOpen, setUrlOpen] = useState(false)
   const [recState, setRecState] = useState<SkillRecordState>(idleSkillRecordState)
   const [recordMicAudio, setRecordMicAudio] = useState(false)
   const [urlInput, setUrlInput] = useState('')
   const [nowMs, setNowMs] = useState(() => Date.now())
   const { open: openPreview } = usePreview()
   const mountedRef = useRef(true)
+
+  const changeViewMode = (mode: ViewMode): void => {
+    setViewMode(mode)
+    try {
+      window.localStorage.setItem(SKILLS_VIEW_KEY, mode)
+    } catch {
+      // ignore
+    }
+  }
+
   useEffect(() => {
     mountedRef.current = true
     return () => {
@@ -243,7 +203,14 @@ export function SkillsPanel() {
     return () => clearInterval(id)
   }, [loadInstalled, poll])
 
-  const mergedSkills = mergeSkillPins(installed, pins)
+  const mergedSkills = useMemo(() => {
+    const all = mergeSkillPins(installed, pins)
+    const q = query.trim().toLowerCase()
+    if (!q) return all
+    return all.filter(
+      (s) => s.name.toLowerCase().includes(q) || (s.description ?? '').toLowerCase().includes(q)
+    )
+  }, [installed, pins, query])
 
   const togglePin = async (name: string, pinned: boolean): Promise<void> => {
     const b = window.beacon
@@ -314,107 +281,183 @@ export function SkillsPanel() {
     return () => clearInterval(id)
   }, [recState.status])
 
-  if (authErr)
+  if (authErr) {
     return (
-      <div style={panel}>
-        <div style={head}>
-          <p style={{ fontSize: 12, color: 'var(--c-text-dim)', margin: 0 }}>Skills</p>
-        </div>
-        <NotAuthorized what="skills" />
+      <div className="cd-shell">
+        <div className="cd-scroll"><NotAuthorized what="skills" /></div>
       </div>
     )
+  }
 
   const recBusy = recState.status === 'submitting'
   const isRecording = recState.status === 'recording'
+  const totalInstalled = mergeSkillPins(installed, pins).length
 
   return (
-    <div style={panel}>
-      <div className="wiki-mode-bar" style={{ justifyContent: 'space-between', gap: 12 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flexWrap: 'wrap' }}>
-          <div className="wiki-mode-seg" role="tablist" aria-label="Skills sections">
-            <button role="tab" aria-selected={section === 'installed'} className={`wiki-mode-btn${section === 'installed' ? ' is-active' : ''}`} onClick={() => setSection('installed')}>
-              Installed &amp; Pinned · {mergedSkills.length}
-            </button>
-            <button role="tab" aria-selected={section === 'drafts'} className={`wiki-mode-btn${section === 'drafts' ? ' is-active' : ''}`} onClick={() => setSection('drafts')}>
-              Proposed Drafts{drafts.length > 0 ? ` · ${drafts.length}` : ''}
-            </button>
+    <div className="cd-shell">
+      <div className="cd-scroll">
+        <div className="cd-max">
+          {/* SkillForge Hero */}
+          <div className="cd-hero">
+            <div className="cd-hero-copy">
+              <h2 className="cd-hero-title">SkillForge — Record Once, Re-run Forever</h2>
+              <p className="cd-hero-sub">
+                Record your screen with optional voice narration, import a walkthrough video, or paste a link — Prometheus compiles a reviewable skill draft.
+              </p>
+            </div>
+            <div className="cd-hero-actions">
+              {isRecording ? (
+                <>
+                  <button
+                    type="button"
+                    className="cd-btn cd-btn-primary"
+                    onClick={() => void window.beacon?.skillRecord.stop()}
+                  >
+                    ■ Stop &amp; Create ({formatRecordElapsed(recState.startedAt ?? nowMs, nowMs)})
+                  </button>
+                  <button
+                    type="button"
+                    className="cd-btn cd-btn-danger"
+                    onClick={() => void window.beacon?.skillRecord.cancel()}
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="cd-btn cd-btn-primary"
+                    disabled={recBusy}
+                    onClick={() => void window.beacon?.lasso.start({ mode: 'record' })}
+                    title="Draw a region on screen and demonstrate a workflow once"
+                  >
+                    ● Record Workflow
+                  </button>
+                  <button
+                    type="button"
+                    className="cd-btn cd-btn-sm"
+                    disabled={recBusy}
+                    onClick={() => void window.beacon?.skillRecord.pickVideo()}
+                  >
+                    Import Video…
+                  </button>
+                  <button
+                    type="button"
+                    className="cd-btn cd-btn-sm"
+                    disabled={recBusy}
+                    onClick={() => setUrlOpen((v) => !v)}
+                  >
+                    {urlOpen ? 'Close URL' : 'Paste URL…'}
+                  </button>
+                </>
+              )}
+            </div>
           </div>
-          <span className="wiki-mode-meta">
-            {section === 'installed'
-              ? 'Active skills on this Prometheus — pin auto-skills to keep them loaded'
-              : 'Proposed drafts awaiting review — accept to install under skills/auto/'}
-          </span>
-        </div>
-        {isRecording ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-            <button style={primaryBtn(false)} onClick={() => void window.beacon?.skillRecord.stop()}>
-              Stop &amp; Create ({formatRecordElapsed(recState.startedAt ?? nowMs, nowMs)})
-            </button>
-            <button style={btn('var(--c-text-dim)', false)} onClick={() => void window.beacon?.skillRecord.cancel()}>
-              Cancel
-            </button>
-          </div>
-        ) : (
-          <button
-            style={recOpen ? btn('var(--c-text-dim)', recBusy) : primaryBtn(recBusy)}
-            disabled={recBusy}
-            onClick={() => setRecOpen((v) => !v)}
-          >
-            {recOpen ? 'Close' : 'Record skill'}
-          </button>
-        )}
-      </div>
 
-      {recOpen || recState.status !== 'idle' ? (
-        <div
-          style={{
-            padding: '10px 16px',
-            borderBottom: '1px solid var(--c-line)',
-            background: 'var(--c-base)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-            flexShrink: 0
-          }}
-        >
-          {recOpen && !isRecording ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <button
-                style={primaryBtn(recBusy)}
-                disabled={recBusy}
-                onClick={() => {
-                  setRecOpen(false)
-                  void window.beacon?.lasso.start({ mode: 'record' })
-                }}
-              >
-                Draw box &amp; record
-              </button>
-              <button
-                style={btn('var(--c-text)', recBusy)}
-                disabled={recBusy}
-                onClick={() => void window.beacon?.skillRecord.pickVideo()}
-              >
-                Import video…
-              </button>
-              <button
-                style={btn('var(--c-text-dim)', recBusy)}
-                disabled={recBusy}
-                onClick={() => void window.beacon?.skillRecord.openFolder()}
-                title="Open ~/.prometheus/data/skill_recordings/"
-              >
-                Recordings folder
-              </button>
+          {/* Optional URL ingest / recording preferences strip */}
+          {urlOpen && !isRecording ? (
+            <div className="cd-card cd-card-subtle" style={{ padding: '12px 14px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <input
+                  type="url"
+                  className="cd-input"
+                  style={{ flex: 1, minWidth: 220, padding: '6px 10px', fontSize: 12.5 }}
+                  disabled={recBusy}
+                  value={urlInput}
+                  onChange={(e) => setUrlInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && urlInput.trim()) {
+                      void window.beacon?.skillRecord.ingestUrl(urlInput.trim()).then((r) => {
+                        if (r?.ok) {
+                          setUrlInput('')
+                          setUrlOpen(false)
+                        }
+                      })
+                    }
+                  }}
+                  placeholder="Paste walkthrough video URL…"
+                  aria-label="Walkthrough video URL"
+                />
+                <button
+                  type="button"
+                  className="cd-btn cd-btn-primary cd-btn-sm"
+                  disabled={recBusy || !urlInput.trim()}
+                  onClick={() =>
+                    void window.beacon?.skillRecord.ingestUrl(urlInput.trim()).then((r) => {
+                      if (r?.ok) {
+                        setUrlInput('')
+                        setUrlOpen(false)
+                      }
+                    })
+                  }
+                >
+                  Ingest URL
+                </button>
+                <button
+                  type="button"
+                  className="cd-btn cd-btn-sm"
+                  disabled={recBusy}
+                  onClick={() => void window.beacon?.skillRecord.openFolder()}
+                  title="Open ~/.prometheus/data/skill_recordings/"
+                >
+                  Recordings Folder
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {recState.detail ? (
+            <div
+              className={`cd-banner ${recState.status === 'error' ? 'cd-banner-err' : recState.status === 'queued' ? 'cd-banner-ok' : ''}`}
+              role="status"
+            >
+              <span style={{ fontSize: 12.5 }}>{recState.detail}</span>
+              {recState.source && recState.source.toLowerCase().endsWith('.mov') && recState.status !== 'recording' ? (
+                <button
+                  type="button"
+                  className="cd-btn cd-btn-sm"
+                  onClick={() => void window.beacon?.skillRecord.reveal(recState.source)}
+                >
+                  Show recording
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* Section Switcher + Mic Narration + Cards/List */}
+          <div className="ws-toolbar">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <div className="cd-seg" role="tablist" aria-label="Skills sections">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={section === 'installed'}
+                  className={`cd-seg-btn${section === 'installed' ? ' is-active' : ''}`}
+                  onClick={() => setSection('installed')}
+                >
+                  Installed &amp; Pinned · {totalInstalled}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={section === 'drafts'}
+                  className={`cd-seg-btn${section === 'drafts' ? ' is-active' : ''}`}
+                  onClick={() => setSection('drafts')}
+                >
+                  Proposed Drafts{drafts.length > 0 ? ` · ${drafts.length}` : ''}
+                </button>
+              </div>
               <label
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: 5,
-                  fontSize: 12,
-                  color: 'var(--c-text-dim)',
-                  cursor: recBusy ? 'not-allowed' : 'pointer',
-                  whiteSpace: 'nowrap'
+                  gap: 6,
+                  fontSize: 11.5,
+                  color: 'var(--ink2)',
+                  cursor: recBusy ? 'not-allowed' : 'pointer'
                 }}
-                title="Record voice narration alongside the screen clip (macOS)"
+                title="Record voice narration alongside screen clips (macOS)"
               >
                 <input
                   type="checkbox"
@@ -424,138 +467,181 @@ export function SkillsPanel() {
                 />
                 Mic narration
               </label>
-              <input
-                type="url"
-                style={urlInputStyle(recBusy)}
-                disabled={recBusy}
-                value={urlInput}
-                onChange={(e) => setUrlInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && urlInput.trim()) {
-                    void window.beacon?.skillRecord.ingestUrl(urlInput.trim()).then((r) => {
-                      if (r?.ok) setUrlInput('')
-                    })
-                  }
-                }}
-                placeholder="Or paste walkthrough video URL…"
-                aria-label="Walkthrough video URL"
-              />
-              <button
-                style={btn('var(--c-text)', recBusy || !urlInput.trim())}
-                disabled={recBusy || !urlInput.trim()}
-                onClick={() =>
-                  void window.beacon?.skillRecord.ingestUrl(urlInput.trim()).then((r) => {
-                    if (r?.ok) setUrlInput('')
-                  })
-                }
-              >
-                Ingest URL
+            </div>
+
+            {section === 'installed' ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <input
+                  className="cd-input"
+                  style={{ width: 190, padding: '5px 10px', fontSize: 12 }}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Filter skills…"
+                  aria-label="Filter skills"
+                  spellCheck={false}
+                />
+                <div className="cd-seg" role="group" aria-label="Skills layout">
+                  <button
+                    type="button"
+                    className={`cd-seg-btn${viewMode === 'cards' ? ' is-active' : ''}`}
+                    aria-pressed={viewMode === 'cards'}
+                    onClick={() => changeViewMode('cards')}
+                  >
+                    Cards
+                  </button>
+                  <button
+                    type="button"
+                    className={`cd-seg-btn${viewMode === 'list' ? ' is-active' : ''}`}
+                    aria-pressed={viewMode === 'list'}
+                    onClick={() => changeViewMode('list')}
+                  >
+                    List
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          {/* Pending Drafts Nudge when viewing Installed */}
+          {section === 'installed' && drafts.length > 0 ? (
+            <div className="cd-banner cd-banner-warn">
+              <span style={{ fontSize: 12.5 }}>
+                <strong>{drafts.length} proposed skill draft{drafts.length === 1 ? '' : 's'}</strong> waiting for your review before installation.
+              </span>
+              <button type="button" className="cd-btn cd-btn-primary cd-btn-sm" onClick={() => setSection('drafts')}>
+                Review Drafts →
               </button>
             </div>
           ) : null}
 
-          {recState.detail ? (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-              <div
-                role="status"
-                style={{
-                  fontSize: 12,
-                  color:
-                    recState.status === 'error'
-                      ? 'var(--c-err)'
-                      : recState.status === 'queued'
-                        ? 'var(--c-ok)'
-                        : 'var(--c-text-dim)'
-                }}
-              >
-                {recState.detail}
-              </div>
-              {recState.source && recState.source.toLowerCase().endsWith('.mov') && recState.status !== 'recording' ? (
-                <button
-                  style={btn('var(--c-text-dim)', false)}
-                  onClick={() => void window.beacon?.skillRecord.reveal(recState.source)}
-                >
-                  Show recording
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
-      <div style={body} role="tabpanel" aria-label={section === 'installed' ? 'Installed and pinned skills' : 'Proposed skill drafts'}>
-        {section === 'installed' ? (
-          mergedSkills.length === 0 ? (
-            <div style={empty}>
-              No skills installed on this Prometheus yet.
-              <br />
-              Skills you accept from drafts or add to your Prometheus skills directory appear here.
-            </div>
-          ) : (
-            mergedSkills.map((s) => (
-              <div key={s.name} style={card}>
-                <div style={cardHead}>
-                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: 13, color: 'var(--c-text)' }}>{s.name}</span>
-                  {s.pinned ? (
-                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--c-warn-text)' }}>pinned</span>
-                  ) : null}
-                  {s.source ? (
-                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--c-text-faint)' }}>{s.source}</span>
-                  ) : null}
-                  <span style={{ flex: 1 }} />
-                  <button
-                    style={btn('var(--sang)', isRecording)}
-                    disabled={isRecording}
-                    title="Draw a box over the target app to run this skill behind approvals"
-                    onClick={() =>
-                      void window.beacon?.lasso.start({
-                        mode: 'act',
-                        skillName: s.name,
-                        seedGoal: buildSkillRunGoal(s.name)
-                      })
-                    }
-                  >
-                    Run on screen
-                  </button>
-                  {s.pinnable ? (
-                    <button
-                      style={btn(s.pinned ? 'var(--c-warn)' : 'var(--c-text-dim)', pinBusy === s.name)}
-                      disabled={pinBusy === s.name}
-                      onClick={() => void togglePin(s.name, !!s.pinned)}
-                    >
-                      {s.pinned ? 'Unpin' : 'Pin'}
-                    </button>
-                  ) : null}
-                  <button style={btn('var(--c-text-dim)')} onClick={() => viewSkill(s.name)}>
-                    Inspect
-                  </button>
+          {/* Tab Panel Content */}
+          <div role="tabpanel" aria-label={section === 'installed' ? 'Installed and pinned skills' : 'Proposed skill drafts'}>
+            {section === 'installed' ? (
+              mergedSkills.length === 0 ? (
+                <div className="cd-card cd-card-subtle" style={{ alignItems: 'center', textAlign: 'center', padding: '32px 20px' }}>
+                  <strong style={{ fontSize: 14, color: 'var(--ink)' }}>
+                    {totalInstalled === 0 ? 'No skills installed yet' : 'No matching skills'}
+                  </strong>
+                  <p className="cd-hero-sub" style={{ maxWidth: 460 }}>
+                    {totalInstalled === 0
+                      ? 'Click Record Workflow above to teach Prometheus a task once, or accept a proposed skill draft.'
+                      : `No skill matches “${query.trim()}”.`}
+                  </p>
                 </div>
-                {s.description ? (
-                  <div style={cardBody}>
-                    <p style={{ margin: 0, fontSize: 12.5, color: 'var(--c-text-dim)', lineHeight: 1.5 }}>{s.description}</p>
-                  </div>
-                ) : null}
+              ) : viewMode === 'cards' ? (
+                <div className="ws-grid">
+                  {mergedSkills.map((s) => (
+                    <div key={s.name} className={`ws-card${s.pinned ? ' ws-card-pinned' : ''}`}>
+                      <div className="cd-card-head">
+                        <span className="cd-mono" style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {s.name}
+                        </span>
+                        <div className="cd-pills">
+                          {s.pinned ? <span className="cd-pill cd-pill-ok">★ Pinned</span> : null}
+                          {s.source ? <span className="cd-pill">{s.source}</span> : null}
+                        </div>
+                      </div>
+                      {s.description ? (
+                        <p style={{ margin: 0, fontSize: 12, color: 'var(--ink2)', lineHeight: 1.45 }}>{s.description}</p>
+                      ) : null}
+                      <div className="cd-pills" style={{ marginTop: 'auto', paddingTop: 4 }}>
+                        <button
+                          type="button"
+                          className="cd-btn cd-btn-primary cd-btn-sm"
+                          disabled={isRecording}
+                          title="Draw a box over the target app to run this skill behind approvals"
+                          onClick={() =>
+                            void window.beacon?.lasso.start({
+                              mode: 'act',
+                              skillName: s.name,
+                              seedGoal: buildSkillRunGoal(s.name)
+                            })
+                          }
+                        >
+                          Run on screen
+                        </button>
+                        <button type="button" className="cd-btn cd-btn-sm" onClick={() => viewSkill(s.name)}>
+                          View SKILL.md
+                        </button>
+                        {s.pinnable ? (
+                          <button
+                            type="button"
+                            className="cd-btn cd-btn-sm"
+                            disabled={pinBusy === s.name}
+                            onClick={() => void togglePin(s.name, !!s.pinned)}
+                          >
+                            {s.pinned ? 'Unpin' : 'Pin'}
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="ws-list">
+                  {mergedSkills.map((s) => (
+                    <div key={s.name} className="ws-list-row">
+                      <span className="cd-mono" style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink)', minWidth: 160 }}>{s.name}</span>
+                      <span className="cd-hint" style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {s.description || ''}
+                      </span>
+                      {s.pinned ? <span className="cd-pill cd-pill-ok" style={{ fontSize: 9.5, padding: '1px 6px' }}>★ Pinned</span> : null}
+                      <button
+                        type="button"
+                        className="cd-btn cd-btn-primary cd-btn-sm"
+                        style={{ padding: '2px 9px', fontSize: 11 }}
+                        disabled={isRecording}
+                        onClick={() =>
+                          void window.beacon?.lasso.start({
+                            mode: 'act',
+                            skillName: s.name,
+                            seedGoal: buildSkillRunGoal(s.name)
+                          })
+                        }
+                      >
+                        Run
+                      </button>
+                      {s.pinnable ? (
+                        <button
+                          type="button"
+                          className="cd-btn cd-btn-sm"
+                          style={{ padding: '2px 8px', fontSize: 11 }}
+                          disabled={pinBusy === s.name}
+                          onClick={() => void togglePin(s.name, !!s.pinned)}
+                        >
+                          {s.pinned ? 'Unpin' : 'Pin'}
+                        </button>
+                      ) : null}
+                      <button type="button" className="cd-btn cd-btn-sm" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => viewSkill(s.name)}>
+                        Inspect
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )
+            ) : seen && drafts.length === 0 ? (
+              <div className="cd-card cd-card-subtle" style={{ alignItems: 'center', textAlign: 'center', padding: '32px 20px' }}>
+                <strong style={{ fontSize: 14, color: 'var(--ink)' }}>No pending skill drafts</strong>
+                <p className="cd-hero-sub" style={{ maxWidth: 460 }}>
+                  Click <strong>Record Workflow</strong> above, import a walkthrough video, or send a browser trace from the OAra Chrome extension.
+                </p>
               </div>
-            ))
-          )
-        ) : seen && drafts.length === 0 ? (
-          <div style={empty}>
-            No pending skill drafts.
-            <br />
-            Click <strong>Record skill</strong> above, use Screen Lasso, or send a browser trace from the OAra Chrome extension.
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {drafts.map((d) => (
+                  <DraftCard
+                    key={d.draft_id}
+                    draft={d}
+                    onResolved={(action) => {
+                      poll()
+                      if (action === 'accept') loadInstalled()
+                    }}
+                  />
+                ))}
+              </div>
+            )}
           </div>
-        ) : (
-          drafts.map((d) => (
-            <DraftCard
-              key={d.draft_id}
-              draft={d}
-              onResolved={(action) => {
-                poll()
-                if (action === 'accept') loadInstalled()
-              }}
-            />
-          ))
-        )}
+        </div>
       </div>
     </div>
   )
