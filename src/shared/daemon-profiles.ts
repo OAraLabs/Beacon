@@ -97,6 +97,8 @@ export const BEACON_SETTING_KEYS: readonly string[] = [
   'voice:route', // @shared/speech-route VOICE_ROUTE_KEY: which path voice takes on this Mac (the daemon's speech route, or the legacy bridge)
   GYM_ADDRESS_KEY, // where the gym's status is: one gym, whichever Prometheus is open
   ARTIFACT_CDN_SETTING_KEY, // opt-in external CDN libraries for rendered HTML artifacts (default off)
+  'beacon:artifacts:viewMode', // ArtifactsPanel Cards | List view preference (localStorage)
+  'beacon:skills:viewMode', // SkillsPanel Cards | List view preference (localStorage)
   GYM_CONTROL_ADDRESS_KEY, // where the gym's control service is (Promote / Roll back): this Beacon's, whichever Prometheus is open
   'daemons:layout', // src/main/cache/daemon-folders.ts LAYOUT_KEY: app.db's own marker that the folders are in place
   'daemons:active' // src/main/cache/daemon-folders.ts ACTIVE_KEY: which Prometheus Beacon connects to at launch
