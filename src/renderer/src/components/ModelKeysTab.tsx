@@ -1112,6 +1112,11 @@ export function ModelKeysTab({ data }: { data: unknown }) {
         Cloud providers are optional extras behind /commands and tools. Keys are saved to your Prometheus
         machine&apos;s protected env file and light up the matching /commands and tools instantly.
       </div>
+      <div style={{ ...muted, fontFamily: 'var(--font-body)', margin: '0 0 8px' }}>
+        Just trying Prometheus out? <strong style={{ color: 'var(--c-text)' }}>Gemini</strong> (Google AI Studio) and{' '}
+        <strong style={{ color: 'var(--c-text)' }}>GLM</strong> (Z.AI) both offer free no-card API keys to get started —
+        free cloud tiers have tighter limits and may log prompts, so use local models or a paid tier for private work.
+      </div>
       {/* The daemon's own words (GET /api/models catalog_note, Prometheus PR 542). Rendered
           verbatim rather than paraphrased: the daemon is the thing that knows whether the
           catalog is a closed menu, and it says it is not — the model string is free-form and
