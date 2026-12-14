@@ -302,6 +302,7 @@ console.log('[smoke] === 6. curated remote connector gallery catalog ===')
     'atlassian',
     'figma',
     'vercel',
+    'railway',
     'sentry',
     'todoist',
     'clickup',
