@@ -17,9 +17,33 @@ owner's brand guidelines and terms.
 
 PROVENANCE (unmodified files)
 
+- atlassian.svg
+  Owner: Atlassian Pty Ltd
+  Source: https://atlassian.design/foundations/logos/ (atlassian_logo.zip: Atlassian/Atlassian Mark/SVG/Atlassian mark brand RGB.svg)
+
+- calendly.svg
+  Owner: Calendly LLC
+  Source: https://calendly.com/media/favicon/icon.svg
+
+- canva.svg
+  Owner: Canva Pty Ltd
+  Source: https://static.canva.com/web/images/8439b51bb7a19f6e65ce1064bc37c197.svg
+
+- clickup.svg
+  Owner: Mango Technologies, Inc. (ClickUp)
+  Source: https://clickup.com/brand (https://clickup.com/assets/brand/v4/Logomark-gradient.svg)
+
+- cloudflare.svg
+  Owner: Cloudflare, Inc.
+  Source: https://github.com/cloudflare/cloudflare-docs (public/logo.svg)
+
 - context7.svg
   Owner: Upstash, Inc. (Context7)
   Source: https://github.com/upstash/context7 (public/context7-icon-green.svg)
+
+- dropbox.svg
+  Owner: Dropbox, Inc.
+  Source: https://www.dropbox.com/branding (https://cfl.dropboxstatic.com/static/metaserver/static/images/logo_catalog/dropbox_logo_glyph_m1.svg)
 
 - exa-dark.svg, exa-light.svg
   Owner: Exa Labs, Inc.
@@ -33,21 +57,62 @@ PROVENANCE (unmodified files)
   Owner: GitHub, Inc.
   Source: https://brand.github.com (GitHub_Logos.zip: GitHub_Invertocat_White.svg, GitHub_Invertocat_Black.svg)
 
+- gmail.svg, google-calendar.svg, google-drive.svg, google-docs.svg, google-sheets.svg, google-slides.svg
+  Owner: Google LLC (Google Workspace, Gmail, Google Calendar, Google Drive, Google Docs, Google Sheets, and Google Slides are trademarks of Google LLC)
+  Source: https://workspace.google.com/ (https://www.gstatic.com/images/branding/productlogos/{gmail_2020q4/v11,calendar_2020q4/v13,drive_2020q4/v10,docs_2020q4/v12,sheets_2020q4/v11,slides_2020q4/v12}/192px.svg)
+
 - home-assistant-dark.svg, home-assistant-light.svg
   Owner: Open Home Foundation (Home Assistant)
   Source: https://github.com/home-assistant/assets (home-assistant-logo.zip: home-assistant-logomark-monochrome-on-dark.svg, home-assistant-logomark-color-on-light.svg)
+
+- intercom-dark.svg, intercom-light.svg
+  Owner: Intercom, Inc.
+  Source: https://github.com/intercom/intercom-mcp-server (Intercom_Squinge_White.svg, Intercom_Squinge_Black.svg)
 
 - linear-dark.svg, linear-light.svg
   Owner: Linear Orbit, Inc.
   Source: https://linear.app/brand (Linear-Brand-Assets.zip: logo-light.svg, logo-dark.svg)
 
+- monday.svg
+  Owner: monday.com Ltd.
+  Source: https://github.com/mondaycom/mcp (assets/logo.svg)
+
+- neon-dark.svg, neon-light.svg
+  Owner: Neon, Inc.
+  Source: https://neon.com/brand (neon-brand-assets.zip: neon-logomark-dark-color.svg, neon-logomark-light-color.svg)
+
+- notion.svg
+  Owner: Notion Labs, Inc.
+  Source: https://www.notion.com/about (https://www.notion.com/front-static/shared/logos/block-sticker.svg)
+
+- posthog.svg
+  Owner: PostHog, Inc.
+  Source: https://brand.posthog.com/ (https://brand.posthog.com/favicon.svg)
+
+- stripe.svg
+  Owner: Stripe, Inc.
+  Source: https://stripe.com/newsroom/brand-assets (https://images.stripeassets.com/fzn2n1nzq965/1hgcBNd12BfT9VLgbId7By/01d91920114b124fb4cf6d448f9f06eb/favicon.svg)
+
 - supabase.svg
   Owner: Supabase, Inc.
   Source: https://supabase.com/brand-assets / https://github.com/supabase/supabase (supabase-logo-icon.svg)
+
+- todoist.svg
+  Owner: Doist Inc. (Todoist)
+  Source: https://www.todoist.com/press (todoist-logo.zip: todoist-logo/Icon/Color.svg)
 
 - vercel-dark.svg, vercel-light.svg
   Owner: Vercel Inc.
   Source: https://vercel.com/geist/brands (vercel-assets.zip: vercel-icon-dark.svg, vercel-icon-light.svg)
 
-Presets without a brand file in this directory (Notion, Jira & Confluence /
-Atlassian, Cloudflare, Stripe, Sentry) use Beacon's generic monochrome glyph.
+- webflow.svg
+  Owner: Webflow, Inc.
+  Source: https://brand-at.webflow.io/ (67dd71f8bc8dfcc3beaba5a1_Favicon_48px_Light.svg)
+
+- zapier.svg
+  Owner: Zapier, Inc.
+  Source: https://github.com/zapier/sdk (assets/icon.svg)
+
+Presets without a brand file in this directory (Granola, Sentry, Airtable —
+where no standalone pure-vector theme-safe first-party SVG is published) use
+Beacon's generic monochrome glyph.

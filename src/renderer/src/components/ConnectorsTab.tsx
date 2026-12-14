@@ -364,12 +364,26 @@ function ServerCard({
     <div style={card} data-testid={`connector-installed-${s.id}`}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <span aria-hidden style={{ width: 8, height: 8, borderRadius: 4, background: HEALTH_COLOR[s.health], flexShrink: 0 }} />
-        <ConnectorLogo
-          presetId={matchedPreset?.id}
-          fallbackIcon={matchedPreset?.icon}
-          fallbackName={`${s.name} ${s.url ?? s.command ?? ''}`}
-          size={16}
-        />
+        <span
+          style={{
+            width: 30,
+            height: 30,
+            borderRadius: 7,
+            border: '1px solid var(--c-line)',
+            background: 'var(--c-inset)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexShrink: 0
+          }}
+        >
+          <ConnectorLogo
+            presetId={matchedPreset?.id}
+            fallbackIcon={matchedPreset?.icon}
+            fallbackName={`${s.name} ${s.url ?? s.command ?? ''}`}
+            size={20}
+          />
+        </span>
         <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-text)' }}>{s.name}</span>
         <span style={{ fontFamily: MONO, fontSize: 10, textTransform: 'uppercase', letterSpacing: 'var(--track-caps)', color: 'var(--c-text-faint)' }}>
           {s.transport}
@@ -857,9 +871,9 @@ function PresetSetupSheet({
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         <span
           style={{
-            width: 30,
-            height: 30,
-            borderRadius: 8,
+            width: 42,
+            height: 42,
+            borderRadius: 10,
             border: '1px solid var(--c-line)',
             background: 'var(--c-inset)',
             display: 'inline-flex',
@@ -868,7 +882,7 @@ function PresetSetupSheet({
             flexShrink: 0
           }}
         >
-          <ConnectorLogo presetId={preset.id} fallbackIcon={preset.icon} size={18} />
+          <ConnectorLogo presetId={preset.id} fallbackIcon={preset.icon} size={26} />
         </span>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -1441,9 +1455,9 @@ export function ConnectorsTab({ initial, reload }: { initial: unknown; reload: (
                       >
                         <span
                           style={{
-                            width: 32,
-                            height: 32,
-                            borderRadius: 8,
+                            width: 42,
+                            height: 42,
+                            borderRadius: 10,
                             border: '1px solid var(--c-line)',
                             background: 'var(--c-inset)',
                             display: 'inline-flex',
@@ -1453,7 +1467,7 @@ export function ConnectorsTab({ initial, reload }: { initial: unknown; reload: (
                             marginTop: 1
                           }}
                         >
-                          <ConnectorLogo presetId={preset.id} fallbackIcon={preset.icon} size={18} />
+                          <ConnectorLogo presetId={preset.id} fallbackIcon={preset.icon} size={26} />
                         </span>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
