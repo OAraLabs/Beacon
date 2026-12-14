@@ -175,9 +175,15 @@ const api: BeaconBridge = {
   },
   artifacts: {
     list: () => ipcRenderer.invoke(IPC.ARTIFACTS_LIST),
-    download: (id: string, name: string) => ipcRenderer.invoke(IPC.ARTIFACT_DOWNLOAD, { id, name }),
+    download: (id: string, name: string, versionId?: string) =>
+      ipcRenderer.invoke(IPC.ARTIFACT_DOWNLOAD, { id, name, versionId }),
     read: (id: string, name: string, mime?: string, size?: number) =>
-      ipcRenderer.invoke(IPC.ARTIFACT_READ, { id, name, mime, size })
+      ipcRenderer.invoke(IPC.ARTIFACT_READ, { id, name, mime, size }),
+    exportPng: (req: unknown) => ipcRenderer.invoke(IPC.ARTIFACT_EXPORT_PNG, req),
+    exportPdf: (req: unknown) => ipcRenderer.invoke(IPC.ARTIFACT_EXPORT_PDF, req),
+    exportText: (req: unknown) => ipcRenderer.invoke(IPC.ARTIFACT_EXPORT_TEXT, req),
+    getPrintJob: () => ipcRenderer.invoke(IPC.ARTIFACT_PRINT_JOB),
+    signalPrintReady: () => ipcRenderer.send(IPC.ARTIFACT_PRINT_READY)
   },
   daemon: {
     get: (path: string) => ipcRenderer.invoke(IPC.DAEMON_GET, path),

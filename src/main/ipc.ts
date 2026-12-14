@@ -2,7 +2,16 @@ import type { ApprovalSurface } from '@shared/approval-critical'
 import { scrubWriteError } from '@shared/connectors'
 import { carriesKey } from '@shared/speech-route'
 import { exportFilename, renderExport, type ExportFormat } from '@shared/session-export'
-import { ARTIFACT_PREVIEW_MAX_BYTES, previewKindFor, renderKindFor, utf8SafeEnd, type ArtifactPreview } from '@shared/artifacts'
+import {
+  ARTIFACT_PREVIEW_MAX_BYTES,
+  clampCaptureRect,
+  exportArtifactFilename,
+  previewKindFor,
+  renderKindFor,
+  utf8SafeEnd,
+  type ArtifactPreview
+} from '@shared/artifacts'
+import { markArtifactPrintReady, renderArtifactPdf, takeArtifactPrintJob } from './artifact-export'
 import type { WatchdogEvent } from '@shared/watchdog-log'
 import { app, shell } from 'electron'
 import { existsSync } from 'node:fs'
@@ -15,6 +24,9 @@ import { doorRefusal } from '@shared/computer-door'
 import type {
   ApprovalDecision,
   ArtifactDownloadResult,
+  ArtifactExportPdfRequest,
+  ArtifactExportPngRequest,
+  ArtifactExportTextRequest,
   ChatSendRequest,
   ChatUploadRequest,
   ConnectionSettings,
@@ -304,17 +316,78 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     }
   )
 
-  handleFromShell(IPC.ARTIFACT_DOWNLOAD, async (_e, req: { id: string; name: string }): Promise<ArtifactDownloadResult> => {
-    const conn = deps.getConnection()
-    if (!conn) return { ok: false, error: 'not connected' }
+  handleFromShell(
+    IPC.ARTIFACT_DOWNLOAD,
+    async (_e, req: { id: string; name: string; versionId?: string }): Promise<ArtifactDownloadResult> => {
+      const conn = deps.getConnection()
+      if (!conn) return { ok: false, error: 'not connected' }
+      try {
+        const useVersion = typeof req.versionId === 'string' && /^[a-zA-Z0-9._-]{1,64}$/.test(req.versionId)
+        const buf = useVersion
+          ? await conn.downloadArtifactVersion(req.id, req.versionId!)
+          : await conn.downloadArtifact(req.id)
+        const target = await saveToDownloads(req.name, buf, 'artifact')
+        return { ok: true, savedPath: target }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+  )
+
+  handleFromShell(IPC.ARTIFACT_EXPORT_PNG, async (event, req: ArtifactExportPngRequest): Promise<ArtifactDownloadResult> => {
+    const rect = clampCaptureRect(req?.rect)
+    if (!rect) return { ok: false, error: 'nothing visible to capture' }
     try {
-      const buf = await conn.downloadArtifact(req.id)
-      const target = await saveToDownloads(req.name, buf, 'artifact')
+      const img = await event.sender.capturePage(rect)
+      if (img.isEmpty()) return { ok: false, error: 'captured image was empty' }
+      const target = await saveToDownloads(exportArtifactFilename(req?.name || 'artifact', 'png'), img.toPNG(), 'artifact.png')
       return { ok: true, savedPath: target }
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
     }
   })
+
+  handleFromShell(IPC.ARTIFACT_EXPORT_PDF, async (_e, req: ArtifactExportPdfRequest): Promise<ArtifactDownloadResult> => {
+    if (!req || typeof req !== 'object') return { ok: false, error: 'invalid export request' }
+    try {
+      const pdf =
+        req.kind === 'artifact'
+          ? await renderArtifactPdf({
+              kind: 'artifact',
+              id: req.id,
+              renderKind: req.renderKind,
+              title: req.name || 'Artifact',
+              versionId: req.versionId
+            })
+          : await renderArtifactPdf({
+              kind: 'markdown',
+              title: req.name || 'Document',
+              markdown: typeof req.markdown === 'string' ? req.markdown.slice(0, 2 * 1024 * 1024) : ''
+            })
+      const target = await saveToDownloads(exportArtifactFilename(req.name || 'artifact', 'pdf'), pdf, 'artifact.pdf')
+      return { ok: true, savedPath: target }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+
+  handleFromShell(IPC.ARTIFACT_EXPORT_TEXT, async (_e, req: ArtifactExportTextRequest): Promise<ArtifactDownloadResult> => {
+    if (!req || typeof req.content !== 'string') return { ok: false, error: 'nothing to export' }
+    try {
+      const ext = req.ext === 'html' || req.ext === 'svg' || req.ext === 'md' ? req.ext : 'md'
+      const target = await saveToDownloads(
+        exportArtifactFilename(req.name || 'artifact', ext),
+        req.content.slice(0, 4 * 1024 * 1024),
+        `artifact.${ext}`
+      )
+      return { ok: true, savedPath: target }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+
+  handleFromShell(IPC.ARTIFACT_PRINT_JOB, async (event) => takeArtifactPrintJob(event.sender))
+  onFromShell(IPC.ARTIFACT_PRINT_READY, (event) => markArtifactPrintReady(event.sender))
   handleFromShell(
     IPC.DAEMON_WRITE,
     async (_e, req: { path: string; body?: unknown; method?: DaemonWriteMethod }) => {

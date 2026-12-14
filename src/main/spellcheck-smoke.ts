@@ -92,7 +92,8 @@ if (repo) {
     'src/main/browser-pane.ts': 1,
     'src/main/session-windows.ts': 1,
     'src/main/lasso-ipc.ts': 1,
-    'src/main/skill-record-ipc.ts': 1
+    'src/main/skill-record-ipc.ts': 1,
+    'src/main/artifact-export.ts': 1
   }
   const tally = new Map<string, number>()
   for (const f of files) {

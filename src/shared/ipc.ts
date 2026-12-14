@@ -121,6 +121,11 @@ export const IPC = {
   ARTIFACTS_LIST: 'artifacts:list', // renderer -> main: GET /api/artifacts (outbox manifest — chip matching)
   ARTIFACT_DOWNLOAD: 'artifacts:download', // renderer -> main: fetch by content id, save to ~/Downloads, reveal
   ARTIFACT_READ: 'artifacts:read', // renderer -> main: fetch by content id and classify for the preview pane
+  ARTIFACT_EXPORT_PNG: 'artifacts:export-png', // renderer -> main: capture visible artifact rect as PNG → ~/Downloads
+  ARTIFACT_EXPORT_PDF: 'artifacts:export-pdf', // renderer -> main: print rendered artifact or markdown as PDF → ~/Downloads
+  ARTIFACT_EXPORT_TEXT: 'artifacts:export-text', // renderer -> main: save standalone text/markdown copy → ~/Downloads
+  ARTIFACT_PRINT_JOB: 'artifacts:print-job', // #artifact-print -> main: fetch one-shot print job for this hidden window
+  ARTIFACT_PRINT_READY: 'artifacts:print-ready', // #artifact-print -> main (send): print document painted and ready for printToPDF
   DAEMON_GET: 'daemon:get', // renderer -> main: scoped generic GET of a read-only /api/ path (panels)
   DAEMON_WRITE: 'daemon:write', // renderer -> main: scoped generic POST/PUT/DELETE of an /api/ path (writes)
   // Loop Manager (feat/loop-manager): registry + CONFINED local project files. Distinct from DAEMON_*
@@ -628,6 +633,25 @@ export interface ArtifactDownloadResult {
   error?: string
 }
 
+export interface ArtifactExportPngRequest {
+  name: string
+  rect: { x: number; y: number; width: number; height: number }
+}
+
+export type ArtifactExportPdfRequest =
+  | { kind: 'artifact'; id: string; renderKind: 'html' | 'svg'; name: string; versionId?: string }
+  | { kind: 'markdown'; name: string; markdown: string }
+
+export interface ArtifactExportTextRequest {
+  name: string
+  content: string
+  ext?: 'html' | 'svg' | 'md'
+}
+
+export type ArtifactPrintJob =
+  | { kind: 'artifact'; url: string; renderKind: 'html' | 'svg'; title: string }
+  | { kind: 'markdown'; title: string; markdown: string }
+
 export interface GatewayProfile {
   name: string
   apiBase: string
@@ -1105,13 +1129,23 @@ export interface BeaconBridge {
     list(): Promise<ArtifactEntry[]>
     /** Fetch by content id in MAIN, save to ~/Downloads (sanitized + uniquified), reveal in the
      * file manager. Never auto-opens the file. */
-    download(id: string, name: string): Promise<ArtifactDownloadResult>
+    download(id: string, name: string, versionId?: string): Promise<ArtifactDownloadResult>
     /**
      * Fetch by content id and classify for the preview pane. Reading + classification happen in
      * MAIN so the renderer never holds the raw buffer and the size cap is enforced where the bytes
      * actually arrive. Refusals are OUTCOMES ('unsupported' / 'too-large'), never thrown.
      */
     read(id: string, name: string, mime?: string, size?: number): Promise<ArtifactPreview>
+    /** Capture a rendered artifact rect as a crisp PNG and save to ~/Downloads. */
+    exportPng(req: ArtifactExportPngRequest): Promise<ArtifactDownloadResult>
+    /** Print an HTML/SVG artifact or Markdown document to PDF in main and save to ~/Downloads. */
+    exportPdf(req: ArtifactExportPdfRequest): Promise<ArtifactDownloadResult>
+    /** Save a standalone text/Markdown source copy to ~/Downloads. */
+    exportText(req: ArtifactExportTextRequest): Promise<ArtifactDownloadResult>
+    /** Fetch the one-shot print payload for a hidden #artifact-print export window. */
+    getPrintJob(): Promise<ArtifactPrintJob | null>
+    /** Notify main that the #artifact-print surface has finished rendering for printToPDF. */
+    signalPrintReady(): void
   }
   daemon: {
     /** Scoped generic GET of a read-only same-origin /api/ path (the 5b panels' data source). */

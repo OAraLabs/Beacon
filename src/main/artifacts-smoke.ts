@@ -12,8 +12,12 @@ import {
   ARTIFACT_THUMB_MAX_BYTES,
   artifactRenderUrl,
   artifactThumbUrl,
+  clampCaptureRect,
+  exportArtifactFilename,
+  extractArtifactSnippet,
   imageMimeFromBytes,
   isThumbnailableImage,
+  markdownToPrintHtml,
   mediaRenderUrl,
   parseArtifactRenderUrl,
   renderKindFor,
@@ -404,6 +408,63 @@ console.log('[smoke] === 14. interactive artifacts: state bridge, versions, comm
   assert(pane.includes('parseArtifactBridgeMessage(') && pane.includes('/state') && pane.includes('/versions') && pane.includes('pushThemeToIframe') && pane.includes('setLiveArtifactId'), 'PreviewPane wires scoped postMessage state bridge, live theme sync, auto-update, and version switcher')
   assert(pane.includes('if (!pickingRef.current) return') && pane.includes('read-only preview of historical version'), 'PreviewPane gates picked events on active pick mode and locks historical version previews to read-only state')
   assert(skin.includes('ARTIFACT_CDN_SETTING_KEY') && ARTIFACT_CDN_SETTING_KEY === 'artifacts:allowExternalCdn', 'SkinTab wires opt-in external CDN setting toggle')
+}
+
+console.log('[smoke] === 15. gallery thumbnails & 1-click export (PNG / PDF / source) ===')
+{
+  assert(exportArtifactFilename('budget-tracker.html', 'png') === 'budget-tracker.png', 'exportArtifactFilename swaps html → png')
+  assert(exportArtifactFilename('budget-tracker.html', 'pdf') === 'budget-tracker.pdf', 'exportArtifactFilename swaps html → pdf')
+  assert(exportArtifactFilename('report.md — showing the first 512 KB', 'pdf') === 'report.pdf', 'exportArtifactFilename strips truncation notice')
+  assert(exportArtifactFilename('skill: triage-inbox', 'md') === 'triage-inbox.md', 'exportArtifactFilename strips skill: prefix')
+  assert(exportArtifactFilename('../evil/path.html', 'png') === '.._evil_path.png' || !exportArtifactFilename('../evil/path.html', 'png').includes('/'), 'exportArtifactFilename strips path separators')
+  assert(exportArtifactFilename('', 'pdf') === 'artifact.pdf', 'exportArtifactFilename falls back cleanly on empty title')
+
+  const okRect = clampCaptureRect({ x: 10.4, y: 20.6, width: 640.2, height: 480.8 })
+  assert(okRect !== null && okRect.x === 10 && okRect.y === 21 && okRect.width === 640 && okRect.height === 481, 'clampCaptureRect rounds valid bounds')
+  assert(clampCaptureRect({ x: -12, y: 0, width: 100, height: 100 })?.x === 0, 'clampCaptureRect clamps negative origin to 0')
+  assert(clampCaptureRect({ x: 0, y: 0, width: 10, height: 100 }) === null, 'clampCaptureRect refuses tiny rects (<16px)')
+  assert(clampCaptureRect({ x: Number.NaN, y: 0, width: 100, height: 100 }) === null, 'clampCaptureRect refuses NaN bounds')
+
+  const printHtml = markdownToPrintHtml('Q4 <script>alert(1)</script>', '# Summary\n\n- <img src=x onerror=alert(1)>\n\n```js\nconst x = 1\n```')
+  assert(printHtml.includes("default-src 'none'"), 'markdownToPrintHtml locks CSP to default-src none')
+  assert(!printHtml.includes('<script>') && !printHtml.includes('<img '), 'markdownToPrintHtml escapes raw HTML tags (zero XSS)')
+  assert(printHtml.includes('<h1>Summary</h1>') && printHtml.includes('<li>') && printHtml.includes('<pre><code>'), 'markdownToPrintHtml formats headings, lists, and fenced code')
+
+  const csvSnip = extractArtifactSnippet('Item,Qty,Cost\nMac Mini,1,599\nGPU,1,1999', 'text/csv', 'bom.csv')
+  assert(csvSnip.kind === 'csv' && csvSnip.headers.length === 3 && csvSnip.rows.length === 2, 'extractArtifactSnippet parses CSV headers and preview rows')
+  const codeSnip = extractArtifactSnippet('{\n  "ok": true\n}', 'application/json', 'result.json')
+  assert(codeSnip.kind === 'code' && codeSnip.lines.length >= 2, 'extractArtifactSnippet treats JSON/code as monospace code snippet')
+  const mdSnip = extractArtifactSnippet('# Launch Brief\n\n- Ship fast\n- Stay local', 'text/markdown', 'brief.md')
+  assert(mdSnip.kind === 'doc' && mdSnip.heading === 'Launch Brief' && mdSnip.lines.length === 2, 'extractArtifactSnippet extracts heading and body preview lines from Markdown')
+
+  const thumb = readFileSync(join(process.cwd(), 'src/renderer/src/components/ArtifactCardThumb.tsx'), 'utf8')
+  const panel = readFileSync(join(process.cwd(), 'src/renderer/src/components/ArtifactsPanel.tsx'), 'utf8')
+  const pane = readFileSync(join(process.cwd(), 'src/renderer/src/components/PreviewPane.tsx'), 'utf8')
+  const exp = readFileSync(join(process.cwd(), 'src/main/artifact-export.ts'), 'utf8')
+  const printView = readFileSync(join(process.cwd(), 'src/renderer/src/components/ArtifactPrintView.tsx'), 'utf8')
+  assert(panel.includes('<ArtifactCardThumb'), 'ArtifactsPanel mounts visual thumbnails on gallery cards')
+  assert(
+    thumb.includes('sandbox="allow-scripts"') &&
+      !/sandbox="[^"]*allow-same-origin/.test(thumb) &&
+      thumb.includes('artifactThumbUrl(') &&
+      thumb.includes('isThumbnailableImage(') &&
+      thumb.includes('renderTargetFor('),
+    'ArtifactCardThumb uses strict iframe sandbox, sniffed image thumbs, and shared renderTargetFor'
+  )
+  assert(pane.includes('<ExportMenu') && pane.includes('exportPng(') && pane.includes('exportPdf('), 'PreviewPane wires 1-click ExportMenu (PNG / PDF / source)')
+  assert(
+    exp.includes('debuggingAllowedHere()') &&
+      exp.includes('builtinSpellcheck(process.platform)') &&
+      exp.includes('adoptShellWindow(win)') &&
+      exp.includes("loadShellPage(win, 'artifact-print')") &&
+      exp.includes('setWindowOpenHandler') &&
+      exp.includes('printToPDF('),
+    'artifact-export.ts uses an adopted hidden shell window (#artifact-print) with devTools/spellcheck/window-open guards'
+  )
+  assert(
+    printView.includes('sandbox="allow-scripts"') && !/sandbox="[^"]*allow-same-origin/.test(printView),
+    'ArtifactPrintView keeps HTML artifacts inside sandbox="allow-scripts" even during PDF export'
+  )
 }
 
 console.log('')
