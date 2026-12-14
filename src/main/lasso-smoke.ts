@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
   DEFAULT_LASSO_ACCELERATOR,
+  DEFAULT_LASSO_ASK_PROMPT,
   LASSO_BAR_MAX_PINNED,
   LASSO_MAX_PRESETS,
   LASSO_STARTER_TEMPLATES,
@@ -23,6 +24,7 @@ import {
   buildSkillRunGoal,
   classifyLassoDestination,
   clipWindowToDisplay,
+  compileAskPrompt,
   compilePresetPrompt,
   cursorForHandle,
   defaultLassoPrefs,
@@ -193,6 +195,27 @@ check(
     compiled.includes('untrusted screen content'),
   'compilePresetPrompt formats structured Micro-Soul and enforces untrusted-screen-content framing'
 )
+const compiledWithNote = compilePresetPrompt(
+  { prompt: '', soul: meetingTpl.soul },
+  'Set up a meeting for next Tuesday afternoon'
+)
+check(
+  compiledWithNote.includes('Operator note for this capture: Set up a meeting for next Tuesday afternoon') &&
+    compiledWithNote.indexOf('Operator note for this capture:') < compiledWithNote.indexOf('untrusted screen content'),
+  'compilePresetPrompt bakes spoken/typed operator context before untrusted screen framing'
+)
+const askDefault = compileAskPrompt()
+check(
+  askDefault.includes(DEFAULT_LASSO_ASK_PROMPT) && askDefault.includes('untrusted screen content'),
+  'compileAskPrompt defaults to immediate "What is this?" with untrusted screen framing'
+)
+const askSpoken = compileAskPrompt('Why is this invoice total mismatched?')
+check(
+  askSpoken.includes('Why is this invoice total mismatched?') &&
+    !askSpoken.includes(DEFAULT_LASSO_ASK_PROMPT) &&
+    askSpoken.includes('untrusted screen content'),
+  'compileAskPrompt uses spoken/typed context directly when provided'
+)
 check(
   summarizePreset({ kind: 'prompt', prompt: '', soul: meetingTpl.soul }).includes('15-minute call'),
   'summarizePreset prefers Micro-Soul outcome for Deck previews'
@@ -264,7 +287,18 @@ check(mainSrc.includes('getActiveDestination:') && mainSrc.includes("'/api/model
 
 const overlaySrc = readFileSync(resolve('src/renderer/src/components/LassoOverlay.tsx'), 'utf8')
 const settingsSrc = readFileSync(resolve('src/renderer/src/components/ScreenLassoSection.tsx'), 'utf8')
+const trayIconSrc = readFileSync(resolve('src/main/lasso-tray-icon.ts'), 'utf8')
 check(overlaySrc.includes('formatLassoDestination(') && overlaySrc.includes('lassoHostedBlockedReason('), 'LassoOverlay displays destination model/provider and blocks hosted sends when disabled')
+check(
+  overlaySrc.indexOf('data-testid="lasso-copy-btn"') < overlaySrc.indexOf('data-testid="lasso-record-btn"') &&
+    overlaySrc.indexOf('data-testid="lasso-record-btn"') < overlaySrc.indexOf('data-testid="lasso-mic-btn"'),
+  'LassoOverlay orders Copy (default primary) -> Record (red dot) -> Mic voice context -> presets'
+)
+check(
+  overlaySrc.includes('compileAskPrompt(') && overlaySrc.includes('b.voice.dictate(') && overlaySrc.includes('startVoiceCapture('),
+  'LassoOverlay sends Ask directly via compileAskPrompt and wires mic voice context via existing Beacon dictation'
+)
+check(trayIconSrc.includes('Codex Armilla'), 'lasso-tray-icon ships miniature Codex Armilla menu-bar glyphs')
 check(settingsSrc.includes('Send screen captures to hosted models') && settingsSrc.includes('allowHostedCaptures'), 'Settings exposes "Send screen captures to hosted models" toggle (default off)')
 
 // 9. Phase 3 Box-to-Act helpers & QuickCapture computer-door compliance
