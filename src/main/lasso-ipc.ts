@@ -229,6 +229,7 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
         defaultDelivery: prefs.defaultDelivery,
         notifyOnCopy: prefs.notifyOnCopy,
         pinTrayIcon: prefs.pinTrayIcon,
+        trayLeftClickLasso: prefs.trayLeftClickLasso,
         recordMicAudio: prefs.recordMicAudio,
         revealRecordingOnStop: prefs.revealRecordingOnStop,
         allowHostedCaptures: prefs.allowHostedCaptures,

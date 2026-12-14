@@ -2005,11 +2005,6 @@ function trayMenu(): Electron.Menu {
       : []),
     ...trayUpdateLine(),
     { type: 'separator' },
-    { label: 'Open Beacon', click: showWindow, accelerator: SUMMON_ACCELERATOR },
-    ...(process.platform === 'darwin'
-      ? ([{ label: 'Beacon HUD', click: toggleHudWindow }] as Electron.MenuItemConstructorOptions[])
-      : []),
-    { type: 'separator' },
     ...(recording
       ? ([
           {
@@ -2042,6 +2037,11 @@ function trayMenu(): Electron.Menu {
         void lassoController?.start({ mode: 'act' })
       }
     },
+    { type: 'separator' },
+    { label: 'Open Beacon', click: showWindow, accelerator: SUMMON_ACCELERATOR },
+    ...(process.platform === 'darwin'
+      ? ([{ label: 'Beacon HUD', click: toggleHudWindow }] as Electron.MenuItemConstructorOptions[])
+      : []),
     { type: 'separator' },
     {
       label: 'Lasso & Micro-Soul Deck…',
@@ -2095,10 +2095,10 @@ function trayTooltip(): string {
     return 'Beacon — Recording skill (click to stop)'
   }
   const base = TRAY_TOOLTIP[deriveTrayStatus(presence)]
-  if (lassoController?.getPrefs().prefs.pinTrayIcon === true) {
+  if (lassoController?.getPrefs().prefs.trayLeftClickLasso === true) {
     return `${base} · Click for Screen Lasso · Right-click for menu`
   }
-  return base
+  return `${base} · Click for Screen Lasso & Beacon menu`
 }
 
 function createTray(): void {
@@ -2112,21 +2112,22 @@ function createTray(): void {
         void skillRecorder.stop()
         return
       }
-      if (lassoController?.getPrefs().prefs.pinTrayIcon === true) {
+      if (lassoController?.getPrefs().prefs.trayLeftClickLasso === true) {
         void lassoController.start()
         return
       }
-      if (process.platform === 'darwin') toggleHudWindow()
+      if (process.platform === 'darwin') tray?.popUpContextMenu(trayMenu())
       else toggleWindow()
     }
     if (process.platform === 'darwin') {
-      // macOS: left-click launches Screen Lasso (when enabled, default) or opens the HUD popover;
-      // right-click opens the unified Beacon + Lasso menu. Deliberately NO setContextMenu — with
-      // one set, macOS opens the menu on left-click and the click handler never fires.
+      // macOS: left-click opens the unified Beacon + Screen Lasso menu by default (or launches
+      // Screen Lasso directly when trayLeftClickLasso is enabled); right-click always opens the
+      // menu. Deliberately NO setContextMenu — building fresh on click keeps status/recording live
+      // and lets left-click stop an active Skill Recording in 1 click.
       tray.on('click', handlePrimaryClick)
       tray.on('right-click', () => tray?.popUpContextMenu(trayMenu()))
     } else {
-      // Linux/Windows: persistent unified menu + left-click triggers Lasso (or toggles Beacon).
+      // Linux/Windows: persistent unified menu + left-click triggers Lasso (if enabled) or toggles Beacon.
       tray.setContextMenu(trayMenu())
       tray.on('click', handlePrimaryClick)
     }

@@ -301,9 +301,14 @@ check(
   'LassoOverlay orders Copy (default primary) -> Record (red dot) -> Mic voice context -> presets'
 )
 check(
-  overlaySrc.includes('compileAskPrompt(') && overlaySrc.includes('b.voice.dictate(') && overlaySrc.includes('startVoiceCapture('),
-  'LassoOverlay sends Ask directly via compileAskPrompt and wires mic voice context via existing Beacon dictation'
+  overlaySrc.includes('compileAskPrompt(') &&
+    overlaySrc.includes('b.voice.dictate(') &&
+    overlaySrc.includes('startVoiceCapture(') &&
+    overlaySrc.includes('data-testid="lasso-voice-send-btn"') &&
+    overlaySrc.includes('sendVoiceContext()'),
+  'LassoOverlay sends Ask directly via compileAskPrompt, wires mic voice context, and routes Send/Enter with voice note to sendVoiceContext'
 )
+check(def.trayLeftClickLasso === false, 'unified Armilla menu-bar icon opens options menu on left-click by default')
 check(trayIconSrc.includes('Codex Armilla'), 'lasso-tray-icon ships miniature Codex Armilla menu-bar glyphs')
 check(settingsSrc.includes('Send screen captures to hosted models') && settingsSrc.includes('allowHostedCaptures'), 'Settings exposes "Send screen captures to hosted models" toggle (default off)')
 

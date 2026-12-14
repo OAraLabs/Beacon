@@ -42,7 +42,7 @@ import { Icon } from './Icon'
 // floating action bar + searchable Micro-Soul card deck. Uses Beacon design tokens exclusively.
 
 const VEIL_BG = 'color-mix(in srgb, var(--c-base) 52%, transparent)'
-const BAR_EST_W = 520
+const BAR_EST_W = 640
 const BAR_EST_H = 44
 const CLICK_DRAG_THRESHOLD_PX = 6
 
@@ -153,7 +153,21 @@ const contextPillStyle: CSSProperties = {
   boxShadow: '0 6px 20px color-mix(in srgb, var(--c-base) 68%, transparent)',
   color: 'var(--c-text)',
   fontSize: 11.5,
-  maxWidth: 520
+  maxWidth: 620
+}
+
+const errorPillStyle: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  padding: '5px 9px 5px 12px',
+  borderRadius: 'var(--r-round)',
+  background: 'var(--c-raise)',
+  border: '1px solid var(--c-err)',
+  boxShadow: '0 6px 20px color-mix(in srgb, var(--c-base) 72%, transparent)',
+  color: 'var(--c-err)',
+  fontSize: 11.5,
+  maxWidth: 620
 }
 
 const dividerStyle: CSSProperties = {
@@ -603,7 +617,13 @@ export function LassoOverlay() {
     [frame, voiceContext, commitHandoff]
   )
 
-  // Global keyboard shortcuts inside the overlay: Esc cancels, Enter/⌘C copies, Arrow keys nudge box.
+  const sendVoiceContext = useCallback((): void => {
+    const extra = voiceContext.trim()
+    if (!extra) return
+    void commitHandoff(compileAskPrompt(extra), true, 'Ask', { delivery: 'quick-capture-copy' })
+  }, [voiceContext, commitHandoff])
+
+  // Global keyboard shortcuts inside the overlay: Esc cancels, Enter sends voice note (or copies PNG), ⌘C copies, Arrow keys nudge box.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
@@ -626,9 +646,20 @@ export function LassoOverlay() {
           return
         }
         cancel()
-      } else if (e.key === 'Enter' && askMode === 'none' && !moreOpen && voiceState === 'idle' && isUsableSelection(rect)) {
-        e.preventDefault()
-        void commitCopy()
+      } else if (e.key === 'Enter' && askMode === 'none' && !moreOpen && isUsableSelection(rect)) {
+        if (voiceState === 'recording') {
+          e.preventDefault()
+          void toggleVoiceContext()
+          return
+        }
+        if (voiceState === 'idle') {
+          e.preventDefault()
+          if (voiceContext.trim().length > 0) {
+            sendVoiceContext()
+          } else {
+            void commitCopy()
+          }
+        }
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c' && askMode === 'none' && !moreOpen) {
         if (isUsableSelection(rect)) {
           e.preventDefault()
@@ -653,7 +684,7 @@ export function LassoOverlay() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [voiceState, stopVoiceCaptureSilently, countdown, askMode, moreOpen, rect, hoveredWindow, cancel, commitCopy])
+  }, [voiceState, voiceContext, stopVoiceCaptureSilently, toggleVoiceContext, sendVoiceContext, countdown, askMode, moreOpen, rect, hoveredWindow, cancel, commitCopy])
 
   const startAdjust = (handle: LassoDragHandle, e: ReactPointerEvent<HTMLDivElement>): void => {
     if (e.button !== 0 || busy || !rect || !isUsableSelection(rect)) return
@@ -994,6 +1025,38 @@ export function LassoOverlay() {
 
       {hasSelection && !dragging && !adjusting && !countdown && barPos ? (
         <div data-lasso-bar="true" style={barWrapStyle(barPos.left, barPos.top)}>
+          {error ? (
+            <div style={errorPillStyle} role="alert" data-testid="lasso-error-pill">
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }} title={error}>
+                {error}
+              </span>
+              {error.includes('Settings → Screen Lasso') ? (
+                <button
+                  style={chipBtn(true, busy)}
+                  disabled={busy}
+                  onClick={() => window.beacon?.lasso.openSettings()}
+                >
+                  Open Settings
+                </button>
+              ) : null}
+              <button
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: 'var(--c-text-dim)',
+                  cursor: busy ? 'not-allowed' : 'pointer',
+                  padding: '0 4px',
+                  fontSize: 13,
+                  lineHeight: 1
+                }}
+                disabled={busy}
+                onClick={() => setError('')}
+                aria-label="Dismiss error"
+              >
+                ×
+              </button>
+            </div>
+          ) : null}
           {voiceContext.trim() && askMode === 'none' ? (
             <div style={contextPillStyle} data-testid="lasso-voice-context-pill" role="status">
               <Icon name="mic" size={11} />
@@ -1009,6 +1072,15 @@ export function LassoOverlay() {
               >
                 {voiceContext}
               </span>
+              <button
+                style={chipBtn(true, busy)}
+                disabled={busy}
+                onClick={sendVoiceContext}
+                title="Send screenshot + spoken instruction now (Enter) — streams reply and auto-copies to clipboard"
+                data-testid="lasso-voice-send-btn"
+              >
+                Send ↵
+              </button>
               <button
                 style={chipBtn(false, busy)}
                 disabled={busy}
@@ -1088,12 +1160,12 @@ export function LassoOverlay() {
             </>
           ) : (
             <>
-              {/* 1. Copy (default primary action, far left) */}
+              {/* 1. Copy (default primary action when no voice note is attached, far left) */}
               <button
-                style={chipBtn(true, busy)}
+                style={chipBtn(voiceContext.trim().length === 0, busy)}
                 disabled={busy}
                 onClick={() => void commitCopy()}
-                title="Copy cropped PNG (Enter or ⌘C)"
+                title={voiceContext.trim().length > 0 ? 'Copy cropped PNG image (⌘C)' : 'Copy cropped PNG (Enter or ⌘C)'}
                 data-testid="lasso-copy-btn"
               >
                 <Icon name="copy" size={12} />
@@ -1105,7 +1177,7 @@ export function LassoOverlay() {
                 style={chipBtn(false, busy)}
                 disabled={busy}
                 onClick={() => beginRecordCountdown()}
-                title="Record this region as a reusable skill (3-2-1 countdown)"
+                title="Record this screen region as a reusable skill (3-2-1 countdown)"
                 data-testid="lasso-record-btn"
               >
                 <span style={recordDotStyle} aria-hidden="true" />
@@ -1128,19 +1200,19 @@ export function LassoOverlay() {
                         ? 'Stop speaking context'
                         : voiceState === 'processing'
                           ? 'Transcribing voice context'
-                          : 'Speak context to attach to Ask, Reply, Extract, Act, or any Deck card'
+                          : 'Speak voice instruction or context for this screenshot'
                     }
                     title={
                       isRec
-                        ? 'Click to stop & transcribe context'
+                        ? 'Click or press Enter to stop & transcribe'
                         : voiceState === 'processing'
                           ? 'Transcribing…'
-                          : 'Speak context for this screenshot (attaches to Ask, Reply, Extract, Act, or Deck)'
+                          : 'Speak an instruction or context for this screenshot (then press Send ↵, Reply, Ask, or Act)'
                     }
                     data-testid="lasso-mic-btn"
                   >
                     <Icon name="mic" size={12} />
-                    {isRec ? <span>Stop</span> : voiceState === 'processing' ? <span>…</span> : null}
+                    <span>{isRec ? 'Stop' : voiceState === 'processing' ? '…' : 'Voice'}</span>
                   </button>
                 )
               })()}
@@ -1326,44 +1398,42 @@ export function LassoOverlay() {
             </>
           )}
           {frame ? (
-            <span
-              style={{
+            (() => {
+              const hostedBlocked = Boolean(lassoHostedBlockedReason(frame.destination, frame.prefs.allowHostedCaptures))
+              const destText = formatLassoDestination(frame.destination)
+              const badgeStyle: CSSProperties = {
                 fontSize: 10.5,
                 fontFamily: 'var(--font-mono)',
                 padding: '2px 7px',
                 borderRadius: 'var(--r-round)',
-                background: lassoHostedBlockedReason(frame.destination, frame.prefs.allowHostedCaptures)
-                  ? 'var(--c-amber-soft)'
-                  : 'var(--c-inset)',
-                color: lassoHostedBlockedReason(frame.destination, frame.prefs.allowHostedCaptures)
-                  ? 'var(--c-amber-text)'
-                  : 'var(--c-text-dim)',
+                border: 'none',
+                background: hostedBlocked ? 'var(--c-amber-soft)' : 'var(--c-inset)',
+                color: hostedBlocked ? 'var(--c-amber-text)' : 'var(--c-text-dim)',
                 maxWidth: 210,
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap'
-              }}
-              data-testid="lasso-destination-badge"
-              title={`Destination: ${formatLassoDestination(frame.destination)}`}
-            >
-              {formatLassoDestination(frame.destination)}
-            </span>
-          ) : null}
-          {error ? (
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: 4 }} role="alert">
-              <span style={{ color: 'var(--c-err)', fontSize: 11, maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={error}>
-                {error}
-              </span>
-              {error.includes('Settings → Screen Lasso') ? (
+                whiteSpace: 'nowrap',
+                cursor: hostedBlocked ? 'pointer' : 'default'
+              }
+              return hostedBlocked ? (
                 <button
-                  style={chipBtn(false, busy)}
-                  disabled={busy}
+                  style={badgeStyle}
+                  data-testid="lasso-destination-badge"
                   onClick={() => window.beacon?.lasso.openSettings()}
+                  title={`Blocked: ${destText} is hosted and "Send screen captures to hosted models" is off. Click to open Settings → Screen Lasso.`}
                 >
-                  Open Settings
+                  {destText}
                 </button>
-              ) : null}
-            </span>
+              ) : (
+                <span
+                  style={badgeStyle}
+                  data-testid="lasso-destination-badge"
+                  title={`Destination: ${destText}`}
+                >
+                  {destText}
+                </span>
+              )
+            })()
           ) : null}
           </div>
         </div>

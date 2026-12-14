@@ -319,11 +319,11 @@ export function ScreenLassoSection() {
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--c-text)' }}>
           <input
             type="checkbox"
-            checked={prefs.pinTrayIcon}
+            checked={prefs.trayLeftClickLasso}
             disabled={saving}
-            onChange={(e) => void persist({ ...prefs, pinTrayIcon: e.target.checked })}
+            onChange={(e) => void persist({ ...prefs, trayLeftClickLasso: e.target.checked })}
           />
-          1-click Screen Lasso from menu-bar Armilla icon (right-click for Beacon menu &amp; HUD)
+          Left-click Armilla menu-bar icon starts Screen Lasso directly (otherwise opens menu)
         </label>
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--c-text)' }}>
           <input
