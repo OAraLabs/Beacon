@@ -15,6 +15,12 @@ import { Icon, type IconName } from './Icon'
 // to a diff, without being thrown back to the chat to get one.
 
 const MODE_ICON: Record<string, IconName> = { coding: 'code', 'loop-manager': 'refresh', handoffs: 'send', blackboard: 'board' }
+const MODE_SUB: Record<string, string> = {
+  coding: 'Single sandboxed task',
+  'loop-manager': 'Multi-task repo board',
+  handoffs: 'Outside ACP agents',
+  blackboard: 'Multi-agent missions'
+}
 const PANE_ICON: Record<PanelPane, IconName> = { inspector: 'toolfeed', browser: 'globe', terminal: 'terminal', progress: 'check', items: 'document' }
 const LABEL = Object.fromEntries(NAV_VIEWS.map((v) => [v.id, v.label])) as Record<ViewId, string>
 
@@ -57,7 +63,10 @@ export function CodingSurface({
               aria-current={id === view ? 'page' : undefined}
             >
               <Icon name={MODE_ICON[id] ?? 'code'} size={14} />
-              <span>{LABEL[id]}</span>
+              <span className="coding-drill-mode-copy">
+                <span className="coding-drill-mode-label">{LABEL[id]}</span>
+                {MODE_SUB[id] ? <span className="coding-drill-mode-sub">{MODE_SUB[id]}</span> : null}
+              </span>
             </button>
           ))}
         </div>

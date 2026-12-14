@@ -21,38 +21,40 @@ import { isAuthError, joinFilePath } from '@shared/daemon-api'
 import { docBreadcrumbs, docsListPath, docsReadPath, type DocEntry, type DocListDTO, type DocReadDTO } from '@shared/documents'
 import { LoopRunView } from './LoopRunView'
 
-// Loop Manager — the PM cockpit OVER the coding mode that shipped this session. A project board
-// above the developer's single-run Coding panel: register local repos, edit TASKS.md / LOOP.md from
-// the board, compile a run, fire /api/code, and watch it stream live (reusing the Coding panel's
-// stream + helpers, never editing CodingPanel). Three modes — Autonomous, Composed, weak-Supervised
-// (watch + Stop; NO pause/inject, that's Sprint 2). Local-only v1 (Phase 0 SSH decision).
+// Loop Manager (Codex Forge UX) — multi-task project board over /api/code: register local repos,
+// edit TASKS.md / LOOP.md from the board, compile a run, fire /api/code, and watch it stream live.
 
 export type LoopMode = 'autonomous' | 'composed' | 'supervised'
 
 const MONO = 'var(--font-mono)'
 
+const MODE_COPY: Record<LoopMode, { label: string; hint: string; explain: string; cta: string }> = {
+  autonomous: {
+    label: 'Autonomous',
+    hint: 'Fire & walk away',
+    explain: 'Runs the selected task end-to-end in an isolated sandbox until its verification check passes or a cap is reached.',
+    cta: '▶ Fire & Walk Away'
+  },
+  composed: {
+    label: 'Composed',
+    hint: 'Review contract & payload before firing',
+    explain: 'Keeps the verification contract and compiled payload expanded so you can inspect every detail before launching.',
+    cta: '▶ Review & Launch'
+  },
+  supervised: {
+    label: 'Supervised',
+    hint: 'Watch live rounds with a Stop button',
+    explain: 'Streams each round live as Prometheus works so you can monitor progress and stop at any time.',
+    cta: '▶ Launch & Watch'
+  }
+}
+
 const panel: CSSProperties = { flex: 1, minWidth: 0, minHeight: 0, display: 'flex', overflow: 'hidden' }
-const sidebar: CSSProperties = { width: 260, flexShrink: 0, minHeight: 0, display: 'flex', flexDirection: 'column', borderRight: '1px solid var(--c-line)', background: 'var(--c-raise)' }
-const head: CSSProperties = { padding: '10px 14px', borderBottom: '1px solid var(--c-line)', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8 }
+const sidebar: CSSProperties = { width: 256, flexShrink: 0, minHeight: 0, display: 'flex', flexDirection: 'column', borderRight: '1px solid var(--c-line)', background: 'var(--node)' }
+const sideHead: CSSProperties = { padding: '12px 12px', borderBottom: '1px solid var(--c-line)', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }
 const workspace: CSSProperties = { flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }
-const body: CSSProperties = { flex: 1, overflowY: 'auto', padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }
-const card: CSSProperties = { border: '1px solid var(--c-line)', borderRadius: 9, padding: 14, background: 'var(--c-raise)' }
-const dim: CSSProperties = { color: 'var(--c-text-dim)', fontSize: 13 }
-const label: CSSProperties = { fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--c-text-faint)' }
-const input: CSSProperties = { width: '100%', padding: '7px 10px', borderRadius: 6, border: '1px solid var(--c-line)', background: 'var(--c-inset)', color: 'var(--c-text)', font: 'inherit', fontSize: 13, boxSizing: 'border-box' }
+const dim: CSSProperties = { color: 'var(--c-text-dim)', fontSize: 12.5 }
 const mono: CSSProperties = { fontFamily: MONO, fontSize: 12 }
-const btn = (tone: 'arc' | 'line' = 'line', disabled = false): CSSProperties => ({
-  fontSize: 13,
-  padding: '7px 14px',
-  borderRadius: 6,
-  cursor: disabled ? 'default' : 'pointer',
-  border: `1px solid ${tone === 'arc' ? 'var(--c-arc)' : 'var(--c-line)'}`,
-  background: disabled ? 'var(--c-base)' : tone === 'arc' ? 'var(--c-arc)' : 'var(--c-inset)',
-  color: disabled ? 'var(--c-text-faint)' : tone === 'arc' ? 'var(--c-on-arc)' : 'var(--c-text)',
-  font: 'inherit',
-  fontWeight: 600,
-  opacity: disabled ? 0.7 : 1
-})
 
 const COLOR_VAR: Record<LoopProjectColor, string> = {
   arc: 'var(--c-arc)',
@@ -62,36 +64,48 @@ const COLOR_VAR: Record<LoopProjectColor, string> = {
   err: 'var(--c-err)'
 }
 
-/** Join a project root + a loop filename (linux; local-only v1). Trailing slash tolerated. */
 function joinPath(root: string, name: string): string {
   return `${root.replace(/\/+$/, '')}/${name}`
 }
 
-/** A read error that means "file doesn't exist yet" (vs a real failure / auth). */
-function isMissing(e: unknown): boolean {
-  const msg = e instanceof Error ? e.message : String(e)
+function shortPath(p: string): string {
+  const parts = p.split('/').filter(Boolean)
+  if (parts.length <= 2) return p
+  return `…/${parts.slice(-2).join('/')}`
+}
+
+/** Strip raw Electron IPC prefix ("Error invoking remote method 'loop:file:read': Error: ..."). */
+function cleanIpcError(e: unknown): string {
+  const raw = e instanceof Error && e.message ? e.message : String(e ?? 'unknown error')
+  return raw
+    .replace(/^Error invoking remote method '[^']+':\s*/i, '')
+    .replace(/^Error:\s*/i, '')
+    .trim()
+}
+
+function isMissingFile(e: unknown): boolean {
+  const msg = cleanIpcError(e)
   return /ENOENT|no such file/i.test(msg)
 }
 
-/** The specific failure reason the daemon surfaced (main re-throws it) — so the UI shows "not a git
- * repository …" / "path does not exist …" rather than a generic "could not". */
-function reason(e: unknown): string {
-  return e instanceof Error && e.message ? e.message : 'unknown error'
+function isMissingFolder(e: unknown): boolean {
+  const msg = cleanIpcError(e)
+  return /path does not exist|ENOTDIR/i.test(msg)
 }
 
-/** Human-readable failure for the From-Documents picker — a 401 names the fix, anything else shows
- * the daemon's specific error. */
 function pickerError(e: unknown): string {
-  return isAuthError(e) ? 'Not authorized — set the daemon token in Connection Settings.' : extractDaemonError(reason(e))
+  return isAuthError(e) ? 'Not authorized — set the daemon token in Connection Settings.' : extractDaemonError(cleanIpcError(e))
 }
 
 // ── top-level panel: registry sidebar + selected workspace ────────────────────
+
+type ProjectHealth = { done: number; total: number } | 'missing-folder' | 'no-tasks'
 
 export function LoopManagerPanel() {
   const [projects, setProjects] = useState<LoopProject[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
-  const [ratios, setRatios] = useState<Record<string, { done: number; total: number } | null>>({})
+  const [health, setHealth] = useState<Record<string, ProjectHealth>>({})
   const [runningId, setRunningId] = useState<string | null>(null)
   const [addOpen, setAddOpen] = useState(false)
 
@@ -106,20 +120,19 @@ export function LoopManagerPanel() {
         try {
           const { content } = await b.loop.readFile(joinPath(p.rootPath, 'TASKS.md'))
           return [p.id, taskRatio(parseTasks(content).tasks)] as const
-        } catch {
-          return [p.id, null] as const
+        } catch (err) {
+          if (isMissingFolder(err)) return [p.id, 'missing-folder'] as const
+          return [p.id, 'no-tasks'] as const
         }
       })
     )
-    setRatios(Object.fromEntries(entries))
+    setHealth(Object.fromEntries(entries))
   }, [])
 
   useEffect(() => {
     void refresh()
   }, [refresh])
 
-  // Keep the sidebar ratios fresh against external edits — a gentle cadence; the open workspace
-  // reconciles its own files faster.
   useEffect(() => {
     const id = setInterval(() => void refresh(), 4000)
     return () => clearInterval(id)
@@ -146,7 +159,7 @@ export function LoopManagerPanel() {
       const b = window.beacon
       if (!b) return
       const proj = projects.find((p) => p.id === id)
-      if (!window.confirm(`Remove "${proj?.label ?? id}" from the board?\n\nThis only forgets it in Beacon — the local files are untouched.`)) return
+      if (!window.confirm(`Remove "${proj?.label ?? id}" from the board?\n\nThis only forgets it in Beacon — your local files are untouched.`)) return
       const next = projects.filter((p) => p.id !== id)
       const saved = await b.loop.saveProjects(next).catch(() => next)
       setProjects(saved)
@@ -161,23 +174,35 @@ export function LoopManagerPanel() {
   return (
     <div style={panel}>
       <div style={sidebar}>
-        <div style={head}>
-          <span style={{ fontSize: 12, color: 'var(--c-text-dim)', flex: 1 }}>projects</span>
-          <button style={btn('arc')} onClick={() => setAddOpen((o) => !o)} title="Register a local project">＋</button>
+        <div style={sideHead}>
+          <span className="cd-eyebrow">Projects ({projects.length})</span>
+          <button
+            type="button"
+            className={`cd-btn cd-btn-sm${addOpen ? '' : ' cd-btn-primary'}`}
+            onClick={() => setAddOpen((o) => !o)}
+            title="Register a local repository"
+          >
+            {addOpen ? 'Close' : '+ Add'}
+          </button>
         </div>
         {addOpen ? <AddProjectForm onAdd={addProject} onCancel={() => setAddOpen(false)} /> : null}
-        <div style={{ flex: 1, overflowY: 'auto' }}>
+        <div style={{ flex: 1, overflowY: 'auto', padding: 10, display: 'flex', flexDirection: 'column', gap: 7 }}>
           {loading ? (
-            <div style={{ padding: 14, ...dim }}>Loading projects…</div>
+            <div style={{ padding: 6, ...dim }}>Loading projects…</div>
           ) : projects.length === 0 ? (
-            <div style={{ padding: 14, ...dim }}>No projects yet. Click ＋ to register a local repo with a TASKS.md.</div>
+            <div className="cd-card cd-card-subtle" style={{ padding: 12, gap: 6 }}>
+              <strong style={{ fontSize: 12.5, color: 'var(--ink)' }}>No repositories yet</strong>
+              <span style={{ fontSize: 11.5, color: 'var(--ink3)', lineHeight: 1.45 }}>
+                Click <strong>+ Add</strong> to register a local git folder with a <code style={mono}>TASKS.md</code> board.
+              </span>
+            </div>
           ) : (
             projects.map((p) => (
-              <ProjectRow
+              <ProjectCard
                 key={p.id}
                 project={p}
                 active={p.id === selectedId}
-                ratio={ratios[p.id] ?? null}
+                health={health[p.id] ?? 'no-tasks'}
                 running={runningId === p.id}
                 onSelect={() => setSelectedId(p.id)}
                 onRemove={() => void removeProject(p.id)}
@@ -193,13 +218,22 @@ export function LoopManagerPanel() {
           project={selected}
           onTasksChanged={() => void refresh()}
           onRunStateChange={(active) => setRunningId(active ? selected.id : null)}
+          onRemoveProject={() => void removeProject(selected.id)}
         />
       ) : (
-        <div style={{ ...workspace, alignItems: 'center', justifyContent: 'center' }}>
-          <div style={{ ...dim, textAlign: 'center', maxWidth: 420 }}>
-            <div style={{ fontSize: 15, color: 'var(--c-text)', marginBottom: 6 }}>Pick a project</div>
-            The board reads each project&apos;s <code style={mono}>TASKS.md</code> and <code style={mono}>LOOP.md</code>, compiles a run, and
-            fires it on the daemon&apos;s coding engine — then streams it live.
+        <div style={{ ...workspace, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+          <div className="cd-card cd-card-hero" style={{ maxWidth: 460, textAlign: 'center', alignItems: 'center', gap: 10, padding: 24 }}>
+            <span className="cd-pill cd-pill-arc">Loop Manager</span>
+            <h2 className="cd-hero-title" style={{ fontSize: 22 }}>Pick a Repository</h2>
+            <p className="cd-hero-sub">
+              Loop Manager reads each project&apos;s <code style={mono}>TASKS.md</code> and <code style={mono}>LOOP.md</code>,
+              compiles a sandboxed coding run, and streams progress live — leaving results on a review-only branch.
+            </p>
+            {projects.length === 0 ? (
+              <button type="button" className="cd-btn cd-btn-primary" style={{ marginTop: 4 }} onClick={() => setAddOpen(true)}>
+                + Add Your First Project
+              </button>
+            ) : null}
           </div>
         </div>
       )}
@@ -207,35 +241,71 @@ export function LoopManagerPanel() {
   )
 }
 
-function ProjectRow({
+function ProjectCard({
   project,
   active,
-  ratio,
+  health,
   running,
   onSelect,
   onRemove
 }: {
   project: LoopProject
   active: boolean
-  ratio: { done: number; total: number } | null
+  health: ProjectHealth
   running: boolean
   onSelect: () => void
   onRemove: () => void
 }) {
-  const status: { text: string; color: string } = running
-    ? { text: 'running', color: 'var(--c-amber)' }
-    : ratio && ratio.total > 0 && ratio.done === ratio.total
-      ? { text: 'done', color: 'var(--c-ok)' }
-      : { text: 'idle', color: 'var(--c-idle)' }
+  const pill = running
+    ? { text: 'Running', cls: 'cd-pill cd-pill-warn' }
+    : health === 'missing-folder'
+      ? { text: 'Missing', cls: 'cd-pill cd-pill-warn' }
+      : health === 'no-tasks'
+        ? { text: 'Setup', cls: 'cd-pill' }
+        : health.total > 0 && health.done === health.total
+          ? { text: 'Done', cls: 'cd-pill cd-pill-ok' }
+          : { text: `${health.done}/${health.total}`, cls: 'cd-pill cd-pill-ok' }
+
   return (
-    <div style={{ display: 'flex', alignItems: 'center', borderLeft: `2px solid ${active ? 'var(--c-arc)' : 'transparent'}`, background: active ? 'var(--c-inset)' : 'transparent' }}>
-      <button onClick={onSelect} style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', background: 'transparent', border: 'none', cursor: 'pointer', textAlign: 'left', font: 'inherit', color: 'var(--c-text)' }}>
-        <span style={{ width: 9, height: 9, borderRadius: '50%', background: COLOR_VAR[project.color], flexShrink: 0 }} />
-        <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 13 }}>{project.label}</span>
-        <span style={{ ...dim, fontFamily: MONO, fontSize: 11 }}>{ratio ? `${ratio.done}/${ratio.total}` : '—'}</span>
-        <span style={{ fontSize: 10, color: status.color }}>●</span>
-      </button>
-      <button onClick={onRemove} title="Remove from board" style={{ padding: '4px 8px', background: 'transparent', border: 'none', color: 'var(--c-text-faint)', cursor: 'pointer', font: 'inherit', flexShrink: 0 }}>✕</button>
+    <div className={`cd-proj-card${active ? ' is-active' : ''}`}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <button
+          type="button"
+          onClick={onSelect}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+            background: 'transparent',
+            border: 'none',
+            padding: 0,
+            cursor: 'pointer',
+            textAlign: 'left',
+            font: 'inherit'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, width: '100%' }}>
+            <span style={{ width: 8, height: 8, borderRadius: '50%', background: COLOR_VAR[project.color], flexShrink: 0 }} />
+            <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: 600, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {project.label}
+            </span>
+            <span className={pill.cls} style={{ fontSize: 9.5, padding: '1px 6px' }}>{pill.text}</span>
+          </div>
+          <span style={{ fontFamily: MONO, fontSize: 10, color: 'var(--ink3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', width: '100%' }}>
+            {shortPath(project.rootPath)}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={onRemove}
+          title="Remove project from board"
+          style={{ padding: '2px 5px', background: 'transparent', border: 'none', color: 'var(--c-text-faint)', cursor: 'pointer', font: 'inherit', fontSize: 11, flexShrink: 0 }}
+        >
+          ✕
+        </button>
+      </div>
     </div>
   )
 }
@@ -246,19 +316,30 @@ function AddProjectForm({ onAdd, onCancel }: { onAdd: (p: { label: string; rootP
   const [color, setColor] = useState<LoopProjectColor>('arc')
   const ready = rootPath.trim().length > 0
   return (
-    <div style={{ padding: 12, borderBottom: '1px solid var(--c-line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <div style={label}>New project</div>
-      <input style={input} placeholder="Label (optional)" value={labelText} onChange={(e) => setLabelText(e.target.value)} />
-      <input style={{ ...input, fontFamily: MONO }} placeholder="/abs/path/to/local/repo" value={rootPath} onChange={(e) => setRootPath(e.target.value)} spellCheck={false} />
+    <div style={{ padding: 12, borderBottom: '1px solid var(--c-line)', display: 'flex', flexDirection: 'column', gap: 8, background: 'var(--card-surface)' }}>
+      <div className="cd-eyebrow">Register Local Repo</div>
+      <input className="cd-input" style={{ padding: '6px 9px', fontSize: 12 }} placeholder="Display name (optional)" value={labelText} onChange={(e) => setLabelText(e.target.value)} />
+      <input className="cd-input cd-mono" style={{ padding: '6px 9px', fontSize: 11.5 }} placeholder="/abs/path/to/local/repo" value={rootPath} onChange={(e) => setRootPath(e.target.value)} spellCheck={false} />
       <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
         {LOOP_PROJECT_COLORS.map((c) => (
-          <button key={c} onClick={() => setColor(c)} title={c} style={{ width: 18, height: 18, borderRadius: '50%', background: COLOR_VAR[c], border: color === c ? '2px solid var(--c-text)' : '2px solid transparent', cursor: 'pointer', padding: 0 }} />
+          <button key={c} type="button" onClick={() => setColor(c)} title={c} style={{ width: 16, height: 16, borderRadius: '50%', background: COLOR_VAR[c], border: color === c ? '2px solid var(--c-text)' : '2px solid transparent', cursor: 'pointer', padding: 0 }} />
         ))}
         <span style={{ flex: 1 }} />
-        <button style={btn('line')} onClick={onCancel}>Cancel</button>
-        <button style={btn('arc', !ready)} disabled={!ready} onClick={() => onAdd({ label: labelText.trim() || rootPath.trim(), rootPath: rootPath.trim(), color })}>Add</button>
+        <button type="button" className="cd-btn cd-btn-sm" onClick={onCancel}>Cancel</button>
+        <button
+          type="button"
+          className="cd-btn cd-btn-primary cd-btn-sm"
+          disabled={!ready}
+          onClick={() => {
+            const clean = rootPath.trim()
+            const fallbackName = clean.split('/').filter(Boolean).pop() || clean
+            onAdd({ label: labelText.trim() || fallbackName, rootPath: clean, color })
+          }}
+        >
+          Add
+        </button>
       </div>
-      <div style={{ ...dim, fontSize: 11 }}>Local path on the daemon host — the engine runs the repo in place. No remote/SSH in v1.</div>
+      <div className="cd-hint" style={{ fontSize: 10.5 }}>Path on the computer running Prometheus.</div>
     </div>
   )
 }
@@ -268,11 +349,13 @@ function AddProjectForm({ onAdd, onCancel }: { onAdd: (p: { label: string; rootP
 function LoopWorkspace({
   project,
   onTasksChanged,
-  onRunStateChange
+  onRunStateChange,
+  onRemoveProject
 }: {
   project: LoopProject
   onTasksChanged: () => void
   onRunStateChange: (active: boolean) => void
+  onRemoveProject: () => void
 }) {
   const tasksPath = joinPath(project.rootPath, 'TASKS.md')
   const loopPath = joinPath(project.rootPath, 'LOOP.md')
@@ -284,6 +367,7 @@ function LoopWorkspace({
   const tasksMtime = useRef(0)
   const [contract, setContract] = useState<string | null>(null)
   const [contractMissing, setContractMissing] = useState(false)
+  const [folderMissing, setFolderMissing] = useState(false)
   const [selectedLine, setSelectedLine] = useState<number | null>(null)
   const [newTask, setNewTask] = useState('')
   const [run, setRun] = useState<{ codingId: string; managedId: string } | null>(null)
@@ -291,8 +375,6 @@ function LoopWorkspace({
   const [err, setErr] = useState<string | null>(null)
   const [authErr, setAuthErr] = useState(false)
 
-  // Walkthrough plumbing — the readiness checklist (step 3 card) jumps the user to the card that
-  // still needs input: scroll+focus for tasks, expand+scroll for the contract.
   const tasksCardRef = useRef<HTMLDivElement | null>(null)
   const addTaskInputRef = useRef<HTMLInputElement | null>(null)
   const contractCardRef = useRef<HTMLDivElement | null>(null)
@@ -315,6 +397,7 @@ function LoopWorkspace({
       .readFile(tasksPath)
       .then((r) => {
         if (!alive) return
+        setFolderMissing(false)
         setTasks(r.content)
         tasksMtime.current = r.mtimeMs
         const undone = parseTasks(r.content).tasks.find((t) => !t.done)
@@ -323,27 +406,35 @@ function LoopWorkspace({
       .catch((e) => {
         if (!alive) return
         if (isAuthError(e)) setAuthErr(true)
-        else if (isMissing(e)) setTasksMissing(true)
-        else setErr(`Could not read TASKS.md: ${reason(e)}`)
+        else if (isMissingFolder(e)) {
+          setFolderMissing(true)
+          setTasksMissing(true)
+        } else if (isMissingFile(e)) setTasksMissing(true)
+        else setErr(`Could not read TASKS.md: ${cleanIpcError(e)}`)
       })
     void b.loop
       .readFile(loopPath)
-      .then((r) => alive && setContract(r.content))
+      .then((r) => {
+        if (!alive) return
+        setFolderMissing(false)
+        setContract(r.content)
+      })
       .catch((e) => {
         if (!alive) return
-        if (isMissing(e)) setContractMissing(true)
-        else if (!isAuthError(e)) setErr(`Could not read LOOP.md: ${reason(e)}`)
+        if (isMissingFolder(e)) {
+          setFolderMissing(true)
+          setContractMissing(true)
+        } else if (isMissingFile(e)) setContractMissing(true)
+        else if (!isAuthError(e)) setErr(`Could not read LOOP.md: ${cleanIpcError(e)}`)
       })
     return () => {
       alive = false
     }
   }, [tasksPath, loopPath])
 
-  // Reconcile external TASKS.md edits (a finished run writing back, or you editing on disk) — re-read
-  // on a short cadence and adopt only when the bytes actually changed (so our own optimistic writes
-  // don't churn). Paused while a run is active.
+  // Reconcile external TASKS.md edits while idle.
   useEffect(() => {
-    if (run) return
+    if (run || folderMissing) return
     const b = window.beacon
     if (!b) return
     let alive = true
@@ -364,20 +455,20 @@ function LoopWorkspace({
       alive = false
       clearInterval(id)
     }
-  }, [tasksPath, run])
+  }, [tasksPath, run, folderMissing])
 
   const writeTasks = useCallback(
     async (next: string) => {
       const b = window.beacon
       if (!b) return
-      setTasks(next) // optimistic
+      setTasks(next)
       try {
         const { mtimeMs } = await b.loop.writeFile(tasksPath, next)
         tasksMtime.current = mtimeMs
         onTasksChanged()
       } catch (e) {
         if (isAuthError(e)) setAuthErr(true)
-        else setErr(`Could not write TASKS.md: ${reason(e)}`)
+        else setErr(`Could not write TASKS.md: ${cleanIpcError(e)}`)
       }
     },
     [tasksPath, onTasksChanged]
@@ -396,10 +487,8 @@ function LoopWorkspace({
     return compilePayload(parsedContract, selectedTask?.text ?? '', project.rootPath)
   }, [parsedContract, selectedTask, project.rootPath])
 
-  // The three run ingredients, tracked live — same checks compilePayload blocks on, computed here so
-  // the checklist works even before a LOOP.md exists (compiled == null).
   const readiness = {
-    project: project.rootPath.trim().length > 0,
+    project: project.rootPath.trim().length > 0 && !folderMissing,
     task: (selectedTask?.text ?? '').trim().length > 0,
     acceptance: !!parsedContract?.acceptanceCommand?.trim()
   }
@@ -424,7 +513,7 @@ function LoopWorkspace({
       setRun({ codingId: res.coding_task_id, managedId: res.task_id })
     } catch (e) {
       if (isAuthError(e)) setAuthErr(true)
-      else setErr('Launch failed — the daemon rejected the run (check the repo path is a git repo and the token in Settings).')
+      else setErr('Launch failed — verify this folder is a valid git repository and your Prometheus connection is active.')
     } finally {
       setFiring(false)
     }
@@ -448,179 +537,205 @@ function LoopWorkspace({
         }
       } catch (e) {
         if (isAuthError(e)) setAuthErr(true)
-        else setErr(`Could not create ${which === 'tasks' ? 'TASKS.md' : 'LOOP.md'}: ${reason(e)}`)
+        else setErr(`Could not create ${which === 'tasks' ? 'TASKS.md' : 'LOOP.md'}: ${cleanIpcError(e)}`)
       }
     },
     [tasksPath, loopPath, onTasksChanged]
   )
 
-  const fireLabel = mode === 'composed' ? 'Review & fire' : mode === 'supervised' ? 'Fire & watch' : 'Fire & walk away'
+  const modeMeta = MODE_COPY[mode]
 
   return (
     <div style={workspace}>
-      <div style={{ ...head, justifyContent: 'space-between' }}>
-        <div style={{ minWidth: 0 }}>
-          <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--c-text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{project.label}</div>
-          <div style={{ ...dim, fontFamily: MONO, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{project.rootPath}</div>
-        </div>
-        <ModeSelector mode={mode} onChange={setMode} disabled={!!run} />
-      </div>
-
-      <div style={body}>
-        {authErr ? (
-          <div style={{ ...card, color: 'var(--c-err)' }}>Not authorized — the daemon rejected a request. Check the API token in Settings (⌘,).</div>
-        ) : null}
-        {err ? <div style={{ ...card, color: 'var(--c-err)' }}>{err}</div> : null}
-
-        {run ? (
-          <>
-            <div style={{ ...dim }}>
-              {mode === 'supervised' ? 'Supervised: watch the run stream and Stop it if it goes wrong (no pause/inject in v1).' : mode === 'autonomous' ? 'Autonomous: fired — you can walk away; it runs to green or a cap.' : 'Composed run is live.'}
-            </div>
-            <LoopRunView codingId={run.codingId} managedId={run.managedId} onClear={() => setRun(null)} />
-          </>
-        ) : (
-          <>
-            {/* Step 1 — task board */}
-            <TaskBoard
-              cardRef={tasksCardRef}
-              addInputRef={addTaskInputRef}
-              parsed={parsed}
-              missing={tasksMissing}
-              selectedLine={selectedLine}
-              newTask={newTask}
-              onNewTaskChange={setNewTask}
-              onSelect={setSelectedLine}
-              onToggle={(line, done) => tasks != null && void writeTasks(setTaskDone(tasks, line, done))}
-              onAdd={() => {
-                if (tasks == null || !newTask.trim()) return
-                void writeTasks(addTask(tasks, newTask))
-                setNewTask('')
-              }}
-              onDelete={(line) => {
-                if (tasks == null) return
-                if (selectedLine === line) setSelectedLine(null)
-                void writeTasks(removeTask(tasks, line))
-              }}
-              onCreate={() => void createFile('tasks')}
-            />
-
-            {/* Step 2 — LOOP.md contract. Auto-expands (same expanded prop Composed mode uses) when
-                the contract is missing or has no Acceptance command — the walkthrough's blocked step
-                opens itself. */}
-            <ContractEditor
-              cardRef={contractCardRef}
-              contract={contract}
-              missing={contractMissing}
-              loopPath={loopPath}
-              expanded={mode === 'composed' || contractMissing || (parsedContract != null && !readiness.acceptance)}
-              expandNonce={contractExpandNonce}
-              onChange={setContract}
-              onSave={async (text) => {
-                const b = window.beacon
-                if (!b) return
-                try {
-                  await b.loop.writeFile(loopPath, text)
-                  setContract(text)
-                } catch (e) {
-                  if (isAuthError(e)) setAuthErr(true)
-                  else setErr(`Could not write LOOP.md: ${reason(e)}`)
-                }
-              }}
-              onGenerate={() => void createFile('loop')}
-            />
-
-            {/* Step 3 — compiled payload preview + Fire, with a live readiness checklist while any
-                ingredient is missing. Each ✗ names the fix and jumps to the card that provides it. */}
-            <div style={card}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-                <span style={label}>Step 3 · Compiled run</span>
-                <span style={{ flex: 1 }} />
-                <button style={btn('arc', !compiled || compiled.errors.length > 0 || firing)} disabled={!compiled || compiled.errors.length > 0 || firing} onClick={() => void fire()}>
-                  {firing ? 'Firing…' : fireLabel}
-                </button>
+      <div className="cd-scroll">
+        <div className="cd-max">
+          <div className="cd-hero">
+            <div className="cd-hero-copy">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' }}>
+                <span style={{ width: 9, height: 9, borderRadius: '50%', background: COLOR_VAR[project.color], flexShrink: 0 }} />
+                <h2 className="cd-hero-title">{project.label}</h2>
+                <span className="cd-pill" style={{ fontSize: 10 }}>{shortPath(project.rootPath)}</span>
               </div>
-              {compiled && compiled.errors.length === 0 ? (
-                <PayloadPreview payload={compiled.payload} selectedTask={selectedTask?.text ?? ''} />
-              ) : (
-                <ReadinessChecklist
-                  steps={[
-                    {
-                      ok: readiness.project,
-                      what: 'Project registered',
-                      detail: readiness.project ? project.rootPath : undefined,
-                      fix: 'register a local repo path with ＋ in the sidebar'
-                    },
-                    {
-                      ok: readiness.task,
-                      what: 'Task selected',
-                      fix: 'pick a task in Step 1 (or add one)',
-                      onFix: focusTasks
-                    },
-                    {
-                      ok: readiness.acceptance,
-                      what: 'LOOP.md has an Acceptance command',
-                      fix: contractMissing
-                        ? 'create LOOP.md in Step 2 (Generate template)'
-                        : 'add an "Acceptance: <command>" line in Step 2',
-                      onFix: focusContract
-                    }
-                  ]}
-                />
-              )}
+              <p className="cd-hero-sub">{modeMeta.explain}</p>
             </div>
-          </>
-        )}
+            <div className="cd-hero-actions">
+              <ModeSelector mode={mode} onChange={setMode} disabled={!!run} />
+            </div>
+          </div>
+
+          {authErr ? (
+            <div className="cd-banner cd-banner-err">
+              <span>Not authorized — the daemon rejected a request. Check your API token in Settings (⌘,).</span>
+            </div>
+          ) : null}
+
+          {folderMissing ? (
+            <div className="cd-banner cd-banner-warn">
+              <div style={{ minWidth: 0 }}>
+                <strong style={{ display: 'block', fontSize: 13 }}>Folder not found on this computer</strong>
+                <div style={{ fontSize: 12, marginTop: 2 }}>
+                  No local directory exists at <code style={mono}>{project.rootPath}</code>. Pick another project on the left or remove this entry from the board.
+                </div>
+              </div>
+              <button type="button" className="cd-btn cd-btn-sm" onClick={onRemoveProject}>
+                Remove from board
+              </button>
+            </div>
+          ) : null}
+
+          {err ? (
+            <div className="cd-banner cd-banner-err" style={{ fontSize: 12.5 }}>
+              {err}
+            </div>
+          ) : null}
+
+          {run ? (
+            <>
+              <div className="cd-banner">
+                <span style={{ fontSize: 12.5, color: 'var(--ink2)' }}>
+                  {mode === 'supervised'
+                    ? 'Supervised run live — watch rounds stream below and click Stop if needed.'
+                    : mode === 'autonomous'
+                      ? 'Autonomous run live — you can walk away while Prometheus iterates to green.'
+                      : 'Composed run live.'}
+                </span>
+              </div>
+              <LoopRunView codingId={run.codingId} managedId={run.managedId} onClear={() => setRun(null)} />
+            </>
+          ) : (
+            <>
+              <TaskBoard
+                cardRef={tasksCardRef}
+                addInputRef={addTaskInputRef}
+                parsed={parsed}
+                missing={tasksMissing}
+                folderMissing={folderMissing}
+                selectedLine={selectedLine}
+                newTask={newTask}
+                onNewTaskChange={setNewTask}
+                onSelect={setSelectedLine}
+                onToggle={(line, done) => tasks != null && void writeTasks(setTaskDone(tasks, line, done))}
+                onAdd={() => {
+                  if (tasks == null || !newTask.trim()) return
+                  void writeTasks(addTask(tasks, newTask))
+                  setNewTask('')
+                }}
+                onDelete={(line) => {
+                  if (tasks == null) return
+                  if (selectedLine === line) setSelectedLine(null)
+                  void writeTasks(removeTask(tasks, line))
+                }}
+                onCreate={() => void createFile('tasks')}
+              />
+
+              <ContractEditor
+                cardRef={contractCardRef}
+                contract={contract}
+                parsedAcceptance={parsedContract?.acceptanceCommand ?? ''}
+                missing={contractMissing}
+                folderMissing={folderMissing}
+                loopPath={loopPath}
+                expanded={mode === 'composed' || (!folderMissing && (contractMissing || (parsedContract != null && !readiness.acceptance)))}
+                expandNonce={contractExpandNonce}
+                onChange={setContract}
+                onSave={async (text) => {
+                  const b = window.beacon
+                  if (!b) return
+                  try {
+                    await b.loop.writeFile(loopPath, text)
+                    setContract(text)
+                  } catch (e) {
+                    if (isAuthError(e)) setAuthErr(true)
+                    else setErr(`Could not write LOOP.md: ${cleanIpcError(e)}`)
+                  }
+                }}
+                onGenerate={() => void createFile('loop')}
+              />
+
+              <div className="cd-card cd-card-hero">
+                <div className="cd-card-head">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                    <span className={`cd-step-num${compiled && compiled.errors.length === 0 ? ' is-done' : ''}`}>3</span>
+                    <span className="cd-eyebrow">Ready to Launch</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="cd-btn cd-btn-primary"
+                    disabled={!compiled || compiled.errors.length > 0 || firing || folderMissing}
+                    onClick={() => void fire()}
+                  >
+                    {firing ? 'Launching…' : modeMeta.cta}
+                  </button>
+                </div>
+                {compiled && compiled.errors.length === 0 && !folderMissing ? (
+                  <PayloadPreview payload={compiled.payload} selectedTask={selectedTask?.text ?? ''} showJson={mode === 'composed'} />
+                ) : (
+                  <ReadinessChecklist
+                    steps={[
+                      {
+                        ok: readiness.project,
+                        what: 'Repository folder accessible',
+                        detail: readiness.project ? project.rootPath : undefined,
+                        fix: folderMissing ? 'folder does not exist on this computer — remove or add a valid local repo' : 'register a local repo path with + Add'
+                      },
+                      {
+                        ok: readiness.task,
+                        what: 'Task selected',
+                        fix: 'pick a task in Step 1 (or add one)',
+                        onFix: folderMissing ? undefined : focusTasks
+                      },
+                      {
+                        ok: readiness.acceptance,
+                        what: 'Verification check configured in LOOP.md',
+                        fix: contractMissing
+                          ? 'create LOOP.md in Step 2 (Generate template)'
+                          : 'add an "Acceptance: <command>" line in Step 2',
+                        onFix: folderMissing ? undefined : focusContract
+                      }
+                    ]}
+                  />
+                )}
+              </div>
+            </>
+          )}
+        </div>
       </div>
     </div>
   )
 }
 
 function ModeSelector({ mode, onChange, disabled }: { mode: LoopMode; onChange: (m: LoopMode) => void; disabled: boolean }) {
-  const modes: { id: LoopMode; label: string; hint: string }[] = [
-    { id: 'autonomous', label: 'Autonomous', hint: 'fire & walk away' },
-    { id: 'composed', label: 'Composed', hint: 'edit contract, review payload, fire' },
-    { id: 'supervised', label: 'Supervised', hint: 'fire, watch, stop' }
-  ]
+  const modes: LoopMode[] = ['autonomous', 'composed', 'supervised']
   return (
-    <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
-      {modes.map((m) => (
+    <div className="cd-seg" role="tablist" aria-label="Loop run mode">
+      {modes.map((id) => (
         <button
-          key={m.id}
+          key={id}
+          type="button"
+          role="tab"
+          aria-selected={mode === id}
           disabled={disabled}
-          title={m.hint}
-          onClick={() => onChange(m.id)}
-          style={{
-            fontSize: 12,
-            padding: '6px 10px',
-            borderRadius: 6,
-            border: `1px solid ${mode === m.id ? 'var(--c-arc)' : 'var(--c-line)'}`,
-            background: mode === m.id ? 'var(--c-arc-soft)' : 'transparent',
-            color: mode === m.id ? 'var(--c-arc)' : 'var(--c-text-dim)',
-            cursor: disabled ? 'default' : 'pointer',
-            font: 'inherit',
-            opacity: disabled ? 0.6 : 1
-          }}
+          title={MODE_COPY[id].hint}
+          onClick={() => onChange(id)}
+          className={`cd-seg-btn${mode === id ? ' is-active' : ''}`}
         >
-          {m.label}
+          {MODE_COPY[id].label}
         </button>
       ))}
     </div>
   )
 }
 
-/** The live walkthrough in the Step 3 card — one row per run ingredient, ✓/✗, and for each ✗ the
- * concrete fix as a jump-link to the card that provides it. */
 function ReadinessChecklist({
   steps
 }: {
   steps: { ok: boolean; what: string; detail?: string; fix: string; onFix?: () => void }[]
 }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
       {steps.map((s, i) => (
-        <div key={s.what} style={{ display: 'flex', alignItems: 'baseline', gap: 8, fontSize: 13 }}>
-          <span style={{ fontFamily: MONO, color: s.ok ? 'var(--c-ok)' : 'var(--c-warn)', flexShrink: 0 }}>{s.ok ? '✓' : '✗'}</span>
+        <div key={s.what} style={{ display: 'flex', alignItems: 'baseline', gap: 9, fontSize: 12.5 }}>
+          <span style={{ fontFamily: MONO, color: s.ok ? 'var(--c-ok)' : 'var(--c-amber)', flexShrink: 0 }}>{s.ok ? '✓' : '○'}</span>
           <span style={{ color: s.ok ? 'var(--c-text-dim)' : 'var(--c-text)', minWidth: 0 }}>
             {i + 1}. {s.what}
             {s.ok && s.detail ? (
@@ -631,8 +746,9 @@ function ReadinessChecklist({
                 {' — '}
                 {s.onFix ? (
                   <button
+                    type="button"
                     onClick={s.onFix}
-                    style={{ background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', font: 'inherit', fontSize: 13, color: 'var(--c-arc)', textDecoration: 'underline' }}
+                    style={{ background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', font: 'inherit', fontSize: 12.5, color: 'var(--c-arc)', textDecoration: 'underline' }}
                   >
                     {s.fix}
                   </button>
@@ -653,6 +769,7 @@ function TaskBoard({
   addInputRef,
   parsed,
   missing,
+  folderMissing,
   selectedLine,
   newTask,
   onNewTaskChange,
@@ -666,6 +783,7 @@ function TaskBoard({
   addInputRef: Ref<HTMLInputElement>
   parsed: ReturnType<typeof parseTasks> | null
   missing: boolean
+  folderMissing: boolean
   selectedLine: number | null
   newTask: string
   onNewTaskChange: (s: string) => void
@@ -675,54 +793,116 @@ function TaskBoard({
   onDelete: (line: number) => void
   onCreate: () => void
 }) {
+  const hasSelection = selectedLine != null && parsed?.tasks.some((t) => t.lineIndex === selectedLine)
   return (
-    <div style={card} ref={cardRef}>
-      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10 }}>
-        <span style={label}>Step 1 · Tasks</span>
-        <span style={{ flex: 1 }} />
-        {parsed ? <span style={dim}>{taskRatio(parsed.tasks).done}/{taskRatio(parsed.tasks).total} done</span> : null}
+    <div className="cd-card" ref={cardRef}>
+      <div className="cd-card-head">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+          <span className={`cd-step-num${hasSelection ? ' is-done' : ''}`}>{hasSelection ? '✓' : '1'}</span>
+          <span className="cd-eyebrow">Pick a Task (TASKS.md)</span>
+        </div>
+        {parsed ? (
+          <span className="cd-pill">{taskRatio(parsed.tasks).done}/{taskRatio(parsed.tasks).total} done</span>
+        ) : null}
       </div>
-      {missing ? (
-        <div>
-          <div style={{ ...dim, marginBottom: 8 }}>No TASKS.md in this project yet.</div>
-          <button style={btn('arc')} onClick={onCreate}>Create TASKS.md</button>
+
+      {folderMissing ? (
+        <div style={dim}>Unavailable until the repository folder is accessible on this computer.</div>
+      ) : missing ? (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+          <span style={dim}>No <code style={mono}>TASKS.md</code> in this project yet.</span>
+          <button type="button" className="cd-btn cd-btn-primary cd-btn-sm" onClick={onCreate}>Create TASKS.md</button>
         </div>
       ) : parsed == null ? (
-        <div style={dim}>Loading…</div>
+        <div style={dim}>Loading tasks…</div>
       ) : (
         <>
-          {parsed.tasks.length === 0 ? <div style={{ ...dim, marginBottom: 8 }}>No tasks yet — add one below.</div> : null}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          {parsed.tasks.length === 0 ? <div style={dim}>No tasks yet — add one below to start.</div> : null}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
             {parsed.tasks.map((t) => {
               const sel = t.lineIndex === selectedLine
               return (
-                <div key={t.lineIndex} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 6, background: sel ? 'var(--c-arc-soft)' : 'transparent', border: `1px solid ${sel ? 'var(--c-arc)' : 'transparent'}` }}>
-                  <button onClick={() => onToggle(t.lineIndex, !t.done)} title={t.done ? 'Mark not done' : 'Mark done'} style={{ width: 18, height: 18, flexShrink: 0, borderRadius: 4, border: `1px solid ${t.done ? 'var(--c-ok)' : 'var(--c-line-bright)'}`, background: t.done ? 'var(--c-ok-soft)' : 'transparent', color: 'var(--c-ok)', cursor: 'pointer', padding: 0, lineHeight: 1, fontSize: 12 }}>
+                <div
+                  key={t.lineIndex}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 9,
+                    padding: '8px 10px',
+                    borderRadius: 'var(--r-2)',
+                    background: sel ? 'var(--sang-soft)' : 'var(--paper)',
+                    border: `1px solid ${sel ? 'color-mix(in srgb, var(--sang) 48%, transparent)' : 'var(--line)'}`
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onToggle(t.lineIndex, !t.done)}
+                    title={t.done ? 'Mark not done' : 'Mark done'}
+                    style={{
+                      width: 18,
+                      height: 18,
+                      flexShrink: 0,
+                      borderRadius: 4,
+                      border: `1px solid ${t.done ? 'var(--c-ok)' : 'var(--c-line-bright)'}`,
+                      background: t.done ? 'var(--c-ok-soft)' : 'transparent',
+                      color: 'var(--c-ok)',
+                      cursor: 'pointer',
+                      padding: 0,
+                      lineHeight: 1,
+                      fontSize: 12
+                    }}
+                  >
                     {t.done ? '✓' : ''}
                   </button>
-                  <button onClick={() => onSelect(t.lineIndex)} style={{ flex: 1, minWidth: 0, textAlign: 'left', background: 'transparent', border: 'none', cursor: 'pointer', font: 'inherit', color: t.done ? 'var(--c-text-faint)' : 'var(--c-text)', fontSize: 13, textDecoration: t.done ? 'line-through' : 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => onSelect(t.lineIndex)}
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      textAlign: 'left',
+                      background: 'transparent',
+                      border: 'none',
+                      cursor: 'pointer',
+                      font: 'inherit',
+                      color: t.done ? 'var(--c-text-faint)' : 'var(--c-text)',
+                      fontSize: 13,
+                      textDecoration: t.done ? 'line-through' : 'none',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
                     {t.text || '(empty)'}
                   </button>
-                  {t.tag ? <span style={{ fontSize: 11, color: 'var(--c-violet)', background: 'var(--c-violet-soft)', padding: '1px 6px', borderRadius: 999, flexShrink: 0 }}>{t.tag}</span> : null}
-                  <button onClick={() => onDelete(t.lineIndex)} title="Delete task" style={{ padding: '2px 6px', background: 'transparent', border: 'none', color: 'var(--c-text-faint)', cursor: 'pointer', font: 'inherit', flexShrink: 0 }}>✕</button>
+                  {sel ? <span className="cd-pill cd-pill-ok" style={{ fontSize: 9.5, padding: '1px 7px' }}>Selected</span> : null}
+                  {t.tag ? <span className="cd-pill" style={{ fontSize: 10 }}>{t.tag}</span> : null}
+                  <button
+                    type="button"
+                    onClick={() => onDelete(t.lineIndex)}
+                    title="Delete task"
+                    style={{ padding: '2px 5px', background: 'transparent', border: 'none', color: 'var(--c-text-faint)', cursor: 'pointer', font: 'inherit', flexShrink: 0 }}
+                  >
+                    ✕
+                  </button>
                 </div>
               )
             })}
           </div>
-          <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+          <div style={{ display: 'flex', gap: 8 }}>
             <input
               ref={addInputRef}
-              style={input}
-              placeholder="Fix the failing test in tests/test_api.py [Bugfix]"
+              className="cd-input"
+              placeholder="Add a task (e.g. Fix flaky retry test [Bugfix])"
               value={newTask}
               onChange={(e) => onNewTaskChange(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') onAdd()
               }}
             />
-            <button style={btn('line', !newTask.trim())} disabled={!newTask.trim()} onClick={onAdd}>Add</button>
+            <button type="button" className="cd-btn" disabled={!newTask.trim()} onClick={onAdd}>+ Add</button>
           </div>
-          <div style={{ ...dim, fontSize: 11, marginTop: 8 }}>Click a task to select it as the run target. The selected task becomes the run&apos;s description; a trailing [Tag] adds a label.</div>
+          <div className="cd-hint">Click any task to select it as the run target. Append <code style={mono}>[Tag]</code> for an optional label.</div>
         </>
       )}
     </div>
@@ -732,7 +912,9 @@ function TaskBoard({
 function ContractEditor({
   cardRef,
   contract,
+  parsedAcceptance,
   missing,
+  folderMissing,
   loopPath,
   expanded,
   expandNonce,
@@ -742,7 +924,9 @@ function ContractEditor({
 }: {
   cardRef: Ref<HTMLDivElement>
   contract: string | null
+  parsedAcceptance: string
   missing: boolean
+  folderMissing: boolean
   loopPath: string
   expanded: boolean
   expandNonce: number
@@ -752,13 +936,9 @@ function ContractEditor({
 }) {
   const [open, setOpen] = useState(expanded)
   const [dirty, setDirty] = useState(false)
-  // "From Documents…" — browse the daemon's confined documents root. pickFile opens a native dialog
-  // on the BEACON host, so a remote Mac can't reach docs living on the mini; /api/documents can.
   const [picker, setPicker] = useState<{ path: string; entries: DocEntry[] | null; error: string | null } | null>(null)
   const pickerSeq = useRef(0)
 
-  // Auto-expand when the walkthrough needs eyes here (Composed mode, missing file, no Acceptance) or
-  // the checklist jump-link fires (nonce). Expand-only — never auto-collapses a card the user opened.
   useEffect(() => {
     if (expanded) setOpen(true)
   }, [expanded, expandNonce])
@@ -815,30 +995,52 @@ function ContractEditor({
     [onChange]
   )
 
+  const hasAcceptance = Boolean(parsedAcceptance.trim())
+
   return (
-    <div style={card} ref={cardRef}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <button onClick={() => setOpen((o) => !o)} style={{ ...label, background: 'transparent', border: 'none', cursor: 'pointer', font: 'inherit', letterSpacing: '0.06em' }}>
-          {open ? '▾' : '▸'} Step 2 · LOOP.md contract
-        </button>
-        <span style={{ flex: 1 }} />
+    <div className="cd-card" ref={cardRef}>
+      <div className="cd-card-head">
         <button
-          style={btn('line')}
-          onClick={() => void (picker ? closePicker() : browseDocs(''))}
-          title="Load a contract from the daemon's documents library (works from a remote Beacon)"
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 9, background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', font: 'inherit' }}
         >
-          From Documents…
+          <span className={`cd-step-num${hasAcceptance ? ' is-done' : ''}`}>{hasAcceptance ? '✓' : '2'}</span>
+          <span className="cd-eyebrow">{open ? '▾' : '▸'} Verification Rules (LOOP.md)</span>
         </button>
-        <button style={btn('line')} onClick={() => void dropIn()} title="Load a Markdown contract from elsewhere">Drop in .md</button>
-        {missing ? <button style={btn('arc')} onClick={onGenerate}>Generate template</button> : null}
+        <div className="cd-pills">
+          {hasAcceptance ? (
+            <span className="cd-pill cd-pill-ok" title={parsedAcceptance}>
+              ✓ {parsedAcceptance.length > 28 ? `${parsedAcceptance.slice(0, 28)}…` : parsedAcceptance}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            className="cd-btn cd-btn-sm"
+            onClick={() => void (picker ? closePicker() : browseDocs(''))}
+            title="Load a contract from Prometheus Documents"
+          >
+            From Documents…
+          </button>
+          <button type="button" className="cd-btn cd-btn-sm" onClick={() => void dropIn()} title="Load a local .md file">
+            Drop in .md
+          </button>
+          {missing && !folderMissing ? (
+            <button type="button" className="cd-btn cd-btn-primary cd-btn-sm" onClick={onGenerate}>
+              Generate template
+            </button>
+          ) : null}
+        </div>
       </div>
+
       {picker ? (
-        <div style={{ marginTop: 10, border: '1px solid var(--c-line)', borderRadius: 6, background: 'var(--c-inset)' }}>
+        <div style={{ border: '1px solid var(--c-line)', borderRadius: 8, background: 'var(--paper)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '7px 10px', borderBottom: '1px solid var(--c-line)' }}>
             {docBreadcrumbs(picker.path).map((c, i, arr) => (
               <span key={c.path} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
                 {i > 0 ? <span style={{ color: 'var(--c-text-faint)', fontSize: 11 }}>/</span> : null}
                 <button
+                  type="button"
                   onClick={() => void browseDocs(c.path)}
                   disabled={i === arr.length - 1}
                   style={{
@@ -848,10 +1050,7 @@ function ContractEditor({
                     font: 'inherit',
                     fontSize: 12,
                     color: i === arr.length - 1 ? 'var(--c-text)' : 'var(--c-text-dim)',
-                    padding: 0,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap'
+                    padding: 0
                   }}
                 >
                   {c.name}
@@ -859,7 +1058,7 @@ function ContractEditor({
               </span>
             ))}
             <span style={{ flex: 1 }} />
-            <button onClick={closePicker} title="Close" style={{ background: 'transparent', border: 'none', color: 'var(--c-text-faint)', cursor: 'pointer', font: 'inherit', padding: '0 2px' }}>✕</button>
+            <button type="button" onClick={closePicker} title="Close" style={{ background: 'transparent', border: 'none', color: 'var(--c-text-faint)', cursor: 'pointer', font: 'inherit' }}>✕</button>
           </div>
           {picker.error ? (
             <div style={{ color: 'var(--c-err)', fontSize: 12, padding: 10 }}>{picker.error}</div>
@@ -874,6 +1073,7 @@ function ContractEditor({
                 return (
                   <button
                     key={en.name}
+                    type="button"
                     onClick={() => void (en.type === 'dir' ? browseDocs(rel) : loadDoc(rel))}
                     style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', textAlign: 'left', padding: '6px 10px', background: 'transparent', border: 'none', cursor: 'pointer', font: 'inherit', fontSize: 13, color: 'var(--c-text)' }}
                   >
@@ -886,58 +1086,79 @@ function ContractEditor({
           )}
         </div>
       ) : null}
+
       {open ? (
-        <div style={{ ...dim, fontSize: 12, marginTop: 8 }}>
-          Acceptance is the shell command that must exit 0 for the run to be done — the agent iterates until this goes green or a cap hits.
-        </div>
-      ) : null}
-      {open ? (
-        missing ? (
-          <div style={{ ...dim, marginTop: 10 }}>No LOOP.md yet. Generate a template (done-signal + caps + conventions) or drop one in.</div>
-        ) : contract == null ? (
-          <div style={{ ...dim, marginTop: 10 }}>Loading…</div>
-        ) : (
-          <div style={{ marginTop: 10 }}>
-            <textarea
-              style={{ ...input, fontFamily: MONO, minHeight: 150, resize: 'vertical', lineHeight: 1.5 }}
-              value={contract}
-              spellCheck={false}
-              onChange={(e) => {
-                onChange(e.target.value)
-                setDirty(true)
-              }}
-            />
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
-              <span style={{ ...dim, fontFamily: MONO, fontSize: 11, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{loopPath}</span>
-              <button
-                style={btn('arc', !dirty)}
-                disabled={!dirty}
-                onClick={() => {
-                  onSave(contract)
-                  setDirty(false)
-                }}
-              >
-                {dirty ? 'Save' : 'Saved'}
-              </button>
-            </div>
+        <>
+          <div className="cd-hint">
+            The <code style={mono}>Acceptance:</code> command must exit 0 for the run to succeed — Prometheus iterates until it goes green or hits your budget cap.
           </div>
-        )
+          {folderMissing ? (
+            <div style={dim}>Unavailable until the repository folder exists on this computer.</div>
+          ) : missing ? (
+            <div style={dim}>No <code style={mono}>LOOP.md</code> yet — click <strong>Generate template</strong> or load one from Documents.</div>
+          ) : contract == null ? (
+            <div style={dim}>Loading contract…</div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <textarea
+                className="cd-textarea cd-mono"
+                style={{ minHeight: 150, resize: 'vertical', lineHeight: 1.5 }}
+                value={contract}
+                spellCheck={false}
+                onChange={(e) => {
+                  onChange(e.target.value)
+                  setDirty(true)
+                }}
+              />
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <span className="cd-hint cd-mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{loopPath}</span>
+                <button
+                  type="button"
+                  className="cd-btn cd-btn-primary cd-btn-sm"
+                  disabled={!dirty}
+                  onClick={() => {
+                    onSave(contract)
+                    setDirty(false)
+                  }}
+                >
+                  {dirty ? 'Save LOOP.md' : 'Saved'}
+                </button>
+              </div>
+            </div>
+          )}
+        </>
       ) : null}
     </div>
   )
 }
 
-function PayloadPreview({ payload, selectedTask }: { payload: CodingLaunchRequest; selectedTask: string }) {
+function PayloadPreview({ payload, selectedTask, showJson }: { payload: CodingLaunchRequest; selectedTask: string; showJson: boolean }) {
+  const [inspectOpen, setInspectOpen] = useState(showJson)
+  useEffect(() => {
+    if (showJson) setInspectOpen(true)
+  }, [showJson])
+
   const copy = (): void => void navigator.clipboard?.writeText(JSON.stringify(payload, null, 2)).catch(() => undefined)
   return (
-    <div>
-      <div style={{ ...dim, marginBottom: 8 }}>
-        Task: <span style={{ color: 'var(--c-text)' }}>{selectedTask || '(none selected)'}</span>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div className="cd-pills">
+        <span className="cd-pill cd-pill-ok">✓ Folder verified</span>
+        <span className="cd-pill cd-pill-ok">✓ Task: {selectedTask.length > 42 ? `${selectedTask.slice(0, 42)}…` : selectedTask}</span>
+        <span className="cd-pill cd-pill-ok">
+          ✓ Check: {payload.max_rounds ?? 30}r / {Math.round((payload.max_wall_seconds ?? 1200) / 60)}m
+        </span>
+        <button type="button" className="cd-chip" onClick={() => setInspectOpen((v) => !v)}>
+          {inspectOpen ? 'Hide JSON' : 'Inspect JSON'}
+        </button>
       </div>
-      <pre style={{ ...mono, margin: 0, padding: 10, background: 'var(--c-void)', borderRadius: 6, overflowX: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: 'var(--c-text)' }}>
-        {JSON.stringify(payload, null, 2)}
-      </pre>
-      <button style={{ ...btn('line'), marginTop: 8 }} onClick={copy}>Copy payload</button>
+      {inspectOpen ? (
+        <div>
+          <pre style={{ ...mono, margin: 0, padding: 10, background: 'var(--paper)', border: '1px solid var(--line)', borderRadius: 6, overflowX: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: 'var(--c-text)' }}>
+            {JSON.stringify(payload, null, 2)}
+          </pre>
+          <button type="button" className="cd-btn cd-btn-sm" style={{ marginTop: 8 }} onClick={copy}>Copy payload</button>
+        </div>
+      ) : null}
     </div>
   )
 }

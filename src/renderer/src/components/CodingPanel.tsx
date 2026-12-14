@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { isAuthError } from '@shared/daemon-api'
+import { asList, isAuthError } from '@shared/daemon-api'
 import {
   CODING_DEFAULTS,
   codingGitCommands,
@@ -19,41 +19,47 @@ import {
 import { NotAuthorized } from './NotAuthorized'
 import { useGateway } from '../gateway-store'
 
-// Coding surface (Phase C) — launch a sandboxed iterate-to-green coding run on the daemon
-// (POST /api/code), watch it, and review the terminal artifact. REVIEW-ONLY: no merge, no push from
-// Beacon — the artifact branch lives in the daemon-side sandbox clone and the owner acts on it via
-// the copy-able git commands shown here.
-// LIVE: while running, the Live view streams per-ROUND progression from the daemon's authed WS
-// (coding_round / coding_complete / coding_stream_error — Prometheus PR #48), in step with the run.
-// v1 limitation: per-round TOOL NAME and TEST pass/fail are NOT on the wire (tool_calls has no
-// session_id — survey finding); that detail is a tracked daemon follow-up.
+// Coding surface (Phase C + Codex Forge UX) — launch a sandboxed iterate-to-green coding run on
+// the daemon (POST /api/code), watch it, and review the terminal artifact. REVIEW-ONLY: no merge,
+// no push from Beacon — the artifact branch lives in the daemon-side sandbox clone and the owner
+// acts on it via the copy-able git commands shown here.
 
 const MONO = 'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)'
 const POLL_MS = 2_500
 
-const panel: CSSProperties = { flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }
-const head: CSSProperties = { padding: '10px 16px', borderBottom: '1px solid var(--c-line)', background: 'var(--c-raise)', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8 }
-const bodyWrap: CSSProperties = { flex: 1, overflow: 'auto', padding: 16 }
-const label: CSSProperties = { fontSize: 12, color: 'var(--c-text-dim)', display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 12 }
-const field: CSSProperties = { fontSize: 13, padding: '8px 10px', borderRadius: 6, border: '1px solid var(--c-line)', background: 'var(--c-base)', color: 'var(--c-text)', outline: 'none', font: 'inherit', width: '100%', boxSizing: 'border-box' }
-const mono: CSSProperties = { ...field, fontFamily: MONO }
-const btn = (primary = false, disabled = false): CSSProperties => ({
-  fontSize: 13,
-  padding: '8px 16px',
-  borderRadius: 6,
-  border: `1px solid ${primary ? 'var(--c-arc)' : 'var(--c-line)'}`,
-  background: disabled ? 'var(--c-base)' : primary ? 'var(--c-arc)' : 'var(--c-inset)',
-  color: disabled ? 'var(--c-text-faint)' : primary ? 'var(--c-on-arc)' : 'var(--c-text)',
-  cursor: disabled ? 'not-allowed' : 'pointer',
-  font: 'inherit'
-})
-const card: CSSProperties = { border: '1px solid var(--c-line)', borderRadius: 8, padding: 14, marginBottom: 12, background: 'var(--c-raise)', flexShrink: 0 }
+interface ChatProjectChoice {
+  id: string
+  name?: string
+  folder?: string
+}
+
+const VERIFY_PRESETS = [
+  { label: 'pytest', cmd: 'PYTHONPATH=src python3 -m pytest tests/ -q' },
+  { label: 'npm test', cmd: 'npm test' },
+  { label: 'cargo test', cmd: 'cargo test' },
+  { label: 'go test', cmd: 'go test ./...' }
+] as const
+
+const BUDGET_PRESETS = [
+  { key: 'quick', label: 'Quick · 10r / 5m', rounds: '10', wall: '300' },
+  { key: 'standard', label: 'Standard · 30r / 20m', rounds: String(CODING_DEFAULTS.maxRounds), wall: String(CODING_DEFAULTS.maxWallSeconds) },
+  { key: 'deep', label: 'Deep · 60r / 45m', rounds: '60', wall: '2700' }
+] as const
+
 const pre: CSSProperties = { margin: 0, fontFamily: MONO, fontSize: 12, color: 'var(--c-text)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }
 const dim: CSSProperties = { fontSize: 12, color: 'var(--c-text-dim)' }
 const toneColor = (t: 'ok' | 'warn' | 'err'): string => (t === 'ok' ? 'var(--c-ok)' : t === 'err' ? 'var(--c-err)' : 'var(--c-warn)')
 
 function copyText(s: string): void {
   void navigator.clipboard?.writeText(s).catch(() => undefined)
+}
+
+function fmtMinutes(wallStr: string): string {
+  const secs = Number(wallStr)
+  if (!Number.isFinite(secs) || secs <= 0) return ''
+  if (secs < 60) return `${Math.round(secs)} sec`
+  const mins = Math.round(secs / 60)
+  return `${mins} min`
 }
 
 interface ActiveRun {
@@ -68,6 +74,8 @@ export function CodingPanel() {
   const [acceptance, setAcceptance] = useState('')
   const [maxRounds, setMaxRounds] = useState(String(CODING_DEFAULTS.maxRounds))
   const [maxWall, setMaxWall] = useState(String(CODING_DEFAULTS.maxWallSeconds))
+  const [customBudget, setCustomBudget] = useState(false)
+  const [projects, setProjects] = useState<ChatProjectChoice[]>([])
   const [launching, setLaunching] = useState(false)
   const [formErr, setFormErr] = useState<string | null>(null)
   const [authErr, setAuthErr] = useState(false)
@@ -78,6 +86,22 @@ export function CodingPanel() {
   const [report, setReport] = useState<CodingRunReport | null>(null)
   const [, forceTick] = useState(0) // re-render the elapsed clock while running
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  // Optional helper: load known project folders for 1-click repo selection.
+  useEffect(() => {
+    const b = window.beacon
+    if (!b) return
+    let alive = true
+    void (b.daemon.get('/api/chat-projects') as Promise<{ projects?: ChatProjectChoice[] }>)
+      .then((res) => {
+        if (!alive) return
+        setProjects(asList<ChatProjectChoice>(res?.projects).filter((p) => Boolean(p.folder)))
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [])
 
   const launch = useCallback(async (): Promise<void> => {
     const b = window.beacon
@@ -146,8 +170,6 @@ export function CodingPanel() {
     if (!b || !run) return
     setStopping(true)
     try {
-      // POST /api/code/{id}/stop — the daemon SIGTERM→SIGKILLs the run; the poll picks up the
-      // 'killed' status and flips this panel to review.
       await b.daemon.write(`/api/code/${encodeURIComponent(run.managedId)}/stop`)
     } catch (e) {
       if (isAuthError(e)) setAuthErr(true)
@@ -166,9 +188,10 @@ export function CodingPanel() {
 
   if (authErr) {
     return (
-      <div style={panel}>
-        <div style={head}><Title /></div>
-        <div style={bodyWrap}><NotAuthorized what="coding runs" /></div>
+      <div className="cd-shell">
+        <div className="cd-scroll">
+          <NotAuthorized what="coding runs" />
+        </div>
       </div>
     )
   }
@@ -178,35 +201,63 @@ export function CodingPanel() {
   const phase = run ? runPhase(status?.status, !!report) : 'launch'
 
   return (
-    <div style={panel}>
-      <div style={head}>
-        <Title />
-        <div style={{ flex: 1 }} />
-        {run ? (
-          <button style={btn(false)} onClick={reset} title="Start a new coding run">
-            ＋ New run
-          </button>
-        ) : null}
-      </div>
-      <div style={bodyWrap}>
-        {phase === 'launch' ? (
-          <LaunchForm
-            {...{ repo, setRepo, task, setTask, acceptance, setAcceptance, maxRounds, setMaxRounds, maxWall, setMaxWall, launching, formErr }}
-            onLaunch={() => void launch()}
-          />
-        ) : phase === 'running' ? (
-          <LiveRun run={run!} status={status} live={live} onStop={() => void stop()} stopping={stopping} />
-        ) : (
-          <ArtifactReview run={run!} status={status} report={report} />
-        )}
+    <div className="cd-shell">
+      <div className="cd-scroll">
+        <div className="cd-max">
+          <div className="cd-hero">
+            <div className="cd-hero-copy">
+              <h2 className="cd-hero-title">
+                {phase === 'launch' ? 'Run a Sandboxed Coding Task' : phase === 'running' ? 'Coding Run in Progress' : 'Review Run Artifact'}
+              </h2>
+              <p className="cd-hero-sub">
+                Prometheus copies your repository into an isolated sandbox, iterates until your verification check passes, and leaves a clean branch for review.
+              </p>
+            </div>
+            <div className="cd-hero-actions">
+              {run ? (
+                <button className="cd-btn" onClick={reset} title="Start a new coding run">
+                  + New run
+                </button>
+              ) : (
+                <div className="cd-pills">
+                  <span className="cd-pill cd-pill-ok">✓ Isolated Copy</span>
+                  <span className="cd-pill cd-pill-arc">Branch Only</span>
+                  <span className="cd-pill">Never Merges/Pushes</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {phase === 'launch' ? (
+            <LaunchForm
+              {...{
+                repo,
+                setRepo,
+                task,
+                setTask,
+                acceptance,
+                setAcceptance,
+                maxRounds,
+                setMaxRounds,
+                maxWall,
+                setMaxWall,
+                customBudget,
+                setCustomBudget,
+                projects,
+                launching,
+                formErr
+              }}
+              onLaunch={() => void launch()}
+            />
+          ) : phase === 'running' ? (
+            <LiveRun run={run!} status={status} live={live} onStop={() => void stop()} stopping={stopping} />
+          ) : (
+            <ArtifactReview run={run!} status={status} report={report} />
+          )}
+        </div>
       </div>
     </div>
   )
-}
-
-/** The pill row above already says "Run" (R2); this row carries only the caption and the actions. */
-function Title() {
-  return <span style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>One coding task, in one repository</span>
 }
 
 function LaunchForm(props: {
@@ -215,42 +266,185 @@ function LaunchForm(props: {
   acceptance: string; setAcceptance: (s: string) => void
   maxRounds: string; setMaxRounds: (s: string) => void
   maxWall: string; setMaxWall: (s: string) => void
+  customBudget: boolean; setCustomBudget: (b: boolean) => void
+  projects: ChatProjectChoice[]
   launching: boolean; formErr: string | null
   onLaunch: () => void
 }) {
-  const ready = props.repo.trim() && props.task.trim() && props.acceptance.trim() && !props.launching
+  const ready = Boolean(props.repo.trim() && props.task.trim() && props.acceptance.trim() && !props.launching)
+  const activeBudgetKey = BUDGET_PRESETS.find((p) => p.rounds === props.maxRounds && p.wall === props.maxWall)?.key ?? null
+
   return (
-    <div style={{ maxWidth: 720 }}>
-      <p style={{ ...dim, marginTop: 0, lineHeight: 1.5 }}>
-        Prometheus copies the repository, works on the task in a sandbox until your check passes, and leaves the result on a
-        branch for you to review. It never merges or pushes. The folder is on the computer running Prometheus.
-      </p>
-      <label style={label}>
-        Repository folder (on the computer running Prometheus, a git repository)
-        <input style={mono} value={props.repo} onChange={(e) => props.setRepo(e.target.value)} placeholder="/path/to/your-project" spellCheck={false} />
-      </label>
-      <label style={label}>
-        Task
-        <textarea style={{ ...field, minHeight: 70, resize: 'vertical' }} value={props.task} onChange={(e) => props.setTask(e.target.value)} placeholder="What should the agent do?" />
-      </label>
-      <label style={label}>
-        Acceptance command (must exit 0 for the task to count as converted)
-        <input style={mono} value={props.acceptance} onChange={(e) => props.setAcceptance(e.target.value)} placeholder="PYTHONPATH=src python3 -m pytest tests/ -q" spellCheck={false} />
-      </label>
-      <div style={{ display: 'flex', gap: 12 }}>
-        <label style={{ ...label, flex: 1 }}>
-          Max rounds
-          <input style={field} type="number" value={props.maxRounds} onChange={(e) => props.setMaxRounds(e.target.value)} />
-        </label>
-        <label style={{ ...label, flex: 1 }}>
-          Max wall seconds
-          <input style={field} type="number" value={props.maxWall} onChange={(e) => props.setMaxWall(e.target.value)} />
-        </label>
+    <div className="cd-two-col">
+      <div className="cd-card">
+        <div className="cd-field-group">
+          <div className="cd-label-row">
+            <span>1. Project Folder</span>
+            <span className="cd-hint">Git repo on the Prometheus machine</span>
+          </div>
+          <input
+            className="cd-input cd-mono"
+            value={props.repo}
+            onChange={(e) => props.setRepo(e.target.value)}
+            placeholder="/path/to/your-project"
+            spellCheck={false}
+          />
+          {props.projects.length > 0 ? (
+            <div className="cd-chips">
+              {props.projects.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`cd-chip${props.repo.trim() === (p.folder ?? '').trim() ? ' is-sel' : ''}`}
+                  onClick={() => p.folder && props.setRepo(p.folder)}
+                  title={p.folder}
+                >
+                  {p.name || p.id}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="cd-field-group">
+          <div className="cd-label-row">
+            <span>2. What should Prometheus build or fix?</span>
+            <span className="cd-hint">Plain English works best</span>
+          </div>
+          <textarea
+            className="cd-textarea"
+            style={{ minHeight: 84, resize: 'vertical', lineHeight: 1.5 }}
+            value={props.task}
+            onChange={(e) => props.setTask(e.target.value)}
+            placeholder="Describe the feature, bugfix, or refactor…"
+          />
+        </div>
+
+        <div className="cd-field-group">
+          <div className="cd-label-row">
+            <span>3. Verification Check</span>
+            <span className="cd-hint">Passes when exit code = 0</span>
+          </div>
+          <input
+            className="cd-input cd-mono"
+            value={props.acceptance}
+            onChange={(e) => props.setAcceptance(e.target.value)}
+            placeholder="PYTHONPATH=src python3 -m pytest tests/ -q"
+            spellCheck={false}
+          />
+          <div className="cd-chips">
+            {VERIFY_PRESETS.map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                className={`cd-chip${props.acceptance.trim() === preset.cmd ? ' is-sel' : ''}`}
+                onClick={() => props.setAcceptance(preset.cmd)}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="cd-field-group">
+          <div className="cd-label-row">
+            <span>4. Safety Budget</span>
+            <span className="cd-hint">
+              {props.maxRounds || CODING_DEFAULTS.maxRounds} rounds · {fmtMinutes(props.maxWall) || '20 min'} max
+            </span>
+          </div>
+          <div className="cd-chips">
+            {BUDGET_PRESETS.map((preset) => (
+              <button
+                key={preset.key}
+                type="button"
+                className={`cd-chip${!props.customBudget && activeBudgetKey === preset.key ? ' is-sel' : ''}`}
+                onClick={() => {
+                  props.setMaxRounds(preset.rounds)
+                  props.setMaxWall(preset.wall)
+                  props.setCustomBudget(false)
+                }}
+              >
+                {preset.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              className={`cd-chip${props.customBudget || !activeBudgetKey ? ' is-sel' : ''}`}
+              onClick={() => props.setCustomBudget(!props.customBudget)}
+            >
+              Custom…
+            </button>
+          </div>
+          {props.customBudget || !activeBudgetKey ? (
+            <div className="cd-two-equal" style={{ marginTop: 4 }}>
+              <label className="cd-field-group">
+                <span className="cd-hint">Max rounds</span>
+                <input
+                  className="cd-input cd-mono"
+                  type="number"
+                  min={1}
+                  value={props.maxRounds}
+                  onChange={(e) => props.setMaxRounds(e.target.value)}
+                />
+              </label>
+              <label className="cd-field-group">
+                <span className="cd-hint">Max wall seconds ({fmtMinutes(props.maxWall) || '—'})</span>
+                <input
+                  className="cd-input cd-mono"
+                  type="number"
+                  min={30}
+                  value={props.maxWall}
+                  onChange={(e) => props.setMaxWall(e.target.value)}
+                />
+              </label>
+            </div>
+          ) : null}
+        </div>
+
+        {props.formErr ? <div className="cd-banner cd-banner-err" style={{ fontSize: 12 }}>{props.formErr}</div> : null}
+
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', paddingTop: 2 }}>
+          <button type="button" className="cd-btn cd-btn-primary" disabled={!ready} onClick={props.onLaunch}>
+            {props.launching ? 'Launching…' : '▶ Launch Sandboxed Run'}
+          </button>
+          <span className="cd-hint">Zero changes to your working tree</span>
+        </div>
       </div>
-      {props.formErr ? <div style={{ fontSize: 12, color: 'var(--c-err)', marginBottom: 10 }}>{props.formErr}</div> : null}
-      <button style={btn(true, !ready)} disabled={!ready} onClick={props.onLaunch}>
-        {props.launching ? 'Launching…' : 'Launch run'}
-      </button>
+
+      <div className="cd-card cd-card-subtle">
+        <div className="cd-eyebrow">How a Run Works</div>
+        <div className="cd-guide-list">
+          <div className="cd-guide-item">
+            <span className="cd-step-num">1</span>
+            <div>
+              <strong>Clones into a sandbox</strong>
+              <span>Your real checkout and uncommitted edits are never touched.</span>
+            </div>
+          </div>
+          <div className="cd-guide-item">
+            <span className="cd-step-num">2</span>
+            <div>
+              <strong>Iterates until green</strong>
+              <span>Runs your verification check after edits and self-corrects failures.</span>
+            </div>
+          </div>
+          <div className="cd-guide-item">
+            <span className="cd-step-num">3</span>
+            <div>
+              <strong>Stops cleanly on budget</strong>
+              <span>Automatically halts at your round or time limit if it stops converging.</span>
+            </div>
+          </div>
+          <div className="cd-guide-item">
+            <span className="cd-step-num is-done">✓</span>
+            <div>
+              <strong>Review-ready branch &amp; diff</strong>
+              <span>Inspect the unified diff and copy git review commands — Beacon never merges or pushes.</span>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   )
 }
@@ -259,42 +453,51 @@ function LiveRun({ run, status, live, onStop, stopping }: { run: ActiveRun; stat
   const elapsed = elapsedSeconds(status?.started_at, status?.ended_at, Date.now())
   const rounds = live?.rounds ?? []
   const scrollRef = useRef<HTMLDivElement | null>(null)
-  // Auto-scroll the round list to the latest as rounds stream in.
   useEffect(() => {
     const el = scrollRef.current
     if (el) el.scrollTop = el.scrollHeight
   }, [rounds.length])
+
   return (
-    <div style={{ maxWidth: 720 }}>
-      <div style={card}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <Spinner />
-          <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--c-text)' }}>
-            {live?.complete ? 'Finishing…' : status?.status === 'running' || !status ? 'Running' : status.status}
-          </span>
-          <span style={{ ...dim, fontFamily: MONO }}>· {elapsed}s</span>
-          {rounds.length ? <span style={{ ...dim, fontFamily: MONO }}>· round {rounds[rounds.length - 1].roundIndex}</span> : null}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 840 }}>
+      <div className="cd-card cd-card-hero">
+        <div className="cd-card-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Spinner />
+            <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--c-text)' }}>
+              {live?.complete ? 'Finishing…' : status?.status === 'running' || !status ? 'Running in sandbox' : status.status}
+            </span>
+            <span className="cd-pill">{elapsed}s</span>
+            {rounds.length ? <span className="cd-pill cd-pill-arc">round {rounds[rounds.length - 1].roundIndex}</span> : null}
+          </div>
+          <button className="cd-btn cd-btn-danger cd-btn-sm" disabled={stopping} onClick={onStop} title="Stop this coding run">
+            {stopping ? 'Stopping…' : 'Stop run'}
+          </button>
         </div>
-        <div style={{ ...dim, marginTop: 8 }}>
-          Branch <code style={{ fontFamily: MONO, color: 'var(--c-arc)' }}>coding/{run.codingId}</code> · managed task{' '}
+        <div style={dim}>
+          Branch <code style={{ fontFamily: MONO, color: 'var(--c-arc)' }}>coding/{run.codingId}</code> · task{' '}
           <code style={{ fontFamily: MONO }}>{run.managedId}</code>
         </div>
       </div>
 
       {live?.streamError ? (
-        <div style={{ ...card, borderColor: 'var(--c-warn)' }}>
-          <span style={{ color: 'var(--c-warn)', fontSize: 13 }}>⚠ Live updates interrupted</span>
-          <div style={{ ...dim, marginTop: 4 }}>
-            The round stream hit an error ({live.streamError}). The run itself continues on the computer running Prometheus,
-            and the final report will still load here when it ends.
+        <div className="cd-banner cd-banner-warn">
+          <div>
+            <strong style={{ display: 'block', fontSize: 12.5 }}>Live updates interrupted</strong>
+            <div style={{ fontSize: 12, marginTop: 2 }}>
+              The round stream hit an error ({live.streamError}). The run continues on Prometheus and the final report will load when it ends.
+            </div>
           </div>
         </div>
       ) : null}
 
-      <SectionTitle>Rounds</SectionTitle>
-      <div style={{ ...card, padding: 0, overflow: 'hidden' }}>
+      <div className="cd-card" style={{ padding: 0, overflow: 'hidden' }}>
+        <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--line)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <span className="cd-eyebrow">Live Rounds</span>
+          <span className="cd-hint">{rounds.length} completed</span>
+        </div>
         {rounds.length === 0 ? (
-          <div style={{ ...dim, padding: 14 }}>Waiting for the first round… (the model is starting up)</div>
+          <div style={{ ...dim, padding: 16 }}>Waiting for the first round… (the model is starting up)</div>
         ) : (
           <div ref={scrollRef} style={{ maxHeight: 420, overflow: 'auto' }}>
             {rounds.map((r, i) => (
@@ -303,10 +506,6 @@ function LiveRun({ run, status, live, onStop, stopping }: { run: ActiveRun; stat
           </div>
         )}
       </div>
-
-      <button style={{ ...btn(false, stopping), marginTop: 12 }} disabled={stopping} onClick={onStop} title="Stop this coding run">
-        {stopping ? 'Stopping…' : 'Stop run'}
-      </button>
     </div>
   )
 }
@@ -336,51 +535,54 @@ function ArtifactReview({ run, status, report }: { run: ActiveRun; status: Codin
   const verdict = codingStateLabel(report, status?.status)
   const cmds = codingGitCommands(report)
   return (
-    <div style={{ maxWidth: 820 }}>
-      <div style={card}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span style={{ fontSize: 15, fontWeight: 700, color: toneColor(verdict.tone) }}>{verdict.text}</span>
-          {report?.acceptance_exit != null ? (
-            <span style={{ ...dim, fontFamily: MONO }}>· acceptance exit {report.acceptance_exit}</span>
-          ) : null}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 920 }}>
+      <div className="cd-card cd-card-hero">
+        <div className="cd-card-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span style={{ fontSize: 15, fontWeight: 700, color: toneColor(verdict.tone) }}>{verdict.text}</span>
+            {report?.acceptance_exit != null ? (
+              <span className={`cd-pill${report.acceptance_exit === 0 ? ' cd-pill-ok' : ' cd-pill-err'}`}>
+                exit {report.acceptance_exit}
+              </span>
+            ) : null}
+          </div>
+          <div className="cd-pills">
+            {report?.rounds_used != null ? <span className="cd-pill">{report.rounds_used} rounds</span> : null}
+            {report?.episodes != null ? <span className="cd-pill">{report.episodes} episodes</span> : null}
+            {report?.wall_seconds != null ? <span className="cd-pill">{Math.round(report.wall_seconds)}s</span> : null}
+          </div>
         </div>
-        {report?.reason ? <div style={{ ...dim, marginTop: 6 }}>{report.reason}</div> : null}
-        <div style={{ ...dim, marginTop: 8, display: 'flex', gap: 16, flexWrap: 'wrap', fontFamily: MONO }}>
-          {report?.rounds_used != null ? <span>rounds {report.rounds_used}</span> : null}
-          {report?.episodes != null ? <span>episodes {report.episodes}</span> : null}
-          {report?.wall_seconds != null ? <span>{Math.round(report.wall_seconds)}s</span> : null}
-        </div>
+        {report?.reason ? <div style={dim}>{report.reason}</div> : null}
       </div>
 
-      <SectionTitle>Branch</SectionTitle>
-      <div style={card}>
+      <div className="cd-card">
+        <span className="cd-eyebrow">Branch</span>
         <code style={{ fontFamily: MONO, color: 'var(--c-arc)', fontSize: 13 }}>{report?.branch ?? `coding/${run.codingId}`}</code>
-        {report?.diff_stat ? <pre style={{ ...pre, marginTop: 10 }}>{report.diff_stat}</pre> : null}
+        {report?.diff_stat ? <pre style={{ ...pre, marginTop: 4 }}>{report.diff_stat}</pre> : null}
       </div>
 
-      <SectionTitle>Diff</SectionTitle>
       <DiffView managedId={run.managedId} />
 
-      <SectionTitle>Final test output</SectionTitle>
-      <div style={card}>
+      <div className="cd-card">
+        <span className="cd-eyebrow">Final Verification Output</span>
         {report?.acceptance_output_tail ? (
           <pre style={pre}>{report.acceptance_output_tail}</pre>
         ) : (
-          <div style={dim}>{status?.error ? status.error : 'No acceptance output captured.'}</div>
+          <div style={dim}>{status?.error ? status.error : 'No verification output captured.'}</div>
         )}
       </div>
 
       {cmds.length ? (
-        <>
-          <SectionTitle>Review it yourself (review-only — Beacon never merges or pushes)</SectionTitle>
-          <div style={card}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <span style={dim}>Run these on the computer running Prometheus:</span>
-              <button style={btn(false)} onClick={() => copyText(cmds.join('\n'))}>⧉ Copy all</button>
+        <div className="cd-card">
+          <div className="cd-card-head">
+            <div>
+              <div className="cd-eyebrow">Review It Yourself</div>
+              <div style={{ ...dim, marginTop: 2 }}>Review-only — Beacon never merges or pushes. Run on the Prometheus machine:</div>
             </div>
-            <pre style={pre}>{cmds.join('\n')}</pre>
+            <button className="cd-btn cd-btn-sm" onClick={() => copyText(cmds.join('\n'))}>Copy commands</button>
           </div>
-        </>
+          <pre style={{ ...pre, padding: 10, borderRadius: 6, background: 'var(--paper)', border: '1px solid var(--line)' }}>{cmds.join('\n')}</pre>
+        </div>
       ) : null}
     </div>
   )
@@ -424,33 +626,27 @@ function DiffView({ managedId }: { managedId: string }) {
     }
   }, [managedId])
 
-  if (state === 'loading') return <div style={{ ...card, ...dim }}>Loading diff…</div>
-  if (state === 'error') return <div style={{ ...card, ...dim }}>Couldn&apos;t load the diff. Use the git commands below.</div>
-  if (state === 'empty') return <div style={{ ...card, ...dim }}>No diff (the run produced no committed artifact — e.g. stopped or errored early).</div>
+  if (state === 'loading') return <div className="cd-card"><span style={dim}>Loading diff…</span></div>
+  if (state === 'error') return <div className="cd-card"><span style={dim}>Couldn&apos;t load the diff. Use the git commands below.</span></div>
+  if (state === 'empty') return <div className="cd-card"><span style={dim}>No diff (the run produced no committed artifact — e.g. stopped or errored early).</span></div>
   const lines = diff.split('\n')
   return (
-    <div style={{ ...card, padding: 0, overflow: 'hidden' }}>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '6px 10px', borderBottom: '1px solid var(--c-line)' }}>
-        <button style={btn(false)} onClick={() => copyText(diff)}>⧉ Copy diff</button>
+    <div className="cd-card" style={{ padding: 0, overflow: 'hidden' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', borderBottom: '1px solid var(--line)' }}>
+        <span className="cd-eyebrow">Unified Diff</span>
+        <button className="cd-btn cd-btn-sm" onClick={() => copyText(diff)}>Copy diff</button>
       </div>
-      <pre style={{ ...pre, padding: 12, overflow: 'auto', maxHeight: 520, lineHeight: 1.5 }}>
+      <pre style={{ ...pre, padding: 14, overflow: 'auto', maxHeight: 520, lineHeight: 1.5 }}>
         {lines.map((ln, i) => (
           <div key={i} style={{ color: diffToneColor[diffLineTone(ln)] }}>{ln || ' '}</div>
         ))}
       </pre>
-      {truncated ? <div style={{ ...dim, padding: '0 12px 10px' }}>… diff truncated at 256 KB — use the git commands below for the full change.</div> : null}
+      {truncated ? <div style={{ ...dim, padding: '0 14px 12px' }}>… diff truncated at 256 KB — use the git commands below for the full change.</div> : null}
     </div>
   )
 }
 
-function SectionTitle({ children }: { children: React.ReactNode }) {
-  return <div style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--c-text-dim)', margin: '4px 0 8px' }}>{children}</div>
-}
-
 function Spinner() {
-  // A steady arc-tinted dot, not an animated spinner — there's no global spin keyframe and the
-  // design system keeps the message/run area motion-free (reduced-motion friendly). The elapsed
-  // clock ticking beside it already signals liveness.
   return (
     <span
       style={{ width: 9, height: 9, borderRadius: '50%', background: 'var(--c-arc)', boxShadow: '0 0 6px var(--c-arc)', display: 'inline-block', flexShrink: 0 }}
