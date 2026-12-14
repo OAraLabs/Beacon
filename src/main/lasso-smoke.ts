@@ -15,6 +15,14 @@ import { strict as assert } from 'node:assert'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
+  LASSO_ANNOTATION_COLORS,
+  arrowHeadPolygon,
+  arrowShaftEnd,
+  clampPointToRect,
+  isUsableAnnotation,
+  normalizeBoxEndpoints
+} from '@shared/lasso-annotations'
+import {
   DEFAULT_LASSO_ACCELERATOR,
   DEFAULT_LASSO_ASK_PROMPT,
   LASSO_BAR_MAX_PINNED,
@@ -323,5 +331,35 @@ check(qcSrc.includes('startFormError('), 'QuickCapture Act path validates goal v
 check(qcSrc.includes('pickerRows(') && qcSrc.includes('isNeedsApp('), 'QuickCapture Act path uses computer-door picker & needs_app flow')
 check(qcSrc.includes('b.lasso') && qcSrc.includes('copyReply('), 'QuickCapture delivers silent-copy replies via main clipboard IPC')
 check(qcSrc.includes('checkHostedGuard(') && qcSrc.includes('targetReadyPromiseRef'), 'QuickCapture re-verifies hosted-model guard before upload and serializes cold-start target load')
+
+// 10. Inline screenshot annotations & icon-driven TrayHud popover
+const clampedPt = clampPointToRect(500, 10, { x: 100, y: 50, width: 200, height: 100 })
+check(clampedPt.x === 200 && clampedPt.y === 0, 'clampPointToRect bounds annotation coordinates to selection box')
+const normBox = normalizeBoxEndpoints(120, 90, 20, 10)
+check(normBox.x === 20 && normBox.y === 10 && normBox.width === 100 && normBox.height === 80, 'normalizeBoxEndpoints orders inverted drag corners')
+const [tip, w1, w2] = arrowHeadPolygon(0, 0, 100, 0, 3)
+check(tip.x === 100 && tip.y === 0 && w1.x < 100 && w2.x < 100 && w1.y * w2.y < 0, 'arrowHeadPolygon computes symmetric wings behind the tip')
+const shaft = arrowShaftEnd(0, 0, 100, 0, 3)
+check(shaft.x > 0 && shaft.x < 100 && Math.abs(shaft.y) < 0.01, 'arrowShaftEnd trims shaft cleanly behind arrowhead tip')
+check(
+  isUsableAnnotation({ id: 'a1', kind: 'arrow', color: 'sang', strokeWidth: 3, x1: 0, y1: 0, x2: 40, y2: 30 }) &&
+    !isUsableAnnotation({ id: 'a2', kind: 'rect', color: 'sang', strokeWidth: 3, x1: 10, y1: 10, x2: 11, y2: 11 }),
+  'isUsableAnnotation keeps deliberate shapes and filters accidental micro-clicks'
+)
+check(LASSO_ANNOTATION_COLORS.length === 4 && LASSO_ANNOTATION_COLORS[0].cssVar === '--sang', 'annotation color palette is token-backed with Sanguine default')
+check(
+  overlaySrc.includes('data-testid="lasso-annot-bar"') &&
+    overlaySrc.includes('renderAnnotatedSelectionPng(') &&
+    ipcSrc.includes('annotatedPngBase64'),
+  'LassoOverlay exposes inline annotation toolbar and composites annotated PNG into lasso-ipc commit'
+)
+const hudSrc = readFileSync(resolve('src/renderer/src/components/TrayHud.tsx'), 'utf8')
+check(
+  hudSrc.includes('data-testid="tray-hud-hero-grid"') &&
+    hudSrc.includes('data-testid="tray-hud-lasso-btn"') &&
+    hudSrc.includes('data-testid="tray-hud-record-btn"') &&
+    hudSrc.includes('data-testid="tray-hud-act-btn"'),
+  'TrayHud renders circular icon hero launchers for Screen Lasso, Record Skill, and Box-to-Act'
+)
 
 console.log('lasso-smoke: PASS')

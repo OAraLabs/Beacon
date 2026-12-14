@@ -236,8 +236,8 @@ export interface LassoDisplayFrame {
 }
 
 export type LassoCommitRequest =
-  | { frameId: string; rect: LassoRect; action: 'copy'; windowLabel?: string }
-  | { frameId: string; rect: LassoRect; action: 'save' }
+  | { frameId: string; rect: LassoRect; action: 'copy'; windowLabel?: string; annotatedPngBase64?: string }
+  | { frameId: string; rect: LassoRect; action: 'save'; annotatedPngBase64?: string }
   | { frameId: string; rect: LassoRect; action: 'record' }
   | {
       frameId: string
@@ -249,6 +249,7 @@ export type LassoCommitRequest =
       label: string
       skillName?: string
       delivery?: LassoReplyDelivery
+      annotatedPngBase64?: string
     }
 
 export type LassoCommitResult =

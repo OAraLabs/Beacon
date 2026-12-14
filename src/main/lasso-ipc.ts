@@ -5,6 +5,7 @@ import {
   clipboard,
   dialog,
   globalShortcut,
+  nativeImage,
   screen,
   type WebContents
 } from 'electron'
@@ -435,7 +436,23 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
         return { ok: false, error: 'selection crop is empty' }
       }
 
-      const cropped = session.image.crop(cropBox)
+      let cropped = session.image.crop(cropBox)
+      // If the overlay composited inline annotations (arrows, shapes, blur, text), decode and
+      // re-validate the annotated PNG buffer (bounded to 24 MB decoded) from the #lasso window.
+      if (typeof req.annotatedPngBase64 === 'string' && req.annotatedPngBase64.length > 0 && req.annotatedPngBase64.length <= 32 * 1024 * 1024) {
+        try {
+          const buf = Buffer.from(req.annotatedPngBase64, 'base64')
+          if (buf.length > 8 && buf.length <= 24 * 1024 * 1024) {
+            const decoded = nativeImage.createFromBuffer(buf)
+            const sz = decoded.getSize()
+            if (!decoded.isEmpty() && sz.width >= 2 && sz.height >= 2) {
+              cropped = decoded
+            }
+          }
+        } catch {
+          // Fall back to unannotated native crop if decode fails.
+        }
+      }
       const displayBounds = { ...session.display.bounds }
       const workArea = { ...session.display.workArea }
       // Dismiss overlay and release full-display NativeImage immediately.

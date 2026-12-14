@@ -323,7 +323,7 @@ export function ScreenLassoSection() {
             disabled={saving}
             onChange={(e) => void persist({ ...prefs, trayLeftClickLasso: e.target.checked })}
           />
-          Left-click Armilla menu-bar icon starts Screen Lasso directly (otherwise opens menu)
+          Left-click Armilla menu-bar icon starts Screen Lasso directly (otherwise opens icon popover)
         </label>
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--c-text)' }}>
           <input

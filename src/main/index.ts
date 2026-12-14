@@ -1916,8 +1916,8 @@ let hudWindow: BrowserWindow | null = null
 
 function createHudWindow(): void {
   const win = new BrowserWindow({
-    width: 330,
-    height: 312,
+    width: 348,
+    height: 392,
     show: false,
     frame: false,
     resizable: false,
@@ -2098,7 +2098,7 @@ function trayTooltip(): string {
   if (lassoController?.getPrefs().prefs.trayLeftClickLasso === true) {
     return `${base} · Click for Screen Lasso · Right-click for menu`
   }
-  return `${base} · Click for Screen Lasso & Beacon menu`
+  return `${base} · Click for Screen Lasso & Beacon HUD · Right-click for menu`
 }
 
 function createTray(): void {
@@ -2116,14 +2116,14 @@ function createTray(): void {
         void lassoController.start()
         return
       }
-      if (process.platform === 'darwin') tray?.popUpContextMenu(trayMenu())
+      if (process.platform === 'darwin') toggleHudWindow()
       else toggleWindow()
     }
     if (process.platform === 'darwin') {
-      // macOS: left-click opens the unified Beacon + Screen Lasso menu by default (or launches
-      // Screen Lasso directly when trayLeftClickLasso is enabled); right-click always opens the
-      // menu. Deliberately NO setContextMenu — building fresh on click keeps status/recording live
-      // and lets left-click stop an active Skill Recording in 1 click.
+      // macOS: left-click opens the rich Codex Armilla HUD popover (circular icon launchers for
+      // Screen Lasso, Record Skill, Box-to-Act + live Beacon status), or launches Screen Lasso
+      // directly when trayLeftClickLasso is enabled; right-click opens the native context menu.
+      // Deliberately NO setContextMenu so left-click fires our handler.
       tray.on('click', handlePrimaryClick)
       tray.on('right-click', () => tray?.popUpContextMenu(trayMenu()))
     } else {
