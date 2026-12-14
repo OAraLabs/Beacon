@@ -418,14 +418,24 @@ export function BotEditorForm({
     }
   }, [])
 
+  // Re-initialize form state ONLY when switching editor mode, target bot ID, or external starter
+  // archetype — never when the parent re-renders with a freshly allocated initialDraft object.
+  const initialDraftRef = useRef(initialDraft)
+  initialDraftRef.current = initialDraft
+  const initialIdentityKey = `${mode}:${initialDraft.id}:${initialArchetypeKey ?? ''}`
+  const lastIdentityKeyRef = useRef(initialIdentityKey)
+
   useEffect(() => {
-    setDraft(initialDraft)
+    if (lastIdentityKeyRef.current === initialIdentityKey) return
+    lastIdentityKeyRef.current = initialIdentityKey
+    const next = initialDraftRef.current
+    setDraft(next)
     setSelectedArchetype(initialArchetypeKey ?? null)
-    setSlugTouched(mode === 'edit' || Boolean(initialDraft.id))
+    setSlugTouched(mode === 'edit' || Boolean(next.id))
     setEditingSlug(false)
     setError(null)
     setPendingConfirm(null)
-  }, [initialDraft, initialArchetypeKey, mode])
+  }, [initialIdentityKey, initialArchetypeKey, mode])
 
   const patch = useCallback((delta: Partial<BotFormDraft>) => {
     setDraft((prev) => ({ ...prev, ...delta }))

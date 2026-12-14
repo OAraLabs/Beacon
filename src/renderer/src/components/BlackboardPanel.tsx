@@ -22,7 +22,7 @@ import {
 } from '@shared/blackboard'
 import { NotAuthorized } from './NotAuthorized'
 
-// Blackboard B3 Mission Overlay & Owner Controls (Phase 2, Prometheus PR 1023 and PR 1024).
+// Blackboard B3 Mission Overlay & Owner Controls (Codex Forge UX, Prometheus PR 1023 & 1024).
 // Displays git-verified mission status computed by Prometheus open code (never a mutable status
 // column): roadmap DAG, stale evidence, open escalations, live worktrees, pinned mission.md,
 // append-only interpretations, plus owner-only mission init, roadmap amend, and pillar status/revoke.
@@ -35,36 +35,93 @@ interface ChatProjectChoice {
   folder?: string
 }
 
-const panel: CSSProperties = { flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }
-const head: CSSProperties = { padding: '10px 16px', borderBottom: '1px solid var(--c-line)', background: 'var(--c-raise)', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }
-const bodyWrap: CSSProperties = { flex: 1, overflow: 'auto', padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }
-const card: CSSProperties = { border: '1px solid var(--c-line)', borderRadius: 8, padding: 14, background: 'var(--c-raise)', display: 'flex', flexDirection: 'column', gap: 10 }
-const field: CSSProperties = { fontSize: 13, padding: '7px 10px', borderRadius: 6, border: '1px solid var(--c-line)', background: 'var(--c-void)', color: 'var(--c-text)', outline: 'none', font: 'inherit', width: '100%', boxSizing: 'border-box' }
-const monoField: CSSProperties = { ...field, fontFamily: MONO }
-const labelStyle: CSSProperties = { fontSize: 12, color: 'var(--c-text-dim)', display: 'flex', flexDirection: 'column', gap: 4 }
-const preBox: CSSProperties = { margin: 0, padding: 10, borderRadius: 6, border: '1px solid var(--c-line)', background: 'var(--c-void)', fontFamily: MONO, fontSize: 12, color: 'var(--c-text)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 240, overflowY: 'auto' }
+interface MilestoneRow {
+  id: string
+  title: string
+  dependsOn: string
+  acceptance: string
+  expectedExitCode: string
+  ownerHint: string
+}
 
-const btn = (disabled = false, variant: 'default' | 'primary' | 'danger' = 'default'): CSSProperties => ({
-  fontSize: 12,
-  padding: '6px 12px',
-  borderRadius: 6,
-  border: `1px solid ${variant === 'primary' ? 'var(--c-arc)' : variant === 'danger' ? 'var(--c-err)' : 'var(--c-line)'}`,
-  background: disabled ? 'var(--c-base)' : variant === 'primary' ? 'var(--c-arc)' : 'var(--c-inset)',
-  color: disabled ? 'var(--c-text-faint)' : variant === 'primary' ? 'var(--c-on-arc)' : variant === 'danger' ? 'var(--c-err-text)' : 'var(--c-text)',
-  cursor: disabled ? 'not-allowed' : 'pointer',
-  font: 'inherit'
-})
+const DEFAULT_MILESTONES: MilestoneRow[] = [
+  { id: 'm.1', title: 'First milestone', dependsOn: '-', acceptance: 'pytest', expectedExitCode: '0', ownerHint: 'coder' }
+]
 
-const badge = (tone: BlackboardTone): CSSProperties => ({
-  fontSize: 11,
+function sanitizeCell(raw: string, fallback = '-'): string {
+  const clean = raw.replace(/\|/g, '/').replace(/\r?\n/g, ' ').trim()
+  return clean || fallback
+}
+
+function milestonesToRoadmapMd(rows: MilestoneRow[]): string {
+  const header = '| id | title | depends_on | acceptance | expected_exit_code | owner_hint |\n|---|---|---|---|---|---|\n'
+  const body = rows
+    .map((r, i) => {
+      const id = sanitizeCell(r.id, `m.${i + 1}`)
+      const title = sanitizeCell(r.title, `Milestone ${i + 1}`)
+      const dep = sanitizeCell(r.dependsOn, '-')
+      const accRaw = sanitizeCell(r.acceptance, 'pytest').replace(/^`+|`+$/g, '')
+      const exitCode = /^\d+$/.test(r.expectedExitCode.trim()) ? r.expectedExitCode.trim() : '0'
+      const owner = sanitizeCell(r.ownerHint, 'coder')
+      return `| ${id} | ${title} | ${dep} | \`${accRaw}\` | ${exitCode} | ${owner} |`
+    })
+    .join('\n')
+  return `${header}${body}\n`
+}
+
+function parseRoadmapMdToMilestones(md: string): MilestoneRow[] | null {
+  const lines = md
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith('|') && l.endsWith('|'))
+  if (lines.length < 3) return null
+  const dataLines = lines.slice(2)
+  const parsed: MilestoneRow[] = []
+  for (const line of dataLines) {
+    const cells = line
+      .slice(1, -1)
+      .split('|')
+      .map((c) => c.trim())
+    if (cells.length < 6) return null
+    parsed.push({
+      id: cells[0] || `m.${parsed.length + 1}`,
+      title: cells[1] || '',
+      dependsOn: cells[2] || '-',
+      acceptance: (cells[3] || '').replace(/^`+|`+$/g, ''),
+      expectedExitCode: cells[4] || '0',
+      ownerHint: cells[5] || 'coder'
+    })
+  }
+  return parsed.length > 0 ? parsed : null
+}
+
+function shortRepoName(p: string): string {
+  const parts = p.split('/').filter(Boolean)
+  return parts.length > 0 ? parts[parts.length - 1] : 'Not selected'
+}
+
+const preBox: CSSProperties = {
+  margin: 0,
+  padding: 12,
+  borderRadius: 8,
+  border: '1px solid var(--line)',
+  background: 'var(--paper)',
   fontFamily: MONO,
-  padding: '2px 7px',
-  borderRadius: 4,
-  border: `1px solid ${tone === 'ok' ? 'var(--c-ok)' : tone === 'err' ? 'var(--c-err)' : tone === 'arc' ? 'var(--c-arc)' : 'var(--c-line)'}`,
-  background: tone === 'ok' ? 'var(--c-ok-soft)' : tone === 'err' ? 'var(--c-err-soft)' : tone === 'arc' ? 'var(--c-arc-soft)' : 'var(--c-base)',
-  color: tone === 'ok' ? 'var(--c-ok-text)' : tone === 'err' ? 'var(--c-err-text)' : tone === 'arc' ? 'var(--c-arc)' : 'var(--c-text-dim)',
-  whiteSpace: 'nowrap'
-})
+  fontSize: 12,
+  color: 'var(--c-text)',
+  whiteSpace: 'pre-wrap',
+  wordBreak: 'break-word',
+  maxHeight: 240,
+  overflowY: 'auto'
+}
+
+function pillClass(tone: BlackboardTone): string {
+  if (tone === 'ok') return 'cd-pill cd-pill-ok'
+  if (tone === 'err') return 'cd-pill cd-pill-err'
+  if (tone === 'arc') return 'cd-pill cd-pill-arc'
+  if (tone === 'warn') return 'cd-pill cd-pill-warn'
+  return 'cd-pill'
+}
 
 function bridge() {
   const b = window.beacon
@@ -84,18 +141,24 @@ export function BlackboardPanel() {
   const [runBusyItem, setRunBusyItem] = useState<string | null>(null)
   const [actionBanner, setActionBanner] = useState<{ ok: boolean; text: string } | null>(null)
 
-  // Collapsible owner drawers
+  // Owner drawers
   const [drawer, setDrawer] = useState<'none' | 'create' | 'amend' | 'pillars'>('none')
   const [newMissionMd, setNewMissionMd] = useState('# Mission\n')
-  const [newRoadmapMd, setNewRoadmapMd] = useState(
-    '| id | title | depends_on | acceptance | expected_exit_code | owner_hint |\n|---|---|---|---|---|---|\n| m.1 | First item | - | `pytest` | 0 | coder |\n'
-  )
+  const [milestones, setMilestones] = useState<MilestoneRow[]>(DEFAULT_MILESTONES)
+  const [roadmapEditorMode, setRoadmapEditorMode] = useState<'visual' | 'raw'>('visual')
+  const [newRoadmapMd, setNewRoadmapMd] = useState(() => milestonesToRoadmapMd(DEFAULT_MILESTONES))
+  const [allowOutsideWorkers, setAllowOutsideWorkers] = useState(false)
   const [newAllowedAgents, setNewAllowedAgents] = useState('')
   const [newProjectId, setNewProjectId] = useState('')
   const [amendRoadmapMd, setAmendRoadmapMd] = useState('')
   const [pillars, setPillars] = useState<BlackboardPillarStatusDTO[]>([])
   const [pillarsLoading, setPillarsLoading] = useState(false)
   const [drawerBusy, setDrawerBusy] = useState(false)
+
+  const syncMilestones = useCallback((next: MilestoneRow[]) => {
+    setMilestones(next)
+    setNewRoadmapMd(milestonesToRoadmapMd(next))
+  }, [])
 
   const loadPillars = useCallback(async () => {
     setPillarsLoading(true)
@@ -200,8 +263,8 @@ export function BlackboardPanel() {
         missionId,
         missionMd: newMissionMd,
         roadmapMd: newRoadmapMd,
-        allowedAcpAgents: newAllowedAgents,
-        projectId: newProjectId
+        allowedAcpAgents: allowOutsideWorkers ? newAllowedAgents : '',
+        projectId: allowOutsideWorkers ? newProjectId : ''
       })
       const res = (await bridge().daemon.write('/api/blackboard/missions', body, 'POST')) as {
         mission?: { mission_id?: string; roadmap_sha256?: string }
@@ -217,7 +280,7 @@ export function BlackboardPanel() {
     } finally {
       setDrawerBusy(false)
     }
-  }, [repo, missionId, newMissionMd, newRoadmapMd, newAllowedAgents, newProjectId, loadBoard])
+  }, [repo, missionId, newMissionMd, newRoadmapMd, allowOutsideWorkers, newAllowedAgents, newProjectId, loadBoard])
 
   const handleAmendRoadmap = useCallback(async () => {
     if (!missionId.trim()) return
@@ -271,362 +334,594 @@ export function BlackboardPanel() {
   const items = asList<BlackboardItemDTO>(board?.items)
   const escalations = asList<BlackboardEscalationDTO>(board?.escalations).filter((e) => e.open !== false)
   const worktrees = asList<BlackboardLiveWorktreeDTO>(board?.live_worktrees)
+  const activePillars = pillars.filter((p) => !p.revoked_at).length
 
   return (
-    <div style={panel}>
-      <div style={head}>
-        <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--c-text)' }}>Blackboard Mission Overlay</span>
-        <span style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>Git-verified status · Pinned roadmap &amp; constitution</span>
-        <div style={{ flex: 1 }} />
-        <button style={btn(false, drawer === 'create' ? 'primary' : 'default')} onClick={() => setDrawer(drawer === 'create' ? 'none' : 'create')}>
-          New mission…
-        </button>
-        <button style={btn(!board, drawer === 'amend' ? 'primary' : 'default')} disabled={!board} onClick={() => setDrawer(drawer === 'amend' ? 'none' : 'amend')}>
-          Amend roadmap…
-        </button>
-        <button
-          style={btn(false, drawer === 'pillars' ? 'primary' : 'default')}
-          onClick={() => {
-            const next = drawer === 'pillars' ? 'none' : 'pillars'
-            setDrawer(next)
-            if (next === 'pillars') void loadPillars()
-          }}
-        >
-          Pillar status…
-        </button>
-      </div>
-
-      <div style={bodyWrap}>
-        {/* Target bar */}
-        <div style={card}>
-          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr auto', gap: 8, alignItems: 'end' }}>
-            <label style={labelStyle}>
-              Repository (absolute path)
-              <input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="/path/to/git/repo" style={monoField} />
-            </label>
-            <label style={labelStyle}>
-              Mission ID
-              <input value={missionId} onChange={(e) => setMissionId(e.target.value)} placeholder="auth" style={monoField} />
-            </label>
-            <button style={btn(loading || !repo.trim() || !missionId.trim(), 'primary')} disabled={loading || !repo.trim() || !missionId.trim()} onClick={() => void loadBoard()}>
-              {loading ? 'Loading…' : 'Load board'}
-            </button>
+    <div className="cd-shell">
+      <div className="cd-scroll">
+        <div className="cd-max">
+          {/* Codex Forge Hero */}
+          <div className="cd-hero">
+            <div className="cd-hero-copy">
+              <h2 className="cd-hero-title">Blackboard Missions</h2>
+              <p className="cd-hero-sub">
+                Pin a shared constitution and milestone roadmap so multiple coding workers stay aligned, isolated, and git-verified.
+              </p>
+            </div>
+            <div className="cd-hero-actions">
+              <button
+                type="button"
+                className={`cd-btn cd-btn-sm${drawer === 'create' ? ' cd-btn-primary' : ' cd-btn-primary'}`}
+                onClick={() => setDrawer(drawer === 'create' ? 'none' : 'create')}
+              >
+                {drawer === 'create' ? 'Close Builder' : '+ New Mission'}
+              </button>
+              <button
+                type="button"
+                className="cd-btn cd-btn-sm"
+                disabled={!board}
+                onClick={() => setDrawer(drawer === 'amend' ? 'none' : 'amend')}
+              >
+                Amend Roadmap
+              </button>
+              <button
+                type="button"
+                className="cd-btn cd-btn-sm"
+                onClick={() => {
+                  const next = drawer === 'pillars' ? 'none' : 'pillars'
+                  setDrawer(next)
+                  if (next === 'pillars') void loadPillars()
+                }}
+              >
+                Pillar Status {activePillars > 0 ? `(${activePillars})` : ''}
+              </button>
+            </div>
           </div>
-          {projects.some((p) => p.folder) ? (
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-              <span style={{ fontSize: 11, color: 'var(--c-text-faint)' }}>Folders:</span>
-              {projects
-                .filter((p) => p.folder)
-                .map((p) => (
-                  <button
-                    key={p.id}
-                    style={btn(false)}
-                    onClick={() => {
-                      if (p.folder) setRepo(p.folder)
-                      setNewProjectId(p.id)
-                    }}
-                  >
-                    {p.name || p.id}
-                  </button>
-                ))}
+
+          {/* KPI Summary Strip */}
+          <div className="cd-kpi-row">
+            <div className="cd-kpi">
+              <span className="cd-kpi-label">Repository</span>
+              <span className="cd-kpi-val is-mono" title={repo || undefined}>{shortRepoName(repo)}</span>
+            </div>
+            <div className="cd-kpi">
+              <span className="cd-kpi-label">Milestones</span>
+              <span className="cd-kpi-val">
+                {board ? `${summary.merged}/${summary.total}` : milestones.length}{' '}
+                <span style={{ fontSize: 12, color: 'var(--ink3)', fontFamily: 'var(--font-mono)' }}>
+                  {board ? `(${summary.progressPct}%)` : 'draft'}
+                </span>
+              </span>
+            </div>
+            <div className="cd-kpi">
+              <span className="cd-kpi-label">Constitution</span>
+              <span className="cd-kpi-val is-mono" style={{ color: board ? 'var(--c-ok-text)' : 'var(--ink2)' }}>
+                {board ? '✓ SHA-256 Pinned' : 'SHA-256 Pin'}
+              </span>
+            </div>
+            <div className="cd-kpi">
+              <span className="cd-kpi-label">Workers &amp; Pillars</span>
+              <span className="cd-kpi-val is-mono" style={{ color: activePillars > 0 ? 'var(--c-ok-text)' : 'var(--ink2)' }}>
+                {board ? `${worktrees.length} live` : allowOutsideWorkers ? 'Native + ACP' : 'Native Only'}
+              </span>
+            </div>
+          </div>
+
+          {/* Mission Loader Bar */}
+          <div className="cd-card">
+            <div className="cd-card-head">
+              <span className="cd-eyebrow">Load Existing Mission</span>
+              {projects.some((p) => p.folder) ? (
+                <div className="cd-chips">
+                  {projects
+                    .filter((p) => p.folder)
+                    .map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`cd-chip${repo.trim() === (p.folder ?? '').trim() ? ' is-sel' : ''}`}
+                        onClick={() => {
+                          if (p.folder) setRepo(p.folder)
+                          setNewProjectId(p.id)
+                        }}
+                      >
+                        {p.name || p.id}
+                      </button>
+                    ))}
+                </div>
+              ) : null}
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,2fr) minmax(0,1fr) auto', gap: 10, alignItems: 'end' }}>
+              <label className="cd-field-group">
+                <span className="cd-hint">Repository folder</span>
+                <input className="cd-input cd-mono" value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="/path/to/git/repo" />
+              </label>
+              <label className="cd-field-group">
+                <span className="cd-hint">Mission ID</span>
+                <input className="cd-input cd-mono" value={missionId} onChange={(e) => setMissionId(e.target.value)} placeholder="auth-hardening" />
+              </label>
+              <button
+                type="button"
+                className="cd-btn cd-btn-primary"
+                disabled={loading || !repo.trim() || !missionId.trim()}
+                onClick={() => void loadBoard()}
+              >
+                {loading ? 'Loading…' : 'Load Board'}
+              </button>
+            </div>
+          </div>
+
+          {actionBanner ? (
+            <div className={`cd-banner ${actionBanner.ok ? 'cd-banner-ok' : 'cd-banner-err'} cd-mono`} style={{ fontSize: 12 }}>
+              {actionBanner.text}
             </div>
           ) : null}
-        </div>
 
-        {actionBanner ? (
-          <div
-            style={{
-              ...card,
-              borderColor: actionBanner.ok ? 'var(--c-ok)' : 'var(--c-err)',
-              background: actionBanner.ok ? 'var(--c-ok-soft)' : 'var(--c-err-soft)',
-              color: actionBanner.ok ? 'var(--c-ok-text)' : 'var(--c-err-text)',
-              fontSize: 12,
-              fontFamily: MONO
-            }}
-          >
-            {actionBanner.text}
-          </div>
-        ) : null}
+          {errState ? (
+            <div
+              className={`cd-banner ${errState.kind === 'disabled' || errState.kind === 'unsupported' ? '' : 'cd-banner-err'}`}
+              style={{ fontSize: 12.5 }}
+            >
+              {errState.message}
+            </div>
+          ) : null}
 
-        {errState ? (
-          <div
-            style={{
-              ...card,
-              borderColor: errState.kind === 'disabled' || errState.kind === 'unsupported' ? 'var(--c-line)' : 'var(--c-err)',
-              background: errState.kind === 'disabled' || errState.kind === 'unsupported' ? 'var(--c-raise)' : 'var(--c-err-soft)',
-              color: errState.kind === 'disabled' || errState.kind === 'unsupported' ? 'var(--c-text-dim)' : 'var(--c-err-text)',
-              fontSize: 13
-            }}
-          >
-            {errState.message}
-          </div>
-        ) : null}
-
-        {/* Owner Create Mission Drawer */}
-        {drawer === 'create' ? (
-          <div style={card}>
-            <strong style={{ fontSize: 13, color: 'var(--c-text)' }}>Initialize Mission (`POST /api/blackboard/missions`)</strong>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <label style={labelStyle}>
-                Allowed outside ACP agents (comma-separated, empty = native only)
-                <input value={newAllowedAgents} onChange={(e) => setNewAllowedAgents(e.target.value)} placeholder="claude, codex" style={monoField} />
-              </label>
-              <label style={labelStyle}>
-                Egress project ID (required only if allowing ACP agents)
-                <input value={newProjectId} onChange={(e) => setNewProjectId(e.target.value)} placeholder="my-project" style={monoField} />
-              </label>
-            </div>
-            <label style={labelStyle}>
-              mission.md (immutable constitution, SHA-256 pinned)
-              <textarea rows={3} value={newMissionMd} onChange={(e) => setNewMissionMd(e.target.value)} style={monoField} />
-            </label>
-            <label style={labelStyle}>
-              roadmap.md (Markdown table — SHA-256 pinned in daemon data dir)
-              <textarea rows={5} value={newRoadmapMd} onChange={(e) => setNewRoadmapMd(e.target.value)} style={monoField} />
-            </label>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button style={btn(drawerBusy || !repo.trim() || !missionId.trim(), 'primary')} disabled={drawerBusy || !repo.trim() || !missionId.trim()} onClick={() => void handleCreateMission()}>
-                {drawerBusy ? 'Creating…' : 'Create & pin mission'}
-              </button>
-              <button style={btn(drawerBusy)} disabled={drawerBusy} onClick={() => setDrawer('none')}>
-                Close
-              </button>
-            </div>
-          </div>
-        ) : null}
-
-        {/* Owner Amend Roadmap Drawer */}
-        {drawer === 'amend' ? (
-          <div style={card}>
-            <strong style={{ fontSize: 13, color: 'var(--c-text)' }}>Amend Roadmap (`POST /api/blackboard/missions/{missionId}/amend`)</strong>
-            <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
-              Updates `roadmap.md` / `roadmap.json` and re-pins the daemon digest while keeping `mission.md` immutable.
-            </div>
-            <label style={labelStyle}>
-              New roadmap.md
-              <textarea rows={6} value={amendRoadmapMd} onChange={(e) => setAmendRoadmapMd(e.target.value)} placeholder="| id | title | depends_on | acceptance | expected_exit_code | owner_hint |" style={monoField} />
-            </label>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button style={btn(drawerBusy || !amendRoadmapMd.trim(), 'primary')} disabled={drawerBusy || !amendRoadmapMd.trim()} onClick={() => void handleAmendRoadmap()}>
-                {drawerBusy ? 'Amending…' : 'Amend & re-pin'}
-              </button>
-              <button style={btn(drawerBusy)} disabled={drawerBusy} onClick={() => setDrawer('none')}>
-                Close
-              </button>
-            </div>
-          </div>
-        ) : null}
-
-        {/* Owner Pillar Status & Revocation Drawer */}
-        {drawer === 'pillars' ? (
-          <div style={card}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-              <strong style={{ fontSize: 13, color: 'var(--c-text)' }}>Blackboard Pillar Status</strong>
-              <button style={btn(pillarsLoading)} disabled={pillarsLoading} onClick={() => void loadPillars()}>
-                {pillarsLoading ? 'Refreshing…' : 'Refresh'}
-              </button>
-            </div>
-            <div style={{ fontSize: 12, color: 'var(--c-text-dim)', lineHeight: 1.5 }}>
-              Pillar credentials are minted and delivered exclusively by Prometheus&apos;s launcher via a private
-              <span style={{ fontFamily: MONO }}> 0600 </span>
-              scratch file (never displayed or stored by hand) and revoked automatically on stop, restart, and Pause.
-            </div>
-            {pillars.length === 0 ? (
-              <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
-                No Blackboard pillar is currently active or enrolled on this Prometheus.
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {pillars.map((p) => {
-                  const revoked = Boolean(p.revoked_at)
-                  return (
-                    <div
-                      key={p.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 10,
-                        padding: '8px 10px',
-                        borderRadius: 6,
-                        border: '1px solid var(--c-line)',
-                        background: 'var(--c-raise)',
-                        flexWrap: 'wrap'
-                      }}
-                    >
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--c-text)' }}>{p.name}</span>
-                          <span style={badge(revoked ? 'warn' : 'ok')}>{revoked ? 'Revoked' : 'Active'}</span>
-                        </div>
-                        <div style={{ fontSize: 11, fontFamily: MONO, color: 'var(--c-text-dim)' }}>
-                          id: {p.id}
-                          {p.last_seen_at ? ` · last seen: ${String(p.last_seen_at)}` : ''}
-                        </div>
-                      </div>
-                      <button
-                        style={btn(drawerBusy || revoked, 'danger')}
-                        disabled={drawerBusy || revoked}
-                        onClick={() => void handleRevokePillar(p.id, p.name)}
-                      >
-                        {revoked ? 'Revoked' : 'Revoke'}
-                      </button>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-        ) : null}
-
-        {/* Live B3 Overlay */}
-        {board ? (
-          <>
-            <div style={card}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <strong style={{ fontSize: 14, fontFamily: MONO, color: 'var(--c-text)' }}>{board.mission_id}</strong>
-                  <span style={badge('ok')}>
-                    {summary.merged}/{summary.total} merged ({summary.progressPct}%)
-                  </span>
-                  {summary.running > 0 ? <span style={badge('arc')}>{summary.running} running</span> : null}
-                  {summary.branchGreen > 0 ? <span style={badge('arc')}>{summary.branchGreen} branch-green</span> : null}
-                  {summary.blocked > 0 ? <span style={badge('err')}>{summary.blocked} blocked</span> : null}
-                  {summary.staleCount > 0 ? <span style={badge('err')}>{summary.staleCount} stale evidence</span> : null}
-                  {board.paused ? <span style={badge('err')}>PAUSED</span> : null}
-                  <span style={badge(board.interpretations_append_only_ok === false ? 'err' : 'ok')}>
-                    {board.interpretations_append_only_ok === false ? 'Interpretations integrity violated' : 'Interpretations append-only OK'}
-                  </span>
+          {/* Owner Start New Mission Drawer (Visual Milestone Builder + Raw Markdown toggle) */}
+          {drawer === 'create' ? (
+            <div className="cd-card cd-card-hero">
+              <div className="cd-card-head">
+                <div>
+                  <span className="cd-eyebrow">Start a New Mission</span>
+                  <div className="cd-hint" style={{ marginTop: 2 }}>
+                    Pins <code className="cd-mono">mission.md</code> and <code className="cd-mono">roadmap.md</code> hashes in Prometheus&apos;s data dir.
+                  </div>
                 </div>
-                <button style={btn(loading)} disabled={loading} onClick={() => void loadBoard()}>
-                  Refresh
+                <div className="cd-seg" role="tablist" aria-label="Roadmap editor mode">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={roadmapEditorMode === 'visual'}
+                    className={`cd-seg-btn${roadmapEditorMode === 'visual' ? ' is-active' : ''}`}
+                    onClick={() => {
+                      const parsed = parseRoadmapMdToMilestones(newRoadmapMd)
+                      if (parsed) setMilestones(parsed)
+                      setRoadmapEditorMode('visual')
+                    }}
+                  >
+                    Visual Builder
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={roadmapEditorMode === 'raw'}
+                    className={`cd-seg-btn${roadmapEditorMode === 'raw' ? ' is-active' : ''}`}
+                    onClick={() => setRoadmapEditorMode('raw')}
+                  >
+                    Raw Markdown
+                  </button>
+                </div>
+              </div>
+
+              {/* Allowed Workers clean toggle */}
+              <div className="cd-field-group">
+                <div className="cd-label-row">
+                  <span>Allowed Workers</span>
+                  <span className="cd-hint">Native Prometheus workers stay local; outside ACP requires egress</span>
+                </div>
+                <div className="cd-chips">
+                  <button
+                    type="button"
+                    className={`cd-chip${!allowOutsideWorkers ? ' is-ok' : ''}`}
+                    onClick={() => setAllowOutsideWorkers(false)}
+                  >
+                    ✓ Prometheus Native Only
+                  </button>
+                  <button
+                    type="button"
+                    className={`cd-chip${allowOutsideWorkers ? ' is-sel' : ''}`}
+                    onClick={() => setAllowOutsideWorkers(true)}
+                  >
+                    + Allow Outside ACP Agents
+                  </button>
+                </div>
+                {allowOutsideWorkers ? (
+                  <div className="cd-two-equal" style={{ marginTop: 4 }}>
+                    <label className="cd-field-group">
+                      <span className="cd-hint">Outside agent names (comma-separated)</span>
+                      <input className="cd-input cd-mono" value={newAllowedAgents} onChange={(e) => setNewAllowedAgents(e.target.value)} placeholder="claude, codex" />
+                    </label>
+                    <label className="cd-field-group">
+                      <span className="cd-hint">Egress project ID</span>
+                      <input className="cd-input cd-mono" value={newProjectId} onChange={(e) => setNewProjectId(e.target.value)} placeholder="my-project" />
+                    </label>
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Mission Constitution */}
+              <label className="cd-field-group">
+                <div className="cd-label-row">
+                  <span>Mission Constitution (mission.md)</span>
+                  <span className="cd-hint">Immutable once pinned</span>
+                </div>
+                <textarea
+                  className="cd-textarea"
+                  rows={3}
+                  value={newMissionMd}
+                  onChange={(e) => setNewMissionMd(e.target.value)}
+                  placeholder="Describe the mission objective, constraints, and non-negotiables…"
+                />
+              </label>
+
+              {/* Milestones: Visual Builder OR Raw Markdown */}
+              {roadmapEditorMode === 'visual' ? (
+                <div className="cd-field-group">
+                  <div className="cd-label-row">
+                    <span>Roadmap Milestones (auto-compiled to roadmap.md)</span>
+                    <button
+                      type="button"
+                      className="cd-btn cd-btn-sm"
+                      onClick={() =>
+                        syncMilestones([
+                          ...milestones,
+                          {
+                            id: `m.${milestones.length + 1}`,
+                            title: '',
+                            dependsOn: milestones.length > 0 ? milestones[milestones.length - 1].id : '-',
+                            acceptance: 'pytest',
+                            expectedExitCode: '0',
+                            ownerHint: 'coder'
+                          }
+                        ])
+                      }
+                    >
+                      + Add Milestone
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {milestones.map((row, idx) => (
+                      <div key={idx} className="cd-ms-row">
+                        <input
+                          className="cd-input cd-mono"
+                          style={{ padding: '6px 7px', fontSize: 11.5 }}
+                          value={row.id}
+                          aria-label="Milestone ID"
+                          placeholder="m.1"
+                          onChange={(e) => {
+                            const next = milestones.map((m, i) => (i === idx ? { ...m, id: e.target.value } : m))
+                            syncMilestones(next)
+                          }}
+                        />
+                        <input
+                          className="cd-input"
+                          style={{ padding: '6px 8px', fontSize: 12 }}
+                          value={row.title}
+                          aria-label="Milestone title"
+                          placeholder="What gets built or verified"
+                          onChange={(e) => {
+                            const next = milestones.map((m, i) => (i === idx ? { ...m, title: e.target.value } : m))
+                            syncMilestones(next)
+                          }}
+                        />
+                        <input
+                          className="cd-input cd-mono"
+                          style={{ padding: '6px 8px', fontSize: 11.5 }}
+                          value={row.acceptance}
+                          aria-label="Verification command"
+                          placeholder="pytest tests/"
+                          onChange={(e) => {
+                            const next = milestones.map((m, i) => (i === idx ? { ...m, acceptance: e.target.value } : m))
+                            syncMilestones(next)
+                          }}
+                        />
+                        <input
+                          className="cd-input cd-mono"
+                          style={{ padding: '6px 7px', fontSize: 11 }}
+                          value={row.ownerHint}
+                          aria-label="Role"
+                          placeholder="coder"
+                          onChange={(e) => {
+                            const next = milestones.map((m, i) => (i === idx ? { ...m, ownerHint: e.target.value } : m))
+                            syncMilestones(next)
+                          }}
+                        />
+                        <input
+                          className="cd-input cd-mono"
+                          style={{ padding: '6px 7px', fontSize: 11 }}
+                          value={row.dependsOn}
+                          aria-label="Depends on"
+                          placeholder="dep (-)"
+                          title="Depends on milestone ID (or - for none)"
+                          onChange={(e) => {
+                            const next = milestones.map((m, i) => (i === idx ? { ...m, dependsOn: e.target.value } : m))
+                            syncMilestones(next)
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="cd-btn cd-btn-sm"
+                          style={{ padding: '5px 8px' }}
+                          disabled={milestones.length <= 1}
+                          title="Remove milestone"
+                          onClick={() => syncMilestones(milestones.filter((_, i) => i !== idx))}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <label className="cd-field-group">
+                  <div className="cd-label-row">
+                    <span>roadmap.md (Markdown table)</span>
+                    <span className="cd-hint">SHA-256 pinned in daemon data dir</span>
+                  </div>
+                  <textarea className="cd-textarea cd-mono" rows={5} value={newRoadmapMd} onChange={(e) => setNewRoadmapMd(e.target.value)} />
+                </label>
+              )}
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="cd-btn cd-btn-primary"
+                    disabled={drawerBusy || !repo.trim() || !missionId.trim()}
+                    onClick={() => void handleCreateMission()}
+                  >
+                    {drawerBusy ? 'Creating…' : 'Create & Pin Mission'}
+                  </button>
+                  <button type="button" className="cd-btn" disabled={drawerBusy} onClick={() => setDrawer('none')}>
+                    Close
+                  </button>
+                </div>
+                {!repo.trim() || !missionId.trim() ? (
+                  <span className="cd-hint">Enter a repository folder and Mission ID above to create.</span>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
+          {/* Owner Amend Roadmap Drawer */}
+          {drawer === 'amend' ? (
+            <div className="cd-card">
+              <span className="cd-eyebrow">Amend Mission Roadmap</span>
+              <div className="cd-hint">
+                Updates <code className="cd-mono">roadmap.md</code> and re-pins the daemon digest while keeping <code className="cd-mono">mission.md</code> immutable.
+              </div>
+              <label className="cd-field-group">
+                <span className="cd-hint">Updated roadmap.md</span>
+                <textarea
+                  className="cd-textarea cd-mono"
+                  rows={6}
+                  value={amendRoadmapMd}
+                  onChange={(e) => setAmendRoadmapMd(e.target.value)}
+                  placeholder="| id | title | depends_on | acceptance | expected_exit_code | owner_hint |"
+                />
+              </label>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className="cd-btn cd-btn-primary"
+                  disabled={drawerBusy || !amendRoadmapMd.trim()}
+                  onClick={() => void handleAmendRoadmap()}
+                >
+                  {drawerBusy ? 'Amending…' : 'Amend & Re-pin'}
+                </button>
+                <button type="button" className="cd-btn" disabled={drawerBusy} onClick={() => setDrawer('none')}>
+                  Close
                 </button>
               </div>
-              <div style={{ fontSize: 12, fontFamily: MONO, color: 'var(--c-text-dim)' }}>
-                integration: {board.integration_branch} ({board.integration_tip.slice(0, 10)}) · board: {board.board_ref} ({board.board_commit.slice(0, 10)})
-              </div>
             </div>
+          ) : null}
 
-            {escalations.length > 0 ? (
-              <div style={{ ...card, borderColor: 'var(--c-err)', background: 'var(--c-err-soft)' }}>
-                <strong style={{ fontSize: 13, color: 'var(--c-err-text)' }}>
-                  Open Escalations — Supervised Mode ({escalations.length})
-                </strong>
-                {escalations.map((esc) => (
-                  <div key={esc.escalation_id} style={{ fontSize: 12, fontFamily: MONO, color: 'var(--c-err-text)', display: 'flex', flexDirection: 'column', gap: 2 }}>
-                    <div>
-                      [{esc.item_id}] {esc.reason} (by {esc.escalated_by ?? 'unknown'})
-                    </div>
-                    {esc.evidence ? <div style={{ color: 'var(--c-text)' }}>{esc.evidence}</div> : null}
-                  </div>
-                ))}
+          {/* Owner Pillar Status & Revocation Drawer */}
+          {drawer === 'pillars' ? (
+            <div className="cd-card">
+              <div className="cd-card-head">
+                <span className="cd-eyebrow">Blackboard Pillar Status</span>
+                <button type="button" className="cd-btn cd-btn-sm" disabled={pillarsLoading} onClick={() => void loadPillars()}>
+                  {pillarsLoading ? 'Refreshing…' : '↻ Refresh'}
+                </button>
               </div>
-            ) : null}
-
-            {/* Roadmap Items */}
-            <div style={card}>
-              <strong style={{ fontSize: 13, color: 'var(--c-text)' }}>Roadmap Items ({items.length})</strong>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {items.map((item) => {
-                  const isOpen = expandedItem === item.id
-                  const acc = acceptanceCommandOf(item)
-                  const canStart = item.status !== 'merged' && !item.claimed && (item.missing_dependencies?.length ?? 0) === 0 && !board.paused
-                  return (
-                    <div key={item.id} style={{ border: '1px solid var(--c-line)', borderRadius: 6, background: 'var(--c-base)', overflow: 'hidden', flexShrink: 0 }}>
-                      <div style={{ padding: '8px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                        <button
-                          onClick={() => setExpandedItem(isOpen ? null : item.id)}
-                          style={{
-                            border: 'none',
-                            background: 'transparent',
-                            color: 'var(--c-text)',
-                            cursor: 'pointer',
-                            textAlign: 'left',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 8,
-                            flex: 1,
-                            minWidth: 180,
-                            font: 'inherit',
-                            padding: 0
-                          }}
-                        >
-                          <span style={{ fontFamily: MONO, fontWeight: 600, fontSize: 12 }}>{item.id}</span>
-                          <span style={{ fontSize: 13 }}>{item.title}</span>
-                        </button>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          {item.owner_hint ? <span style={badge('warn')}>{item.owner_hint}</span> : null}
-                          <span style={badge(itemStatusTone(item.status))}>{itemStatusLabel(item.status)}</span>
-                          {item.stale_evidence ? <span style={badge('err')}>Stale evidence</span> : null}
-                          {item.escalated ? <span style={badge('err')}>Escalated</span> : null}
-                          <button
-                            style={btn(!canStart || runBusyItem === item.id)}
-                            disabled={!canStart || runBusyItem === item.id}
-                            onClick={() => void startNativeRun(item)}
-                          >
-                            {runBusyItem === item.id ? 'Starting…' : 'Start run'}
-                          </button>
-                        </div>
-                      </div>
-                      {(item.depends_on?.length ?? 0) > 0 ? (
-                        <div style={{ padding: '0 10px 6px', fontSize: 11, fontFamily: MONO, color: 'var(--c-text-dim)' }}>
-                          depends_on: {item.depends_on?.join(', ')}
-                          {(item.missing_dependencies?.length ?? 0) > 0 ? (
-                            <span style={{ color: 'var(--c-err-text)' }}> · missing: {item.missing_dependencies?.join(', ')}</span>
-                          ) : null}
-                        </div>
-                      ) : null}
-                      {isOpen ? (
-                        <div style={{ borderTop: '1px solid var(--c-line)', padding: 10, background: 'var(--c-void)', fontSize: 12, fontFamily: MONO, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                          <div>
-                            acceptance (exit {acc.expectedExitCode}): {acc.command || '—'}
+              <div className="cd-hint" style={{ lineHeight: 1.5 }}>
+                Pillar credentials are minted and delivered exclusively by Prometheus&apos;s launcher via a private
+                <code className="cd-mono"> 0600 </code>
+                scratch file (never displayed or stored by hand) and revoked automatically on stop, restart, and Pause.
+              </div>
+              {pillars.length === 0 ? (
+                <div className="cd-hint">No Blackboard pillar is currently active or enrolled on this Prometheus.</div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {pillars.map((p) => {
+                    const revoked = Boolean(p.revoked_at)
+                    return (
+                      <div
+                        key={p.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 10,
+                          padding: '9px 12px',
+                          borderRadius: 8,
+                          border: '1px solid var(--line)',
+                          background: 'var(--paper)',
+                          flexWrap: 'wrap'
+                        }}
+                      >
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink)' }}>{p.name}</span>
+                            <span className={pillClass(revoked ? 'warn' : 'ok')}>{revoked ? 'Revoked' : 'Active'}</span>
                           </div>
-                          {item.live_run ? (
-                            <div style={{ color: 'var(--c-arc)' }}>
-                              live run {item.live_run.run_id}: {item.live_run.acting_agent} on {item.live_run.branch} (delegated by {item.live_run.delegated_by})
-                            </div>
-                          ) : null}
-                          {item.landed_merged_result ? (
-                            <div style={{ color: 'var(--c-ok-text)' }}>
-                              landed merge {item.landed_merged_result.merge_id ?? ''}: tree {String(item.landed_merged_result.tree ?? '').slice(0, 10)} (exit {item.landed_merged_result.exit_code})
-                            </div>
-                          ) : null}
-                          {item.stale_files && item.stale_files.length > 0 ? (
-                            <div style={{ color: 'var(--c-err-text)' }}>stale files modified after merge: {item.stale_files.join(', ')}</div>
-                          ) : null}
+                          <div className="cd-hint cd-mono" style={{ fontSize: 11 }}>
+                            id: {p.id}
+                            {p.last_seen_at ? ` · last seen: ${String(p.last_seen_at)}` : ''}
+                          </div>
                         </div>
-                      ) : null}
-                    </div>
-                  )
-                })}
-              </div>
+                        <button
+                          type="button"
+                          className="cd-btn cd-btn-danger cd-btn-sm"
+                          disabled={drawerBusy || revoked}
+                          onClick={() => void handleRevokePillar(p.id, p.name)}
+                        >
+                          {revoked ? 'Revoked' : 'Revoke'}
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
             </div>
+          ) : null}
 
-            {/* Worktrees, Pinned Constitution, and Append-Only Interpretations */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-              <div style={card}>
-                <strong style={{ fontSize: 13, color: 'var(--c-text)' }}>Live Mission Worktrees ({worktrees.length})</strong>
-                {worktrees.length === 0 ? (
-                  <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>No active worker worktrees.</div>
-                ) : (
-                  <pre style={preBox}>
-                    {worktrees.map((w) => `${w.branch ?? '(detached)'} @ ${w.head.slice(0, 10)} — ${w.path}`).join('\n')}
-                  </pre>
-                )}
+          {/* Live B3 Overlay */}
+          {board ? (
+            <>
+              <div className="cd-card cd-card-hero">
+                <div className="cd-card-head">
+                  <div className="cd-pills">
+                    <strong className="cd-mono" style={{ fontSize: 14, color: 'var(--ink)', marginRight: 4 }}>{board.mission_id}</strong>
+                    <span className="cd-pill cd-pill-ok">
+                      {summary.merged}/{summary.total} merged ({summary.progressPct}%)
+                    </span>
+                    {summary.running > 0 ? <span className="cd-pill cd-pill-arc">{summary.running} running</span> : null}
+                    {summary.branchGreen > 0 ? <span className="cd-pill cd-pill-arc">{summary.branchGreen} branch-green</span> : null}
+                    {summary.blocked > 0 ? <span className="cd-pill cd-pill-err">{summary.blocked} blocked</span> : null}
+                    {summary.staleCount > 0 ? <span className="cd-pill cd-pill-err">{summary.staleCount} stale evidence</span> : null}
+                    {board.paused ? <span className="cd-pill cd-pill-err">PAUSED</span> : null}
+                    <span className={board.interpretations_append_only_ok === false ? 'cd-pill cd-pill-err' : 'cd-pill cd-pill-ok'}>
+                      {board.interpretations_append_only_ok === false ? 'Interpretations integrity violated' : 'Interpretations append-only OK'}
+                    </span>
+                  </div>
+                  <button type="button" className="cd-btn cd-btn-sm" disabled={loading} onClick={() => void loadBoard()}>
+                    ↻ Refresh
+                  </button>
+                </div>
+                <div className="cd-hint cd-mono" style={{ fontSize: 11.5 }}>
+                  integration: {board.integration_branch} ({board.integration_tip.slice(0, 10)}) · board: {board.board_ref} ({board.board_commit.slice(0, 10)})
+                </div>
               </div>
-              <div style={card}>
-                <strong style={{ fontSize: 13, color: 'var(--c-text)' }}>Pinned Mission Constitution (`mission.md`)</strong>
-                <pre style={preBox}>{board.mission_md || '—'}</pre>
+
+              {escalations.length > 0 ? (
+                <div className="cd-banner cd-banner-err" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+                  <strong style={{ fontSize: 13 }}>Open Escalations — Supervised Mode ({escalations.length})</strong>
+                  {escalations.map((esc) => (
+                    <div key={esc.escalation_id} className="cd-mono" style={{ fontSize: 12, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <div>[{esc.item_id}] {esc.reason} (by {esc.escalated_by ?? 'unknown'})</div>
+                      {esc.evidence ? <div style={{ color: 'var(--ink)' }}>{esc.evidence}</div> : null}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
+              {/* Roadmap Items */}
+              <div className="cd-card">
+                <span className="cd-eyebrow">Roadmap Milestones ({items.length})</span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {items.map((item) => {
+                    const isOpen = expandedItem === item.id
+                    const acc = acceptanceCommandOf(item)
+                    const canStart = item.status !== 'merged' && !item.claimed && (item.missing_dependencies?.length ?? 0) === 0 && !board.paused
+                    return (
+                      <div key={item.id} style={{ border: '1px solid var(--line)', borderRadius: 8, background: 'var(--paper)', overflow: 'hidden' }}>
+                        <div style={{ padding: '9px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            onClick={() => setExpandedItem(isOpen ? null : item.id)}
+                            style={{
+                              border: 'none',
+                              background: 'transparent',
+                              color: 'var(--ink)',
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              flex: 1,
+                              minWidth: 180,
+                              font: 'inherit',
+                              padding: 0
+                            }}
+                          >
+                            <span className="cd-mono" style={{ fontWeight: 600, color: 'var(--c-arc)' }}>{item.id}</span>
+                            <span style={{ fontSize: 13 }}>{item.title}</span>
+                          </button>
+                          <div className="cd-pills">
+                            {item.owner_hint ? <span className="cd-pill cd-pill-warn">{item.owner_hint}</span> : null}
+                            <span className={pillClass(itemStatusTone(item.status))}>{itemStatusLabel(item.status)}</span>
+                            {item.stale_evidence ? <span className="cd-pill cd-pill-err">Stale evidence</span> : null}
+                            {item.escalated ? <span className="cd-pill cd-pill-err">Escalated</span> : null}
+                            <button
+                              type="button"
+                              className="cd-btn cd-btn-sm"
+                              disabled={!canStart || runBusyItem === item.id}
+                              onClick={() => void startNativeRun(item)}
+                            >
+                              {runBusyItem === item.id ? 'Starting…' : 'Start Run'}
+                            </button>
+                          </div>
+                        </div>
+                        {(item.depends_on?.length ?? 0) > 0 ? (
+                          <div style={{ padding: '0 12px 8px' }} className="cd-hint cd-mono">
+                            depends on: {item.depends_on?.join(', ')}
+                            {(item.missing_dependencies?.length ?? 0) > 0 ? (
+                              <span style={{ color: 'var(--c-err-text)' }}> · waiting on: {item.missing_dependencies?.join(', ')}</span>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        {isOpen ? (
+                          <div style={{ borderTop: '1px solid var(--line)', padding: 12, background: 'var(--node)', fontSize: 12, fontFamily: MONO, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                            <div>verification (exit {acc.expectedExitCode}): {acc.command || '—'}</div>
+                            {item.live_run ? (
+                              <div style={{ color: 'var(--c-arc)' }}>
+                                live run {item.live_run.run_id}: {item.live_run.acting_agent} on {item.live_run.branch} (delegated by {item.live_run.delegated_by})
+                              </div>
+                            ) : null}
+                            {item.landed_merged_result ? (
+                              <div style={{ color: 'var(--c-ok-text)' }}>
+                                landed merge {item.landed_merged_result.merge_id ?? ''}: tree {String(item.landed_merged_result.tree ?? '').slice(0, 10)} (exit {item.landed_merged_result.exit_code})
+                              </div>
+                            ) : null}
+                            {item.stale_files && item.stale_files.length > 0 ? (
+                              <div style={{ color: 'var(--c-err-text)' }}>stale files modified after merge: {item.stale_files.join(', ')}</div>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                    )
+                  })}
+                </div>
               </div>
-            </div>
-            {board.interpretations_md ? (
-              <div style={card}>
-                <strong style={{ fontSize: 13, color: 'var(--c-text)' }}>Interpretations (`interpretations.md`, append-only)</strong>
-                <pre style={preBox}>{board.interpretations_md}</pre>
+
+              <div className="cd-two-equal">
+                <div className="cd-card">
+                  <span className="cd-eyebrow">Live Mission Worktrees ({worktrees.length})</span>
+                  {worktrees.length === 0 ? (
+                    <div className="cd-hint">No active worker worktrees.</div>
+                  ) : (
+                    <pre style={preBox}>
+                      {worktrees.map((w) => `${w.branch ?? '(detached)'} @ ${w.head.slice(0, 10)} — ${w.path}`).join('\n')}
+                    </pre>
+                  )}
+                </div>
+                <div className="cd-card">
+                  <span className="cd-eyebrow">Pinned Mission Constitution (mission.md)</span>
+                  <pre style={preBox}>{board.mission_md || '—'}</pre>
+                </div>
               </div>
-            ) : null}
-          </>
-        ) : null}
+
+              {board.interpretations_md ? (
+                <div className="cd-card">
+                  <span className="cd-eyebrow">Interpretations (append-only)</span>
+                  <pre style={preBox}>{board.interpretations_md}</pre>
+                </div>
+              ) : null}
+            </>
+          ) : null}
+        </div>
       </div>
     </div>
   )

@@ -910,6 +910,15 @@ export function BotsPanel({
     [clearBotTransientState, selectedId]
   )
 
+  const createInitialDraft = useMemo(
+    () => (createArchetype ? botDraftFromArchetype(createArchetype) : emptyBotFormDraft()),
+    [createArchetype]
+  )
+  const editInitialDraft = useMemo(
+    () => (detail ? botFormDraftFromSummary(detail.bot) : null),
+    [detail]
+  )
+
   if (authError) return <NotAuthorized what="bots" />
 
   const errorEntries = Object.entries(roster?.errors ?? {})
@@ -1257,7 +1266,7 @@ export function BotsPanel({
               <BotEditorForm
                 key={`create:${createArchetype?.key ?? 'blank'}`}
                 mode="create"
-                initialDraft={createArchetype ? botDraftFromArchetype(createArchetype) : emptyBotFormDraft()}
+                initialDraft={createInitialDraft}
                 initialArchetypeKey={createArchetype?.key ?? null}
                 onAuthError={() => setAuthError(true)}
                 onCancel={() => {
@@ -1274,11 +1283,11 @@ export function BotsPanel({
                   void loadRoster('get', saved.id)
                 }}
               />
-            ) : editorMode === 'edit' && detail && detail.bot.id === selectedId ? (
+            ) : editorMode === 'edit' && detail && editInitialDraft && detail.bot.id === selectedId ? (
               <BotEditorForm
                 key={`edit:${detail.bot.id}`}
                 mode="edit"
-                initialDraft={botFormDraftFromSummary(detail.bot)}
+                initialDraft={editInitialDraft}
                 onAuthError={() => setAuthError(true)}
                 onCancel={() => setEditorMode(null)}
                 onSaved={(saved, msg) => {
