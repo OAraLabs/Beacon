@@ -34,6 +34,8 @@ import neonDarkLogo from '../assets/connector-logos/neon-dark.svg'
 import neonLightLogo from '../assets/connector-logos/neon-light.svg'
 import notionLogo from '../assets/connector-logos/notion.svg'
 import posthogLogo from '../assets/connector-logos/posthog.svg'
+import railwayDarkLogo from '../assets/connector-logos/railway-dark.svg'
+import railwayLightLogo from '../assets/connector-logos/railway-light.svg'
 import stripeLogo from '../assets/connector-logos/stripe.svg'
 import supabaseLogo from '../assets/connector-logos/supabase.svg'
 import todoistLogo from '../assets/connector-logos/todoist.svg'
@@ -73,6 +75,7 @@ const CONNECTOR_LOGOS: Readonly<Record<string, LogoPair>> = {
   neon: { dark: neonDarkLogo, light: neonLightLogo },
   notion: { dark: notionLogo, light: notionLogo },
   posthog: { dark: posthogLogo, light: posthogLogo },
+  railway: { dark: railwayDarkLogo, light: railwayLightLogo },
   stripe: { dark: stripeLogo, light: stripeLogo },
   supabase: { dark: supabaseLogo, light: supabaseLogo },
   todoist: { dark: todoistLogo, light: todoistLogo },

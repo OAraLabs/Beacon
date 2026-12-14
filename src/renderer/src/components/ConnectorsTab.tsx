@@ -603,6 +603,7 @@ function PresetSetupSheet({
   const [oauthStage, setOauthStage] = useState<'idle' | 'creating' | 'preparing' | 'waiting'>('idle')
   const [createdName, setCreatedName] = useState<string | null>(null)
   const [showTokenForm, setShowTokenForm] = useState(() => preset.authMode !== 'oauth-or-token')
+  const [showDetails, setShowDetails] = useState(() => !!preset.urlEditable)
   const [clientId, setClientId] = useState('')
   const [clientSecret, setClientSecret] = useState('')
 
@@ -633,6 +634,7 @@ function PresetSetupSheet({
     setOauthStage('idle')
     setCreatedName(null)
     setShowTokenForm(preset.authMode !== 'oauth-or-token')
+    setShowDetails(!!preset.urlEditable)
     setClientId('')
     setClientSecret('')
   }, [preset])
@@ -906,6 +908,15 @@ function PresetSetupSheet({
           </div>
           <div style={{ fontSize: 12, color: 'var(--c-text-dim)', marginTop: 2 }}>{preset.tagline}</div>
         </div>
+        {!preset.urlEditable ? (
+          <button
+            style={{ ...btn(), color: 'var(--c-text-dim)', flexShrink: 0 }}
+            onClick={() => setShowDetails((v) => !v)}
+            aria-expanded={showDetails}
+          >
+            {showDetails ? 'Hide details' : 'Customize'}
+          </button>
+        ) : null}
         <a
           href={preset.docsUrl}
           target="_blank"
@@ -919,45 +930,47 @@ function PresetSetupSheet({
         </button>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
-        <label style={fieldLabel}>
-          <span>Server name</span>
-          <input
-            style={{ ...input, color: createdName ? 'var(--c-text-faint)' : 'var(--c-text)', cursor: createdName ? 'not-allowed' : 'text' }}
-            value={draft.name}
-            disabled={!!createdName}
-            onChange={(e) => setDraft((p) => ({ ...p, name: e.target.value }))}
-            aria-label="Preset server name"
-            spellCheck={false}
-          />
-        </label>
-
-        <label style={fieldLabel}>
-          <span>Endpoint URL</span>
-          {preset.urlEditable ? (
+      {showDetails || preset.urlEditable ? (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+          <label style={fieldLabel}>
+            <span>Server name</span>
             <input
-              style={{ ...input, fontFamily: MONO, color: createdName ? 'var(--c-text-faint)' : 'var(--c-text)', cursor: createdName ? 'not-allowed' : 'text' }}
-              value={draft.url}
+              style={{ ...input, color: createdName ? 'var(--c-text-faint)' : 'var(--c-text)', cursor: createdName ? 'not-allowed' : 'text' }}
+              value={draft.name}
               disabled={!!createdName}
-              onChange={(e) => setDraft((p) => ({ ...p, url: e.target.value }))}
-              aria-label="Preset server address"
+              onChange={(e) => setDraft((p) => ({ ...p, name: e.target.value }))}
+              aria-label="Preset server name"
               spellCheck={false}
-              autoCapitalize="off"
             />
-          ) : (
-            <div
-              style={{
-                ...input,
-                fontFamily: MONO,
-                color: 'var(--c-text-dim)',
-                overflowWrap: 'anywhere'
-              }}
-            >
-              {preset.url}
-            </div>
-          )}
-        </label>
-      </div>
+          </label>
+
+          <label style={fieldLabel}>
+            <span>Endpoint URL</span>
+            {preset.urlEditable ? (
+              <input
+                style={{ ...input, fontFamily: MONO, color: createdName ? 'var(--c-text-faint)' : 'var(--c-text)', cursor: createdName ? 'not-allowed' : 'text' }}
+                value={draft.url}
+                disabled={!!createdName}
+                onChange={(e) => setDraft((p) => ({ ...p, url: e.target.value }))}
+                aria-label="Preset server address"
+                spellCheck={false}
+                autoCapitalize="off"
+              />
+            ) : (
+              <div
+                style={{
+                  ...input,
+                  fontFamily: MONO,
+                  color: 'var(--c-text-dim)',
+                  overflowWrap: 'anywhere'
+                }}
+              >
+                {preset.url}
+              </div>
+            )}
+          </label>
+        </div>
+      ) : null}
 
       {preset.oauthCapable ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -1335,6 +1348,14 @@ export function ConnectorsTab({ initial, reload }: { initial: unknown; reload: (
           <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-text)', marginBottom: 4 }}>{MAIN_KEY_NOTE.title}</div>
           <div style={{ fontSize: 12, color: 'var(--c-text-dim)', lineHeight: 1.5 }}>{MAIN_KEY_NOTE.body}</div>
           <div style={{ fontSize: 12, color: 'var(--c-text-dim)', lineHeight: 1.5, marginTop: 6 }}>{MAIN_KEY_NOTE.how}</div>
+          <div style={{ marginTop: 10 }}>
+            <button
+              style={btn()}
+              onClick={() => window.dispatchEvent(new CustomEvent('beacon:open-settings', { detail: { section: 'connection' } }))}
+            >
+              Open Connection Settings
+            </button>
+          </div>
         </div>
       ) : null}
 
@@ -1377,7 +1398,9 @@ export function ConnectorsTab({ initial, reload }: { initial: unknown; reload: (
             <div>
               <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-text)' }}>Connector Gallery</div>
               <div style={{ fontSize: 11, color: 'var(--c-text-dim)', marginTop: 2 }}>
-                Verified remote MCP servers — pick one to pre-fill its setup.
+                {canWrite
+                  ? 'Verified remote MCP servers — pick one to connect.'
+                  : 'Browse verified remote MCP servers — connect with the main key to add one.'}
               </div>
             </div>
             <input
@@ -1515,6 +1538,15 @@ export function ConnectorsTab({ initial, reload }: { initial: unknown; reload: (
                               aria-label={`Add ${preset.name}`}
                             >
                               {active ? 'Close' : '+'}
+                            </button>
+                          ) : key === 'device' ? (
+                            <button
+                              style={{ ...btn(), color: 'var(--c-text-dim)' }}
+                              onClick={() => window.dispatchEvent(new CustomEvent('beacon:open-settings', { detail: { section: 'connection' } }))}
+                              title="Connect with Prometheus’s main key in Settings → Connection → Advanced to add connectors"
+                              aria-label={`Open Connection Settings to add ${preset.name}`}
+                            >
+                              Main key
                             </button>
                           ) : null}
                         </div>

@@ -451,6 +451,22 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = [
     keywords: ['vercel', 'deploy', 'hosting', 'logs', 'cloud']
   },
   {
+    id: 'railway',
+    name: 'Railway',
+    tagline: 'Deploy services, inspect logs, manage environments, and query variables on Railway.',
+    category: 'developer',
+    icon: 'cloud',
+    kind: 'url',
+    url: 'https://mcp.railway.com',
+    transport: 'streamable-http',
+    authMode: 'oauth-only',
+    tokenRequired: false,
+    tokenHint: 'Railway’s hosted MCP server uses browser OAuth 2.1 sign-in.',
+    oauthCapable: true,
+    docsUrl: 'https://docs.railway.com/',
+    keywords: ['railway', 'deploy', 'hosting', 'cloud', 'services', 'logs', 'containers']
+  },
+  {
     id: 'sentry',
     name: 'Sentry',
     tagline: 'Triage production errors, stack traces, and releases from Sentry.',
