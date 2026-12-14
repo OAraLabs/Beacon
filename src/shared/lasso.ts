@@ -291,7 +291,10 @@ export interface LassoGuardCheckResult {
   error?: string
 }
 
-/** Concise default presets (3 pinned + 1 in deck overflow, plus Act/Record/Copy on the bar). */
+export const DEFAULT_LASSO_ASK_PROMPT =
+  'What is this? Explain what is shown concisely and highlight anything actionable.'
+
+/** Concise default presets (3 pinned + 1 in deck overflow; Copy & Record lead the bar on the left). */
 export const DEFAULT_LASSO_PRESETS: readonly LassoPreset[] = [
   {
     id: 'ask',
@@ -299,7 +302,7 @@ export const DEFAULT_LASSO_PRESETS: readonly LassoPreset[] = [
     kind: 'ask',
     category: 'General',
     prompt: '',
-    autoSend: false,
+    autoSend: true,
     pinned: true,
     builtin: true,
     delivery: 'quick-capture'
@@ -498,10 +501,10 @@ export function hasPresetInstructions(preset: Pick<LassoPreset, 'kind' | 'prompt
 }
 
 /**
- * Compile a Lasso card's structured Micro-Soul + optional freeform prompt into a single clean
- * instruction string, always enforcing untrusted-screen-content framing.
+ * Compile a Lasso card's structured Micro-Soul + optional freeform prompt + optional spoken/typed
+ * operator context into a single clean instruction string, always enforcing untrusted-screen framing.
  */
-export function compilePresetPrompt(preset: Pick<LassoPreset, 'prompt' | 'soul'>): string {
+export function compilePresetPrompt(preset: Pick<LassoPreset, 'prompt' | 'soul'>, extraContext?: string): string {
   const parts: string[] = []
   const s = preset.soul
   if (s?.persona?.trim()) parts.push(`Role: ${s.persona.trim()}`)
@@ -509,6 +512,8 @@ export function compilePresetPrompt(preset: Pick<LassoPreset, 'prompt' | 'soul'>
   if (s?.rules?.trim()) parts.push(`Style & output rules: ${s.rules.trim()}`)
   if (s?.context?.trim()) parts.push(`Personal context: ${s.context.trim()}`)
   if (preset.prompt.trim()) parts.push(preset.prompt.trim())
+  const note = typeof extraContext === 'string' ? extraContext.trim() : ''
+  if (note) parts.push(`Operator note for this capture: ${note}`)
 
   const body = parts.join('\n')
   if (!body) return ''
@@ -516,9 +521,20 @@ export function compilePresetPrompt(preset: Pick<LassoPreset, 'prompt' | 'soul'>
   return `${body}\n\n${UNTRUSTED_SCREEN_FRAMING}`
 }
 
+/**
+ * Compile an Ask handoff: sends immediately with the user's spoken/typed context when present,
+ * or falls back to a concise "What is this?" question — no second popup prompt required.
+ */
+export function compileAskPrompt(extraContext?: string): string {
+  const note = typeof extraContext === 'string' ? extraContext.trim() : ''
+  const question = note || DEFAULT_LASSO_ASK_PROMPT
+  if (/untrusted screen content/i.test(question)) return question
+  return `${question}\n\n${UNTRUSTED_SCREEN_FRAMING}`
+}
+
 /** One-line human summary for a card inside the Deck popover or Settings list. */
 export function summarizePreset(preset: Pick<LassoPreset, 'kind' | 'prompt' | 'soul'>): string {
-  if (preset.kind === 'ask') return 'Type an inline question about the box'
+  if (preset.kind === 'ask') return 'Instant "What is this?" (or asks your voice/note context)'
   const candidate = preset.soul?.outcome || preset.soul?.persona || preset.prompt || ''
   return candidate.replace(/\s+/g, ' ').trim().slice(0, 110)
 }

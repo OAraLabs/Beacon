@@ -9,6 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent
 } from 'react'
 import {
+  compileAskPrompt,
   compilePresetPrompt,
   cursorForHandle,
   filterPresetsByQuery,
@@ -30,7 +31,12 @@ import {
   type LassoReplyDelivery,
   type LassoWindowTarget
 } from '@shared/lasso'
+import { appendDictation, parseDictationOutcome } from '@shared/dictation'
 import { SKILL_RECORD_COUNTDOWN_START, SKILL_RECORD_COUNTDOWN_STEP_MS } from '@shared/skill-record'
+import { float32ToPcm16At16k, pcm16ToBase64 } from '@shared/voice'
+import { ipcErrorMessage } from '@shared/voice-gate'
+import { startVoiceCapture, type VoiceCapture } from '../voice-capture'
+import { Icon } from './Icon'
 
 // Screen Lasso overlay (#lasso) — fullscreen frozen-display window & region selector with a
 // floating action bar + searchable Micro-Soul card deck. Uses Beacon design tokens exclusively.
@@ -112,11 +118,19 @@ const windowBadgeStyle = (top: number, left: number): CSSProperties => ({
   cursor: 'default'
 })
 
-const barStyle = (left: number, top: number): CSSProperties => ({
+const barWrapStyle = (left: number, top: number): CSSProperties => ({
   position: 'fixed',
   left,
   top,
   zIndex: 30,
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'flex-start',
+  gap: 6,
+  cursor: 'default'
+})
+
+const barStyle: CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   gap: 6,
@@ -126,9 +140,43 @@ const barStyle = (left: number, top: number): CSSProperties => ({
   border: '1px solid var(--c-line-bright)',
   boxShadow: '0 8px 28px color-mix(in srgb, var(--c-base) 72%, transparent)',
   cursor: 'default'
-})
+}
+
+const contextPillStyle: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 7,
+  padding: '4px 8px 4px 10px',
+  borderRadius: 'var(--r-round)',
+  background: 'var(--c-raise)',
+  border: '1px solid var(--sang)',
+  boxShadow: '0 6px 20px color-mix(in srgb, var(--c-base) 68%, transparent)',
+  color: 'var(--c-text)',
+  fontSize: 11.5,
+  maxWidth: 520
+}
+
+const dividerStyle: CSSProperties = {
+  width: 1,
+  height: 18,
+  background: 'var(--c-line)',
+  margin: '0 1px',
+  flexShrink: 0
+}
+
+const recordDotStyle: CSSProperties = {
+  width: 7,
+  height: 7,
+  borderRadius: 'var(--r-round)',
+  background: 'var(--sang)',
+  flexShrink: 0,
+  display: 'inline-block'
+}
 
 const chipBtn = (primary: boolean, disabled: boolean): CSSProperties => ({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 5,
   padding: '5px 11px',
   borderRadius: 'var(--r-round)',
   border: `1px solid ${primary ? 'var(--sang)' : 'var(--c-line)'}`,
@@ -305,14 +353,35 @@ export function LassoOverlay() {
   const [rect, setRect] = useState<LassoRect | null>(null)
   const [selectedWindowLabel, setSelectedWindowLabel] = useState<string | undefined>(undefined)
   const [hoveredWindow, setHoveredWindow] = useState<LassoWindowTarget | null>(null)
-  const [askMode, setAskMode] = useState<'none' | 'ask' | 'act'>('none')
+  const [askMode, setAskMode] = useState<'none' | 'note' | 'act'>('none')
   const [askText, setAskText] = useState('')
+  const [voiceContext, setVoiceContext] = useState('')
+  const [voiceState, setVoiceState] = useState<'idle' | 'recording' | 'processing'>('idle')
   const [moreOpen, setMoreOpen] = useState(false)
   const [deckQuery, setDeckQuery] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const askInputRef = useRef<HTMLInputElement>(null)
   const deckSearchRef = useRef<HTMLInputElement>(null)
+  const voiceCaptureRef = useRef<VoiceCapture | null>(null)
+  const voiceCheckingRef = useRef(false)
+
+  const stopVoiceCaptureSilently = useCallback((): void => {
+    const cap = voiceCaptureRef.current
+    voiceCaptureRef.current = null
+    if (cap) {
+      void cap.stop().catch(() => undefined)
+    }
+    setVoiceState('idle')
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      const cap = voiceCaptureRef.current
+      voiceCaptureRef.current = null
+      if (cap) void cap.stop().catch(() => undefined)
+    }
+  }, [])
 
   useEffect(() => {
     const b = window.beacon
@@ -338,13 +407,73 @@ export function LassoOverlay() {
   }, [moreOpen])
 
   const cancel = useCallback((): void => {
+    stopVoiceCaptureSilently()
     window.beacon?.lasso.cancel()
-  }, [])
+  }, [stopVoiceCaptureSilently])
+
+  const toggleVoiceContext = useCallback(async (): Promise<void> => {
+    const b = window.beacon
+    if (!b || busy) return
+    if (voiceState === 'recording') {
+      const cap = voiceCaptureRef.current
+      voiceCaptureRef.current = null
+      if (!cap) {
+        setVoiceState('idle')
+        return
+      }
+      setVoiceState('processing')
+      setError('')
+      try {
+        const { samples, contextRate } = await cap.stop()
+        const b64 = pcm16ToBase64(float32ToPcm16At16k(samples, contextRate))
+        const res = await b.voice.dictate(b64)
+        const outcome = parseDictationOutcome(res)
+        if (outcome.kind !== 'text') {
+          setError(outcome.notice)
+        } else {
+          setVoiceContext((prev) => appendDictation(prev, outcome.text))
+          setError('')
+        }
+      } catch (err) {
+        setError(ipcErrorMessage(err, 'Voice transcription failed'))
+      } finally {
+        setVoiceState('idle')
+      }
+      return
+    }
+    if (voiceState !== 'idle' || voiceCheckingRef.current) return
+    voiceCheckingRef.current = true
+    setError('')
+    setMoreOpen(false)
+    try {
+      try {
+        await b.voice.preflight()
+      } catch (err) {
+        // Voice STT not configured or offline: open the inline note input so the user can type context smoothly.
+        setAskText(voiceContext)
+        setAskMode('note')
+        setError(ipcErrorMessage(err, 'Voice dictation unavailable — type context instead'))
+        return
+      }
+      try {
+        voiceCaptureRef.current = await startVoiceCapture()
+        setVoiceState('recording')
+      } catch {
+        setAskText(voiceContext)
+        setAskMode('note')
+        setError('Microphone unavailable — type context or check macOS Mic permission')
+        setVoiceState('idle')
+      }
+    } finally {
+      voiceCheckingRef.current = false
+    }
+  }, [busy, voiceState, voiceContext])
 
   const commitCopy = useCallback(
     async (targetRect?: LassoRect, windowLabel?: string): Promise<void> => {
       const box = targetRect ?? rect
       if (!frame || !box || !isUsableSelection(box) || busy) return
+      stopVoiceCaptureSilently()
       setBusy(true)
       setError('')
       const res = await window.beacon?.lasso.commit({
@@ -358,11 +487,12 @@ export function LassoOverlay() {
         setBusy(false)
       }
     },
-    [frame, rect, selectedWindowLabel, busy]
+    [frame, rect, selectedWindowLabel, busy, stopVoiceCaptureSilently]
   )
 
   const commitSave = useCallback(async (): Promise<void> => {
     if (!frame || !rect || !isUsableSelection(rect) || busy) return
+    stopVoiceCaptureSilently()
     setBusy(true)
     setMoreOpen(false)
     setError('')
@@ -371,12 +501,13 @@ export function LassoOverlay() {
       setError(res.error)
       setBusy(false)
     }
-  }, [frame, rect, busy])
+  }, [frame, rect, busy, stopVoiceCaptureSilently])
 
   const commitRecord = useCallback(
     async (targetRect?: LassoRect): Promise<void> => {
       const box = targetRect ?? rect
       if (!frame || !box || !isUsableSelection(box) || busy) return
+      stopVoiceCaptureSilently()
       setBusy(true)
       setMoreOpen(false)
       setError('')
@@ -386,20 +517,21 @@ export function LassoOverlay() {
         setBusy(false)
       }
     },
-    [frame, rect, busy]
+    [frame, rect, busy, stopVoiceCaptureSilently]
   )
 
   const beginRecordCountdown = useCallback(
     (targetRect?: LassoRect): void => {
       const box = targetRect ?? rect
       if (!frame || !box || !isUsableSelection(box) || busy || countdown) return
+      stopVoiceCaptureSilently()
       setMoreOpen(false)
       setAskMode('none')
       setError('')
       setRect(box)
       setCountdown({ count: SKILL_RECORD_COUNTDOWN_START, rect: box })
     },
-    [frame, rect, busy, countdown]
+    [frame, rect, busy, countdown, stopVoiceCaptureSilently]
   )
 
   useEffect(() => {
@@ -431,6 +563,7 @@ export function LassoOverlay() {
         setError(blocked)
         return
       }
+      stopVoiceCaptureSilently()
       setBusy(true)
       setMoreOpen(false)
       setError('')
@@ -450,29 +583,35 @@ export function LassoOverlay() {
         setBusy(false)
       }
     },
-    [frame, rect, busy]
+    [frame, rect, busy, stopVoiceCaptureSilently]
   )
 
   const runPreset = useCallback(
     (preset: LassoPreset): void => {
       if (!frame) return
+      const extra = voiceContext.trim()
       if (preset.kind === 'ask') {
-        setMoreOpen(false)
-        setAskMode('ask')
+        // 1-click Ask: sends immediately with spoken/typed context, or defaults to "What is this?"
+        const askPrompt = compileAskPrompt(extra)
+        void commitHandoff(askPrompt, true, preset.label, { delivery: 'quick-capture' })
         return
       }
-      const compiled = compilePresetPrompt(preset)
+      const compiled = compilePresetPrompt(preset, extra)
       const delivery = resolveCardDelivery(preset, frame.prefs)
       void commitHandoff(compiled, preset.autoSend, preset.label, { delivery })
     },
-    [frame, commitHandoff]
+    [frame, voiceContext, commitHandoff]
   )
 
-  // Global keyboard shortcuts inside the overlay: Esc cancels, ⌘C copies, Arrow keys nudge box.
+  // Global keyboard shortcuts inside the overlay: Esc cancels, Enter/⌘C copies, Arrow keys nudge box.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         e.preventDefault()
+        if (voiceState === 'recording') {
+          stopVoiceCaptureSilently()
+          return
+        }
         if (countdown) {
           setCountdown(null)
           return
@@ -487,6 +626,9 @@ export function LassoOverlay() {
           return
         }
         cancel()
+      } else if (e.key === 'Enter' && askMode === 'none' && !moreOpen && voiceState === 'idle' && isUsableSelection(rect)) {
+        e.preventDefault()
+        void commitCopy()
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c' && askMode === 'none' && !moreOpen) {
         if (isUsableSelection(rect)) {
           e.preventDefault()
@@ -511,7 +653,7 @@ export function LassoOverlay() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [countdown, askMode, moreOpen, rect, hoveredWindow, cancel, commitCopy])
+  }, [voiceState, stopVoiceCaptureSilently, countdown, askMode, moreOpen, rect, hoveredWindow, cancel, commitCopy])
 
   const startAdjust = (handle: LassoDragHandle, e: ReactPointerEvent<HTMLDivElement>): void => {
     if (e.button !== 0 || busy || !rect || !isUsableSelection(rect)) return
@@ -658,7 +800,9 @@ export function LassoOverlay() {
       if (askMode === 'act') {
         void commitHandoff(q || 'Fill out this form or complete the highlighted task.', false, 'Act', { mode: 'act' })
       } else {
-        void commitHandoff(q, q.length > 0, 'Ask', { delivery: 'quick-capture' })
+        setVoiceContext(q)
+        setAskMode('none')
+        setAskText('')
       }
     }
   }
@@ -849,7 +993,53 @@ export function LassoOverlay() {
       ) : null}
 
       {hasSelection && !dragging && !adjusting && !countdown && barPos ? (
-        <div data-lasso-bar="true" style={barStyle(barPos.left, barPos.top)} role="toolbar" aria-label="Screen selection actions">
+        <div data-lasso-bar="true" style={barWrapStyle(barPos.left, barPos.top)}>
+          {voiceContext.trim() && askMode === 'none' ? (
+            <div style={contextPillStyle} data-testid="lasso-voice-context-pill" role="status">
+              <Icon name="mic" size={11} />
+              <span
+                style={{
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  flex: 1,
+                  minWidth: 0
+                }}
+                title={voiceContext}
+              >
+                {voiceContext}
+              </span>
+              <button
+                style={chipBtn(false, busy)}
+                disabled={busy}
+                onClick={() => {
+                  setAskText(voiceContext)
+                  setAskMode('note')
+                }}
+                title="Edit spoken context"
+              >
+                Edit
+              </button>
+              <button
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: 'var(--c-text-dim)',
+                  cursor: busy ? 'not-allowed' : 'pointer',
+                  padding: '0 4px',
+                  fontSize: 13,
+                  lineHeight: 1
+                }}
+                disabled={busy}
+                onClick={() => setVoiceContext('')}
+                aria-label="Clear voice context"
+                title="Clear context"
+              >
+                ×
+              </button>
+            </div>
+          ) : null}
+          <div style={barStyle} role="toolbar" aria-label="Screen selection actions">
           {askMode !== 'none' ? (
             <>
               <input
@@ -862,9 +1052,9 @@ export function LassoOverlay() {
                 placeholder={
                   askMode === 'act'
                     ? 'What should OAra do here? (e.g. Fill out this form)'
-                    : 'Ask about this box… (Enter to send)'
+                    : 'Add context for Ask / Reply / Extract… (Enter to attach)'
                 }
-                aria-label={askMode === 'act' ? 'Goal for computer use' : 'Ask about this selection'}
+                aria-label={askMode === 'act' ? 'Goal for computer use' : 'Context note for this capture'}
                 disabled={busy}
               />
               <button
@@ -877,11 +1067,13 @@ export function LassoOverlay() {
                       mode: 'act'
                     })
                   } else {
-                    void commitHandoff(q, q.length > 0, 'Ask', { delivery: 'quick-capture' })
+                    setVoiceContext(q)
+                    setAskMode('none')
+                    setAskText('')
                   }
                 }}
               >
-                {askMode === 'act' ? 'Review & Act' : askText.trim() ? 'Send' : 'Open'}
+                {askMode === 'act' ? 'Review & Act' : 'Attach'}
               </button>
               <button
                 style={chipBtn(false, busy)}
@@ -896,18 +1088,79 @@ export function LassoOverlay() {
             </>
           ) : (
             <>
-              {pinned.map((preset, idx) => {
+              {/* 1. Copy (default primary action, far left) */}
+              <button
+                style={chipBtn(true, busy)}
+                disabled={busy}
+                onClick={() => void commitCopy()}
+                title="Copy cropped PNG (Enter or ⌘C)"
+                data-testid="lasso-copy-btn"
+              >
+                <Icon name="copy" size={12} />
+                <span>Copy</span>
+              </button>
+
+              {/* 2. Record (second from left, with red recording dot) */}
+              <button
+                style={chipBtn(false, busy)}
+                disabled={busy}
+                onClick={() => beginRecordCountdown()}
+                title="Record this region as a reusable skill (3-2-1 countdown)"
+                data-testid="lasso-record-btn"
+              >
+                <span style={recordDotStyle} aria-hidden="true" />
+                <span>Record</span>
+              </button>
+
+              <span style={dividerStyle} aria-hidden="true" />
+
+              {/* 3. Voice / Transcript Context mic button */}
+              {(() => {
+                const micDisabled = busy || voiceState === 'processing'
+                const isRec = voiceState === 'recording'
+                return (
+                  <button
+                    style={chipBtn(isRec, micDisabled)}
+                    disabled={micDisabled}
+                    onClick={() => void toggleVoiceContext()}
+                    aria-label={
+                      isRec
+                        ? 'Stop speaking context'
+                        : voiceState === 'processing'
+                          ? 'Transcribing voice context'
+                          : 'Speak context to attach to Ask, Reply, Extract, Act, or any Deck card'
+                    }
+                    title={
+                      isRec
+                        ? 'Click to stop & transcribe context'
+                        : voiceState === 'processing'
+                          ? 'Transcribing…'
+                          : 'Speak context for this screenshot (attaches to Ask, Reply, Extract, Act, or Deck)'
+                    }
+                    data-testid="lasso-mic-btn"
+                  >
+                    <Icon name="mic" size={12} />
+                    {isRec ? <span>Stop</span> : voiceState === 'processing' ? <span>…</span> : null}
+                  </button>
+                )
+              })()}
+
+              {/* 4. Pinned Micro-Soul / Ask cards */}
+              {pinned.map((preset) => {
                 const effDelivery = frame ? resolveCardDelivery(preset, frame.prefs) : 'quick-capture'
                 const summary = summarizePreset(preset)
                 const destLabel = formatLassoDestination(frame?.destination)
+                const hasNote = voiceContext.trim().length > 0
                 const tip =
                   preset.kind === 'ask'
-                    ? `Ask a question about this box → ${destLabel}`
-                    : `${summary} (${deliveryHintLabel(effDelivery)} → ${destLabel})`
+                    ? hasNote
+                      ? `Ask with your spoken context → ${destLabel}`
+                      : `Ask "What is this?" immediately → ${destLabel}`
+                    : `${summary}${hasNote ? ' + spoken context' : ''} (${deliveryHintLabel(effDelivery)} → ${destLabel})`
                 return (
                   <button
                     key={preset.id}
-                    style={chipBtn(idx === 0, busy)}
+                    style={chipBtn(false, busy)}
                     disabled={busy}
                     onClick={() => runPreset(preset)}
                     title={tip}
@@ -916,28 +1169,26 @@ export function LassoOverlay() {
                   </button>
                 )
               })}
+
+              {/* 5. Act (uses spoken context directly when present; always approval-gated) */}
               <button
                 style={chipBtn(false, busy)}
                 disabled={busy}
                 onClick={() => {
                   setMoreOpen(false)
-                  setAskMode('act')
+                  const extra = voiceContext.trim()
+                  if (extra) {
+                    void commitHandoff(extra, false, 'Act', { mode: 'act' })
+                  } else {
+                    setAskMode('act')
+                  }
                 }}
                 title="Fill a form or take action on this box (always requires approval)"
               >
                 Act
               </button>
-              <button
-                style={chipBtn(false, busy)}
-                disabled={busy}
-                onClick={() => beginRecordCountdown()}
-                title="Record this region as a reusable skill (3-2-1 countdown)"
-              >
-                Record
-              </button>
-              <button style={chipBtn(false, busy)} disabled={busy} onClick={() => void commitCopy()} title="Copy cropped PNG (⌘C)">
-                Copy
-              </button>
+
+              {/* 6. Deck overflow + Save PNG + Settings */}
               <div style={{ position: 'relative' }}>
                 <button
                   style={chipBtn(false, busy)}
@@ -1028,6 +1279,18 @@ export function LassoOverlay() {
                       )}
                     </div>
                     <div style={{ borderTop: '1px solid var(--c-line)', paddingTop: 4, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <button
+                        style={menuItemBtn(busy)}
+                        disabled={busy}
+                        role="menuitem"
+                        onClick={() => {
+                          setMoreOpen(false)
+                          setAskText(voiceContext)
+                          setAskMode('note')
+                        }}
+                      >
+                        <span>{voiceContext.trim() ? 'Edit context note…' : 'Type context note…'}</span>
+                      </button>
                       <button style={menuItemBtn(busy)} disabled={busy} role="menuitem" onClick={() => void commitSave()}>
                         <span>Save PNG…</span>
                       </button>
@@ -1102,6 +1365,7 @@ export function LassoOverlay() {
               ) : null}
             </span>
           ) : null}
+          </div>
         </div>
       ) : null}
     </div>
