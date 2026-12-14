@@ -157,22 +157,18 @@ import {
   type PresenceState
 } from './presence'
 import {
-  TRAY_TEMPLATE_16,
-  TRAY_TEMPLATE_32,
-  TRAY_SANG_16,
-  TRAY_SANG_32,
-  TRAY_TEMPLATE_ATTN_16,
-  TRAY_TEMPLATE_ATTN_32,
-  TRAY_SANG_ATTN_16,
-  TRAY_SANG_ATTN_32,
   TASKBAR_OVERLAY_16,
   TASKBAR_OVERLAY_32
 } from './tray-icon'
 import {
   LASSO_TRAY_TEMPLATE_16,
   LASSO_TRAY_TEMPLATE_32,
+  LASSO_TRAY_TEMPLATE_ATTN_16,
+  LASSO_TRAY_TEMPLATE_ATTN_32,
   LASSO_TRAY_COLOR_16,
   LASSO_TRAY_COLOR_32,
+  LASSO_TRAY_COLOR_ATTN_16,
+  LASSO_TRAY_COLOR_ATTN_32,
   LASSO_TRAY_REC_16,
   LASSO_TRAY_REC_32
 } from './lasso-tray-icon'
@@ -544,6 +540,7 @@ let visibleSessionIds: string[] = []
 let prevConnState: ConnectionStatus['state'] = 'idle'
 let pendingApprovals = 0 // renderer-reported (Slice 9) — tray badge/menu line
 let trayAttention = false // the tray glyph currently worn has the attention dot (updateApprovalAmbient)
+let trayRecording = false // the tray glyph currently worn has the sanguine recording core
 const streamBuf = new Map<string, string>()
 
 // ── notification preferences (@shared/notification-prefs) ────────────────────
@@ -1796,8 +1793,6 @@ function createWindow(): void {
 // so it rides the existing bridge — broadcast() already reaches every window with stream frames.
 let captureWindow: BrowserWindow | null = null
 let lassoController: LassoController | null = null
-let lassoTray: Tray | null = null
-let lassoTrayRecording = false
 let skillRecorder: SkillRecorder | null = null
 let pendingLassoHandoff: LassoHandoff | null = null
 
@@ -1992,9 +1987,12 @@ function trayUpdateLine(): Electron.MenuItemConstructorOptions[] {
   return []
 }
 
-/** Tray context menu (Slice 5 quick actions): live state line, open, settings, quit. Rebuilt on
- * every presence/connection transition — Electron tray menus are immutable once set. */
+/** Unified Beacon + Screen Lasso tray context menu: live state line, Beacon HUD/window,
+ * Screen Lasso / Skill Recording actions, settings, and quit. Rebuilt on every presence/state
+ * transition — Electron tray menus are immutable once set. */
 function trayMenu(): Electron.Menu {
+  const recording = skillRecorder?.isRecording() === true
+  const accel = lassoController?.getPrefs().prefs.accelerator ?? ''
   return Menu.buildFromTemplate([
     { label: TRAY_TOOLTIP[deriveTrayStatus(presence)], enabled: false },
     ...(pendingApprovals > 0
@@ -2008,7 +2006,11 @@ function trayMenu(): Electron.Menu {
     ...trayUpdateLine(),
     { type: 'separator' },
     { label: 'Open Beacon', click: showWindow, accelerator: SUMMON_ACCELERATOR },
-    ...(skillRecorder?.isRecording()
+    ...(process.platform === 'darwin'
+      ? ([{ label: 'Beacon HUD', click: toggleHudWindow }] as Electron.MenuItemConstructorOptions[])
+      : []),
+    { type: 'separator' },
+    ...(recording
       ? ([
           {
             label: '● Stop Skill Recording',
@@ -2019,15 +2021,35 @@ function trayMenu(): Electron.Menu {
         ] as Electron.MenuItemConstructorOptions[])
       : ([
           {
-            label: 'Screen Lasso',
+            label: 'Screen Lasso (Window / Box)',
             click: () => {
               void lassoController?.start()
             },
-            ...(lassoController?.getPrefs().prefs.accelerator
-              ? { accelerator: lassoController.getPrefs().prefs.accelerator }
-              : {})
+            ...(accel ? { accelerator: accel } : {})
           }
         ] as Electron.MenuItemConstructorOptions[])),
+    {
+      label: 'Record Skill Region…',
+      enabled: !recording,
+      click: () => {
+        void lassoController?.start({ mode: 'record' })
+      }
+    },
+    {
+      label: 'Box-to-Act (Computer Use)…',
+      enabled: !recording,
+      click: () => {
+        void lassoController?.start({ mode: 'act' })
+      }
+    },
+    { type: 'separator' },
+    {
+      label: 'Lasso & Micro-Soul Deck…',
+      click: () => {
+        showWindow()
+        mainWindow?.webContents.send(IPC.OPEN_SETTINGS, 'lasso')
+      }
+    },
     {
       label: 'Settings…',
       click: () => {
@@ -2046,146 +2068,67 @@ function trayMenu(): Electron.Menu {
   ])
 }
 
-/** The Pulse tray glyph as a Retina nativeImage: @1x + @2x reps. macOS gets the black TEMPLATE pair
- * (system-recolored to the bar); other platforms get the sanguine pair so it stays visible.
- * `attention` wears the corner dot: an approval is waiting (@shared/approval-signal). */
-function buildTrayIcon(attention = false): Electron.NativeImage {
-  const mac = process.platform === 'darwin'
-  const [b16, b32] = mac
-    ? attention ? [TRAY_TEMPLATE_ATTN_16, TRAY_TEMPLATE_ATTN_32] : [TRAY_TEMPLATE_16, TRAY_TEMPLATE_32]
-    : attention ? [TRAY_SANG_ATTN_16, TRAY_SANG_ATTN_32] : [TRAY_SANG_16, TRAY_SANG_32]
-  const icon = nativeImage.createFromBuffer(Buffer.from(b16, 'base64'))
-  icon.addRepresentation({ scaleFactor: 2, buffer: Buffer.from(b32, 'base64') })
-  if (mac) icon.setTemplateImage(true)
-  return icon
-}
-
-function buildLassoTrayIcon(recording = false): Electron.NativeImage {
+/** Unified Codex Armilla tray glyph as a Retina nativeImage: @1x + @2x reps. macOS gets the
+ * black TEMPLATE pair (system-recolored to light/dark menu bars) unless recording, where the
+ * glowing sanguine core stays visible; other platforms get the full-color Armilla pair.
+ * `attention` wears the top-right corner dot when an approval is waiting (@shared/approval-signal). */
+function buildTrayIcon(attention = false, recording = false): Electron.NativeImage {
   const mac = process.platform === 'darwin'
   const [b16, b32] = recording
     ? [LASSO_TRAY_REC_16, LASSO_TRAY_REC_32]
     : mac
-      ? [LASSO_TRAY_TEMPLATE_16, LASSO_TRAY_TEMPLATE_32]
-      : [LASSO_TRAY_COLOR_16, LASSO_TRAY_COLOR_32]
+      ? attention
+        ? [LASSO_TRAY_TEMPLATE_ATTN_16, LASSO_TRAY_TEMPLATE_ATTN_32]
+        : [LASSO_TRAY_TEMPLATE_16, LASSO_TRAY_TEMPLATE_32]
+      : attention
+        ? [LASSO_TRAY_COLOR_ATTN_16, LASSO_TRAY_COLOR_ATTN_32]
+        : [LASSO_TRAY_COLOR_16, LASSO_TRAY_COLOR_32]
   const icon = nativeImage.createFromBuffer(Buffer.from(b16, 'base64'))
   icon.addRepresentation({ scaleFactor: 2, buffer: Buffer.from(b32, 'base64') })
-  // Only use macOS template tinting when idle; when recording keep the sanguine red center dot visible.
+  // Only use macOS template tinting when idle; when recording keep the sanguine red core visible.
   if (mac && !recording) icon.setTemplateImage(true)
   return icon
 }
 
-function lassoTrayMenu(): Electron.Menu {
-  const recording = skillRecorder?.isRecording() === true
-  const accel = lassoController?.getPrefs().prefs.accelerator ?? ''
-  return Menu.buildFromTemplate([
-    recording
-      ? {
-          label: 'Stop Skill Recording',
-          click: () => {
-            void skillRecorder?.stop()
-          }
-        }
-      : {
-          label: 'Screen Lasso (Window / Box)',
-          click: () => {
-            void lassoController?.start()
-          },
-          ...(accel ? { accelerator: accel } : {})
-        },
-    {
-      label: 'Record Skill Region…',
-      enabled: !recording,
-      click: () => {
-        void lassoController?.start({ mode: 'record' })
-      }
-    },
-    {
-      label: 'Box-to-Act (Computer Use)…',
-      enabled: !recording,
-      click: () => {
-        void lassoController?.start({ mode: 'act' })
-      }
-    },
-    { type: 'separator' },
-    {
-      label: 'Lasso Settings & Micro-Soul Deck…',
-      click: () => {
-        showWindow()
-        mainWindow?.webContents.send(IPC.OPEN_SETTINGS, 'lasso')
-      }
-    },
-    {
-      label: process.platform === 'darwin' ? 'Unpin from Menu Bar' : 'Unpin from Top Bar',
-      click: () => {
-        lassoController?.setPinTrayIcon(false)
-      }
-    }
-  ])
-}
-
-/** Pin or unpin the dedicated 1-click Screen Lasso icon in the macOS menu bar / Linux top bar. */
-function syncLassoTray(): void {
-  const pinned = lassoController?.getPrefs().prefs.pinTrayIcon === true
-  if (!pinned) {
-    if (lassoTray && !lassoTray.isDestroyed()) lassoTray.destroy()
-    lassoTray = null
-    lassoTrayRecording = false
-    return
+function trayTooltip(): string {
+  if (skillRecorder?.isRecording() === true) {
+    return 'Beacon — Recording skill (click to stop)'
   }
-  const recording = skillRecorder?.isRecording() === true
-  const tooltip = recording
-    ? 'Beacon Screen Lasso — Recording skill (click to stop)'
-    : 'Beacon Screen Lasso — Click to capture window, box, or Micro-Soul action'
-  if (!lassoTray || lassoTray.isDestroyed()) {
-    try {
-      lassoTray = new Tray(buildLassoTrayIcon(recording))
-      lassoTrayRecording = recording
-      lassoTray.setToolTip(tooltip)
-      if (process.platform === 'darwin') {
-        // macOS: left-click triggers Screen Lasso immediately (1-click replacement for screenshot tools);
-        // right-click opens mode & settings menu.
-        lassoTray.on('click', () => {
-          void lassoController?.start()
-        })
-        lassoTray.on('right-click', () => lassoTray?.popUpContextMenu(lassoTrayMenu()))
-      } else {
-        // Linux (Waybar / StatusNotifier / GNOME / KDE) & Windows: attach persistent menu so
-        // AppIndicator panels show 1-click actions, while tray-click platforms also fire start().
-        lassoTray.setContextMenu(lassoTrayMenu())
-        lassoTray.on('click', () => {
-          void lassoController?.start()
-        })
-      }
-    } catch (err) {
-      console.error('[lasso-tray] creation failed (no display?):', (err as Error).message)
-    }
-    return
+  const base = TRAY_TOOLTIP[deriveTrayStatus(presence)]
+  if (lassoController?.getPrefs().prefs.pinTrayIcon === true) {
+    return `${base} · Click for Screen Lasso · Right-click for menu`
   }
-  lassoTray.setToolTip(tooltip)
-  if (recording !== lassoTrayRecording) {
-    lassoTray.setImage(buildLassoTrayIcon(recording))
-    lassoTrayRecording = recording
-  }
-  if (process.platform !== 'darwin') {
-    lassoTray.setContextMenu(lassoTrayMenu())
-  }
+  return base
 }
 
 function createTray(): void {
   try {
     tray = new Tray(buildTrayIcon(ambientApprovalSignal(pendingApprovals).attention))
     trayAttention = ambientApprovalSignal(pendingApprovals).attention
-    tray.setToolTip(TRAY_TOOLTIP[deriveTrayStatus(presence)])
+    trayRecording = skillRecorder?.isRecording() === true
+    tray.setToolTip(trayTooltip())
+    const handlePrimaryClick = (): void => {
+      if (skillRecorder?.isRecording() === true) {
+        void skillRecorder.stop()
+        return
+      }
+      if (lassoController?.getPrefs().prefs.pinTrayIcon === true) {
+        void lassoController.start()
+        return
+      }
+      if (process.platform === 'darwin') toggleHudWindow()
+      else toggleWindow()
+    }
     if (process.platform === 'darwin') {
-      // macOS: click opens the HUD popover (harness sprint #8); the menu moves to right-click.
-      // Deliberately NO setContextMenu — with one set, macOS opens the menu on left-click and
-      // the click handler never fires.
-      tray.on('click', toggleHudWindow)
+      // macOS: left-click launches Screen Lasso (when enabled, default) or opens the HUD popover;
+      // right-click opens the unified Beacon + Lasso menu. Deliberately NO setContextMenu — with
+      // one set, macOS opens the menu on left-click and the click handler never fires.
+      tray.on('click', handlePrimaryClick)
       tray.on('right-click', () => tray?.popUpContextMenu(trayMenu()))
     } else {
-      // Linux/Windows keep the classic behavior: persistent menu + click toggles the window.
+      // Linux/Windows: persistent unified menu + left-click triggers Lasso (or toggles Beacon).
       tray.setContextMenu(trayMenu())
-      tray.on('click', toggleWindow)
+      tray.on('click', handlePrimaryClick)
     }
   } catch (err) {
     console.error('[tray] creation failed (no display?):', (err as Error).message)
@@ -2194,7 +2137,7 @@ function createTray(): void {
 
 function updateTray(): void {
   if (tray && !tray.isDestroyed()) {
-    tray.setToolTip(TRAY_TOOLTIP[deriveTrayStatus(presence)])
+    tray.setToolTip(trayTooltip())
     if (process.platform !== 'darwin') tray.setContextMenu(trayMenu()) // darwin builds fresh on right-click
   }
   updateBadge()
@@ -2213,9 +2156,11 @@ function updateTray(): void {
  */
 function updateApprovalAmbient(): void {
   const sig = ambientApprovalSignal(pendingApprovals)
-  if (tray && !tray.isDestroyed() && sig.attention !== trayAttention) {
-    tray.setImage(buildTrayIcon(sig.attention))
+  const recording = skillRecorder?.isRecording() === true
+  if (tray && !tray.isDestroyed() && (sig.attention !== trayAttention || recording !== trayRecording)) {
+    tray.setImage(buildTrayIcon(sig.attention, recording))
     trayAttention = sig.attention
+    trayRecording = recording
   }
   if (process.platform === 'win32' && mainWindow && !mainWindow.isDestroyed()) {
     // Re-set every time (cheap): a recreated window starts with no overlay.
@@ -3058,7 +3003,6 @@ app.whenReady().then(() => {
     broadcast,
     onStateChanged: () => {
       updateTray()
-      syncLassoTray()
     },
     openMainWindow: showWindow
   })
@@ -3096,13 +3040,11 @@ app.whenReady().then(() => {
       skillRecorder?.stop() ?? Promise.resolve({ ok: false, error: 'skill recorder unavailable' }),
     onPrefsChanged: () => {
       updateTray()
-      syncLassoTray()
     },
     getActiveDestination: resolveActiveModelDestination
   })
 
   createTray()
-  syncLassoTray()
   buildAppMenu()
 
   // Auto-update: gated on app.isPackaged inside; dev builds report 'disabled'. Broadcasts every
@@ -3270,10 +3212,6 @@ app.on('before-quit', () => {
   isQuitting = true
   skillRecorder?.dispose()
   lassoController?.dispose()
-  if (lassoTray && !lassoTray.isDestroyed()) {
-    lassoTray.destroy()
-    lassoTray = null
-  }
   streamBatcher.dispose() // frames still buffered go to the windows before they close
   // Terminal pane: the ptys live in main and outlive windows, so quit is the one place they die.
   const shells = killAllTerminals()

@@ -323,7 +323,7 @@ export function ScreenLassoSection() {
             disabled={saving}
             onChange={(e) => void persist({ ...prefs, pinTrayIcon: e.target.checked })}
           />
-          Pin Lasso icon to top menu bar (macOS &amp; Linux)
+          1-click Screen Lasso from menu-bar Armilla icon (right-click for Beacon menu &amp; HUD)
         </label>
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--c-text)' }}>
           <input

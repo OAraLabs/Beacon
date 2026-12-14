@@ -282,7 +282,13 @@ const chromeSrc = readFileSync(resolve('src/renderer/src/components/AppChrome.ts
 check(chromeSrc.includes('app-chrome-lasso') && chromeSrc.includes('lasso.start()'), 'AppChrome top title bar exposes the Screen Lasso button')
 
 const mainSrc = readFileSync(resolve('src/main/index.ts'), 'utf8')
-check(mainSrc.includes('function syncLassoTray') && mainSrc.includes('buildLassoTrayIcon('), 'main wires dedicated pinned Screen Lasso top-bar tray icon for macOS & Linux')
+check(
+  mainSrc.includes('LASSO_TRAY_TEMPLATE_16') &&
+    mainSrc.includes('LASSO_TRAY_TEMPLATE_ATTN_16') &&
+    mainSrc.includes('LASSO_TRAY_REC_16') &&
+    !mainSrc.includes('let lassoTray'),
+  'main unifies Beacon & Screen Lasso into a single Codex Armilla menu-bar icon (no duplicate tray)'
+)
 check(mainSrc.includes('getActiveDestination:') && mainSrc.includes("'/api/model'"), 'main resolves connected daemon active model for Lasso hosted-model guard')
 
 const overlaySrc = readFileSync(resolve('src/renderer/src/components/LassoOverlay.tsx'), 'utf8')
