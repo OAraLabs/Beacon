@@ -9,6 +9,7 @@ import { TrayHud } from './components/TrayHud'
 import { BrowserPopout } from './browser/BrowserPopout'
 import { TerminalWindow } from './components/TerminalWindow'
 import { SessionWindow } from './components/SessionWindow'
+import { ArtifactPrintView } from './components/ArtifactPrintView'
 import { parseSessionWindowRoute } from '@shared/session-windows'
 // Bundled variable fonts (OFL) — no network fetch, ever. Tokens load before styles so the
 // legacy var names styles.css consumes resolve to the design-system palette.
@@ -44,6 +45,8 @@ const isHud = window.location.hash === '#hud'
 const isBrowser = window.location.hash === '#browser'
 // Terminal pop-out (claude/BEACON-TERMINAL-SCOPE.md Phase 2): the detached pane, same bundle, #terminal.
 const isTerminal = window.location.hash === '#terminal'
+// Hidden artifact PDF print surface (#artifact-print): renders one artifact or Markdown doc for printToPDF.
+const isArtifactPrint = window.location.hash === '#artifact-print'
 // Session window (@shared/session-windows): one conversation in its own OS window, #session=<id>.
 const sessionWindowId = parseSessionWindowRoute(window.location.hash)
 
@@ -73,6 +76,8 @@ ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
         <BrowserPopout />
       ) : isTerminal ? (
         <TerminalWindow />
+      ) : isArtifactPrint ? (
+        <ArtifactPrintView />
       ) : sessionWindowId ? (
         <SessionWindow sessionId={sessionWindowId} />
       ) : (

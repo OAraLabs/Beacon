@@ -405,3 +405,235 @@ export function previewNotice(p: ArtifactPreview, name: string): string {
       return `Could not read it: ${p.message}`
   }
 }
+
+export type ArtifactExportFormat = 'png' | 'pdf' | 'html' | 'svg' | 'md'
+
+export interface CaptureRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+const EXPORT_TRUNCATION_SUFFIX_RE = /(?:\s+—\s+showing the first\s+\d+\s+[KMG]?B|\s*\([^)]*\))$/i
+
+/** Build a clean download filename when exporting an artifact to a target format (e.g. `app.html` → `app.png`). */
+export function exportArtifactFilename(name: string, ext: ArtifactExportFormat): string {
+  const cleaned = (typeof name === 'string' ? name : '')
+    .trim()
+    .replace(EXPORT_TRUNCATION_SUFFIX_RE, '')
+    .replace(/^skill:\s*/i, '')
+    .replace(/[/\\]/g, '_')
+    .replace(/^\.+/, '')
+    .trim()
+  const base = cleaned || 'artifact'
+  const dot = base.lastIndexOf('.')
+  const stem = (dot > 0 ? base.slice(0, dot) : base).slice(0, 118).trim() || 'artifact'
+  return `${stem}.${ext}`
+}
+
+/** Validate and clamp a renderer bounding rect before handing it to Electron `capturePage`. */
+export function clampCaptureRect(rect: Partial<CaptureRect> | null | undefined): CaptureRect | null {
+  if (!rect || typeof rect !== 'object') return null
+  const { x, y, width, height } = rect
+  if (
+    typeof x !== 'number' ||
+    typeof y !== 'number' ||
+    typeof width !== 'number' ||
+    typeof height !== 'number' ||
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height)
+  ) {
+    return null
+  }
+  const rx = Math.max(0, Math.round(x))
+  const ry = Math.max(0, Math.round(y))
+  const rw = Math.min(8192, Math.round(width))
+  const rh = Math.min(8192, Math.round(height))
+  if (rw < 16 || rh < 16) return null
+  return { x: rx, y: ry, width: rw, height: rh }
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+function formatInlineMarkdownEscaped(escapedLine: string): string {
+  return escapedLine
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+}
+
+/**
+ * Convert plain Markdown text into a zero-script, zero-network print HTML document for PDF export.
+ * Every raw input character is HTML-escaped BEFORE lightweight structural formatting runs, and the
+ * document declares `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`.
+ */
+export function markdownToPrintHtml(title: string, markdown: string): string {
+  const safeTitle = escapeHtml((title || 'Document').replace(EXPORT_TRUNCATION_SUFFIX_RE, '').trim() || 'Document')
+  const lines = (markdown || '').replace(/\r\n/g, '\n').split('\n')
+  const out: string[] = []
+  let inCode = false
+  let inUl = false
+  let inOl = false
+  const closeLists = (): void => {
+    if (inUl) {
+      out.push('</ul>')
+      inUl = false
+    }
+    if (inOl) {
+      out.push('</ol>')
+      inOl = false
+    }
+  }
+  for (const raw of lines) {
+    if (raw.trimStart().startsWith('```')) {
+      closeLists()
+      if (!inCode) {
+        out.push('<pre><code>')
+        inCode = true
+      } else {
+        out.push('</code></pre>')
+        inCode = false
+      }
+      continue
+    }
+    if (inCode) {
+      out.push(`${escapeHtml(raw)}\n`)
+      continue
+    }
+    const trimmed = raw.trim()
+    if (!trimmed) {
+      closeLists()
+      continue
+    }
+    const heading = trimmed.match(/^(#{1,4})\s+(.+)$/)
+    if (heading) {
+      closeLists()
+      const level = heading[1].length
+      out.push(`<h${level}>${formatInlineMarkdownEscaped(escapeHtml(heading[2]))}</h${level}>`)
+      continue
+    }
+    const ul = trimmed.match(/^[-*+]\s+(.+)$/)
+    if (ul) {
+      if (inOl) {
+        out.push('</ol>')
+        inOl = false
+      }
+      if (!inUl) {
+        out.push('<ul>')
+        inUl = true
+      }
+      out.push(`<li>${formatInlineMarkdownEscaped(escapeHtml(ul[1]))}</li>`)
+      continue
+    }
+    const ol = trimmed.match(/^\d+\.\s+(.+)$/)
+    if (ol) {
+      if (inUl) {
+        out.push('</ul>')
+        inUl = false
+      }
+      if (!inOl) {
+        out.push('<ol>')
+        inOl = true
+      }
+      out.push(`<li>${formatInlineMarkdownEscaped(escapeHtml(ol[1]))}</li>`)
+      continue
+    }
+    if (/^(-{3,}|\*{3,})$/.test(trimmed)) {
+      closeLists()
+      out.push('<hr />')
+      continue
+    }
+    closeLists()
+    out.push(`<p>${formatInlineMarkdownEscaped(escapeHtml(trimmed))}</p>`)
+  }
+  if (inCode) out.push('</code></pre>')
+  closeLists()
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'" />
+<title>${safeTitle}</title>
+<style>
+  @page { margin: 18mm 16mm; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #19191c; line-height: 1.55; font-size: 13px; max-width: 720px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 12px; border-bottom: 1px solid #e4e4e7; padding-bottom: 6px; }
+  h2 { font-size: 16px; margin: 20px 0 8px; }
+  h3, h4 { font-size: 14px; margin: 16px 0 6px; }
+  p { margin: 0 0 10px; }
+  ul, ol { margin: 0 0 12px; padding-left: 22px; }
+  li { margin-bottom: 4px; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; background: #f4f4f6; padding: 1px 4px; border-radius: 3px; }
+  pre { background: #f4f4f6; border: 1px solid #e4e4e7; border-radius: 6px; padding: 10px 12px; overflow: hidden; white-space: pre-wrap; word-break: break-word; }
+  pre code { background: transparent; padding: 0; }
+  hr { border: none; border-top: 1px solid #e4e4e7; margin: 16px 0; }
+</style>
+</head>
+<body>${out.join('\n')}</body>
+</html>`
+}
+
+export type ArtifactSnippet =
+  | { kind: 'csv'; headers: string[]; rows: string[][] }
+  | { kind: 'doc' | 'code'; heading?: string; lines: string[] }
+
+const CODE_SNIPPET_EXTS = new Set(['json', 'jsonl', 'js', 'ts', 'tsx', 'jsx', 'py', 'sh', 'yaml', 'yml', 'toml', 'sql', 'css', 'xml', 'go', 'rs'])
+
+/** Extract a compact, readable visual thumbnail snippet from text-based artifacts (CSV / Markdown / Code). */
+export function extractArtifactSnippet(text: string, mime?: string, name = ''): ArtifactSnippet {
+  const ext = extensionOf(name)
+  const m = (mime || '').toLowerCase().split(';')[0].trim()
+  const rawLines = (text || '').replace(/\r\n/g, '\n').split('\n')
+
+  if (ext === 'csv' || ext === 'tsv' || m === 'text/csv' || m === 'text/tab-separated-values') {
+    const sep = ext === 'tsv' || m === 'text/tab-separated-values' ? '\t' : ','
+    const nonEmpty = rawLines.map((l) => l.trim()).filter(Boolean).slice(0, 5)
+    const splitRow = (row: string): string[] =>
+      row
+        .split(sep)
+        .slice(0, 4)
+        .map((c) => c.trim().replace(/^"(.*)"$/, '$1').slice(0, 22))
+    const headers = nonEmpty[0] ? splitRow(nonEmpty[0]) : []
+    const rows = nonEmpty.slice(1).map(splitRow)
+    return { kind: 'csv', headers, rows }
+  }
+
+  if (CODE_SNIPPET_EXTS.has(ext) || m === 'application/json' || m.endsWith('+json')) {
+    const lines = rawLines
+      .filter((l) => l.trim().length > 0)
+      .slice(0, 7)
+      .map((l) => l.slice(0, 76))
+    return { kind: 'code', lines }
+  }
+
+  let heading: string | undefined
+  const lines: string[] = []
+  for (const raw of rawLines) {
+    const t = raw.trim()
+    if (!t || /^(-{3,}|\*{3,}|```)/.test(t)) continue
+    const h = t.match(/^#{1,4}\s+(.+)$/)
+    if (h && !heading) {
+      heading = h[1].replace(/[*_`]/g, '').slice(0, 64)
+      continue
+    }
+    const clean = t
+      .replace(/^[-*+]\s+/, '• ')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/[*_`]/g, '')
+      .slice(0, 84)
+    if (clean) lines.push(clean)
+    if (lines.length >= 5) break
+  }
+  return { kind: 'doc', heading, lines }
+}

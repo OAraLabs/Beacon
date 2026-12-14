@@ -13,6 +13,7 @@ import {
 } from '@shared/artifacts'
 import { ARTIFACT_STARTER_APPS } from '@shared/artifact-runtime'
 import { usePreview } from '../preview-store'
+import { ArtifactCardThumb } from './ArtifactCardThumb'
 import { Icon } from './Icon'
 
 // Artifacts (Codex Gallery + List View) — the agent's outbox as a first-class surface.
@@ -240,38 +241,41 @@ export function ArtifactsPanel({ onBuildArtifact }: { onBuildArtifact?: (prompt:
                 const isApp = rk === 'html'
                 const when = fmtArtifactTime(a.mtime)
                 return (
-                  <div key={a.id} className={`ws-card${isApp ? ' ws-card-featured' : ''}`}>
-                    <div className="cd-card-head">
-                      <span className={isApp ? 'cd-pill cd-pill-arc' : 'cd-pill'}>
-                        {isApp ? '✦ Interactive App' : shortType(a.mime, a.name)}
-                      </span>
-                      <span className="cd-hint cd-mono" style={{ fontSize: 10.5 }}>
-                        {fmtSize(a.size)}{when ? ` · ${when}` : ''}
-                      </span>
-                    </div>
-                    <div className="ws-card-title" title={a.name}>{a.name}</div>
-                    {rowNote[a.id] ? (
-                      <div className="cd-hint" role="status">{rowNote[a.id]}</div>
-                    ) : null}
-                    <div className="cd-pills" style={{ marginTop: 'auto', paddingTop: 2 }}>
-                      <button
-                        type="button"
-                        className={`cd-btn cd-btn-sm${isApp ? ' cd-btn-primary' : ''}`}
-                        disabled={busy === a.id}
-                        onClick={() => open(a)}
-                        title={kind === 'binary' ? `${a.name} — no inline preview for this type` : `Preview ${a.name}`}
-                      >
-                        {busy === a.id ? 'Opening…' : isApp ? 'Open App' : 'Preview'}
-                      </button>
-                      <button
-                        type="button"
-                        className="cd-btn cd-btn-sm"
-                        onClick={() => download(a)}
-                        title={`Download ${a.name}`}
-                        aria-label={`Download ${a.name}`}
-                      >
-                        Save
-                      </button>
+                  <div key={a.id} className={`ws-card ws-card-gallery${isApp ? ' ws-card-featured' : ''}`}>
+                    <ArtifactCardThumb artifact={a} disabled={busy === a.id} onOpen={() => open(a)} />
+                    <div className="ws-card-body">
+                      <div className="cd-card-head">
+                        <span className={isApp ? 'cd-pill cd-pill-arc' : 'cd-pill'}>
+                          {isApp ? '✦ Interactive App' : shortType(a.mime, a.name)}
+                        </span>
+                        <span className="cd-hint cd-mono" style={{ fontSize: 10.5 }}>
+                          {fmtSize(a.size)}{when ? ` · ${when}` : ''}
+                        </span>
+                      </div>
+                      <div className="ws-card-title" title={a.name}>{a.name}</div>
+                      {rowNote[a.id] ? (
+                        <div className="cd-hint" role="status">{rowNote[a.id]}</div>
+                      ) : null}
+                      <div className="cd-pills" style={{ marginTop: 'auto', paddingTop: 2 }}>
+                        <button
+                          type="button"
+                          className={`cd-btn cd-btn-sm${isApp ? ' cd-btn-primary' : ''}`}
+                          disabled={busy === a.id}
+                          onClick={() => open(a)}
+                          title={kind === 'binary' ? `${a.name} — no inline preview for this type` : `Preview ${a.name}`}
+                        >
+                          {busy === a.id ? 'Opening…' : isApp ? 'Open App' : 'Preview'}
+                        </button>
+                        <button
+                          type="button"
+                          className="cd-btn cd-btn-sm"
+                          onClick={() => download(a)}
+                          title={`Download ${a.name}`}
+                          aria-label={`Download ${a.name}`}
+                        >
+                          Save
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )

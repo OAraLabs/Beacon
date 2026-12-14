@@ -57,6 +57,87 @@ function copyText(s: string): void {
   void navigator.clipboard?.writeText(s).catch(() => undefined)
 }
 
+function nextTwoFrames(): Promise<void> {
+  return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+}
+
+async function captureElementToPng(el: HTMLElement | null, name: string): Promise<{ ok: boolean; error?: string }> {
+  const b = window.beacon
+  if (!b) return { ok: false, error: 'not connected' }
+  if (!el) return { ok: false, error: 'nothing visible to capture' }
+  await nextTwoFrames()
+  const r = el.getBoundingClientRect()
+  return b.artifacts.exportPng({
+    name,
+    rect: { x: r.left, y: r.top, width: r.width, height: r.height }
+  })
+}
+
+interface ExportMenuItem {
+  id: string
+  label: string
+  hint?: string
+  disabled?: boolean
+  onSelect: () => void
+}
+
+function ExportMenu({ busy, items }: { busy: string | null; items: ExportMenuItem[] }) {
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent): void => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  return (
+    <div ref={wrapRef} className="pv-export-wrap">
+      <button
+        type="button"
+        style={activeCopyBtn(open, Boolean(busy))}
+        disabled={Boolean(busy)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        title="Export this artifact as PNG, PDF, or standalone source"
+      >
+        {busy ? busy : 'Export ▾'}
+      </button>
+      {open ? (
+        <div className="pv-export-menu" role="menu">
+          {items.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="menuitem"
+              className="pv-export-item"
+              disabled={item.disabled}
+              onClick={() => {
+                setOpen(false)
+                item.onSelect()
+              }}
+            >
+              <span className="pv-export-item-label">{item.label}</span>
+              {item.hint ? <span className="pv-export-item-hint">{item.hint}</span> : null}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 function MarkdownModeToggle({ view, onChange }: { view: 'rendered' | 'source'; onChange: (v: 'rendered' | 'source') => void }) {
   return (
     <div className="preview-md-seg" role="group" aria-label="Markdown view mode">
@@ -240,7 +321,9 @@ function RenderPreview({
   const [picked, setPicked] = useState<{ tag: string; snippet: string } | null>(null)
   const [commentText, setCommentText] = useState('')
   const [feedbackNote, setFeedbackNote] = useState<string | null>(null)
+  const [exportBusy, setExportBusy] = useState<string | null>(null)
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
+  const svgImgRef = useRef<HTMLImageElement | null>(null)
   const pickingRef = useRef(false)
   const inflightBridgeRef = useRef(0)
 
@@ -519,6 +602,61 @@ function RenderPreview({
     setFeedbackNote('Sent to chat composer.')
   }
 
+  const handleExportPng = async (): Promise<void> => {
+    setExportBusy('Saving PNG…')
+    setFeedbackNote(null)
+    try {
+      const el = target.renderKind === 'svg' ? svgImgRef.current : iframeRef.current
+      const res = await captureElementToPng(el, target.title)
+      setFeedbackNote(res.ok ? 'Saved PNG to Downloads.' : `PNG export failed: ${res.error || 'unknown error'}`)
+    } catch (err) {
+      setFeedbackNote(`PNG export failed: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setExportBusy(null)
+    }
+  }
+
+  const handleExportPdf = async (): Promise<void> => {
+    const b = window.beacon
+    if (!b || !artifactRef || (target.renderKind !== 'html' && target.renderKind !== 'svg')) return
+    setExportBusy('Saving PDF…')
+    setFeedbackNote(null)
+    try {
+      const res = await b.artifacts.exportPdf({
+        kind: 'artifact',
+        id: artifactRef,
+        renderKind: target.renderKind,
+        name: target.title,
+        versionId: selectedVersionId ?? undefined
+      })
+      setFeedbackNote(res.ok ? 'Saved PDF to Downloads.' : `PDF export failed: ${res.error || 'unknown error'}`)
+    } catch (err) {
+      setFeedbackNote(`PDF export failed: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setExportBusy(null)
+    }
+  }
+
+  const handleExportSource = async (): Promise<void> => {
+    const b = window.beacon
+    if (!b) return
+    const label = target.renderKind === 'svg' ? 'SVG' : 'HTML'
+    setExportBusy(`Saving ${label}…`)
+    setFeedbackNote(null)
+    try {
+      const res = artifactRef
+        ? await b.artifacts.download(artifactRef, target.title, selectedVersionId ?? undefined)
+        : target.source != null
+          ? await b.artifacts.exportText({ name: target.title, content: target.source, ext: target.renderKind === 'svg' ? 'svg' : 'html' })
+          : { ok: false, error: 'no source available' }
+      setFeedbackNote(res.ok ? `Saved ${label} to Downloads.` : `${label} download failed.`)
+    } catch {
+      setFeedbackNote(`${label} download failed.`)
+    } finally {
+      setExportBusy(null)
+    }
+  }
+
   const toggle = (v: 'rendered' | 'source', label: string) => (
     <button
       key={v}
@@ -535,11 +673,33 @@ function RenderPreview({
   // here is data for PDFium, never a document that can script.
   if (target.renderKind === 'pdf') {
     return (
-      <iframe
-        src={target.url}
-        title={target.title}
-        style={{ width: '100%', height: '100%', minHeight: 420, border: '1px solid var(--c-line)', borderRadius: 8, background: 'var(--c-render-paper)' }}
-      />
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+        {artifactRef ? (
+          <div style={{ ...toolbar, alignItems: 'center' }}>
+            <button
+              type="button"
+              style={copyBtn(Boolean(exportBusy))}
+              disabled={Boolean(exportBusy)}
+              onClick={() =>
+                void window.beacon?.artifacts
+                  .download(artifactRef, target.title)
+                  .then((r) => setFeedbackNote(r && r.ok ? 'Saved PDF to Downloads.' : 'Download failed.'))
+                  .catch(() => setFeedbackNote('Download failed.'))
+              }
+            >
+              Download PDF
+            </button>
+            {feedbackNote ? (
+              <span role="status" style={{ fontSize: 11, color: 'var(--c-text-dim)' }}>{feedbackNote}</span>
+            ) : null}
+          </div>
+        ) : null}
+        <iframe
+          src={target.url}
+          title={target.title}
+          style={{ flex: 1, width: '100%', minHeight: 420, border: '1px solid var(--c-line)', borderRadius: 8, background: 'var(--c-render-paper)' }}
+        />
+      </div>
     )
   }
 
@@ -601,20 +761,33 @@ function RenderPreview({
             Comment
           </button>
         ) : null}
-        {target.renderKind === 'html' && artifactRef ? (
-          <button
-            type="button"
-            style={copyBtn()}
-            onClick={() =>
-              void window.beacon?.artifacts
-                .download(artifactRef, target.title)
-                .then((r) => setFeedbackNote(r && r.ok ? 'Saved to Downloads.' : 'Download failed.'))
-                .catch(() => setFeedbackNote('Download failed.'))
-            }
-            title="Save this HTML artifact to Downloads"
-          >
-            Save HTML
-          </button>
+        {(target.renderKind === 'html' || target.renderKind === 'svg') ? (
+          <ExportMenu
+            busy={exportBusy}
+            items={[
+              {
+                id: 'png',
+                label: 'Save as PNG',
+                hint: view === 'source' ? 'Rendered view only' : 'Snapshot',
+                disabled: view === 'source',
+                onSelect: () => void handleExportPng()
+              },
+              {
+                id: 'pdf',
+                label: 'Save as PDF',
+                hint: 'Vector page',
+                disabled: !artifactRef,
+                onSelect: () => void handleExportPdf()
+              },
+              {
+                id: 'source',
+                label: target.renderKind === 'svg' ? 'Download SVG' : 'Download HTML',
+                hint: 'Standalone file',
+                disabled: !artifactRef && target.source == null,
+                onSelect: () => void handleExportSource()
+              }
+            ]}
+          />
         ) : null}
         {target.renderKind === 'html' && stateCount > 0 ? (
           <button
@@ -741,6 +914,7 @@ function RenderPreview({
         </pre>
       ) : target.renderKind === 'svg' ? (
         <img
+          ref={svgImgRef}
           src={target.url}
           alt={target.title}
           style={{ maxWidth: '100%', borderRadius: 8, border: '1px solid var(--c-line)', background: 'var(--c-render-paper)', display: 'block' }}
@@ -769,19 +943,134 @@ function RenderPreview({
   )
 }
 
-function TextMarkdownPreview({ body }: { body: string }) {
+function TextMarkdownPreview({ title, body }: { title: string; body: string }) {
   const [view, setView] = useState<'rendered' | 'source'>('rendered')
+  const [exportBusy, setExportBusy] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+  const docWrapRef = useRef<HTMLDivElement | null>(null)
+
+  const exportPng = async (): Promise<void> => {
+    setExportBusy('Saving PNG…')
+    setNote(null)
+    try {
+      const res = await captureElementToPng(docWrapRef.current, title)
+      setNote(res.ok ? 'Saved PNG to Downloads.' : `PNG export failed: ${res.error || 'unknown error'}`)
+    } catch {
+      setNote('PNG export failed.')
+    } finally {
+      setExportBusy(null)
+    }
+  }
+
+  const exportPdf = async (): Promise<void> => {
+    const b = window.beacon
+    if (!b) return
+    setExportBusy('Saving PDF…')
+    setNote(null)
+    try {
+      const res = await b.artifacts.exportPdf({ kind: 'markdown', name: title, markdown: body })
+      setNote(res.ok ? 'Saved PDF to Downloads.' : `PDF export failed: ${res.error || 'unknown error'}`)
+    } catch {
+      setNote('PDF export failed.')
+    } finally {
+      setExportBusy(null)
+    }
+  }
+
+  const exportMd = async (): Promise<void> => {
+    const b = window.beacon
+    if (!b) return
+    setExportBusy('Saving MD…')
+    setNote(null)
+    try {
+      const res = await b.artifacts.exportText({ name: title, content: body, ext: 'md' })
+      setNote(res.ok ? 'Saved Markdown to Downloads.' : 'Download failed.')
+    } catch {
+      setNote('Download failed.')
+    } finally {
+      setExportBusy(null)
+    }
+  }
+
   return (
     <div>
       <div className="preview-md-bar">
         <MarkdownModeToggle view={view} onChange={setView} />
         <div className="preview-md-actions">
+          <ExportMenu
+            busy={exportBusy}
+            items={[
+              {
+                id: 'png',
+                label: 'Save as PNG',
+                hint: view === 'source' ? 'Rendered view only' : 'Snapshot',
+                disabled: view === 'source',
+                onSelect: () => void exportPng()
+              },
+              {
+                id: 'pdf',
+                label: 'Save as PDF',
+                hint: 'Print layout',
+                onSelect: () => void exportPdf()
+              },
+              {
+                id: 'md',
+                label: 'Download Markdown',
+                hint: '.md source',
+                onSelect: () => void exportMd()
+              }
+            ]}
+          />
           <button type="button" style={copyBtn()} title="Copy markdown source" onClick={() => copyText(body)}>
             ⧉ Copy
           </button>
         </div>
       </div>
-      <MarkdownPreviewBody content={body} view={view} />
+      {note ? (
+        <div role="status" style={{ fontSize: 11, color: 'var(--c-text-dim)', marginBottom: 8 }}>
+          {note}
+        </div>
+      ) : null}
+      <div ref={docWrapRef}>
+        <MarkdownPreviewBody content={body} view={view} />
+      </div>
+    </div>
+  )
+}
+
+function ImagePreview({ target }: { target: Extract<PreviewTarget, { kind: 'image' }> }) {
+  const src = previewImageSrc(target)
+  const imgRef = useRef<HTMLImageElement | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState<string | null>(null)
+
+  const exportPng = async (): Promise<void> => {
+    setBusy(true)
+    setNote(null)
+    try {
+      const res = await captureElementToPng(imgRef.current, target.title ?? 'image')
+      setNote(res.ok ? 'Saved PNG to Downloads.' : `PNG export failed: ${res.error || 'unknown error'}`)
+    } catch {
+      setNote('PNG export failed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div>
+      <div style={{ ...toolbar, alignItems: 'center' }}>
+        <button type="button" style={copyBtn(busy)} disabled={busy} onClick={() => void exportPng()}>
+          {busy ? 'Saving PNG…' : 'Save as PNG'}
+        </button>
+        {note ? <span role="status" style={{ fontSize: 11, color: 'var(--c-text-dim)' }}>{note}</span> : null}
+      </div>
+      <img
+        ref={imgRef}
+        src={src}
+        alt={target.title ?? 'image'}
+        style={{ maxWidth: '100%', borderRadius: 8, border: '1px solid var(--c-line)', display: 'block' }}
+      />
     </div>
   )
 }
@@ -833,14 +1122,13 @@ function PreviewBody({
   if (target.kind === 'render') return <RenderPreview key={target.url} target={target} onSendToChat={onSendToChat} />
   if (target.kind === 'run') return <RunInspector target={target} />
   if (target.kind === 'image') {
-    const src = previewImageSrc(target)
-    return <img src={src} alt={target.title ?? 'image'} style={{ maxWidth: '100%', borderRadius: 8, border: '1px solid var(--c-line)', display: 'block' }} />
+    return <ImagePreview key={target.url || target.dataUrl || target.title} target={target} />
   }
   if (target.kind === 'summary') {
     return <SummaryPreview key={`${target.sessionId}\0${target.title}\0${target.body.length}`} target={target} onOpenSession={onOpenSession} />
   }
   if (isMarkdownPreview(target)) {
-    return <TextMarkdownPreview key={`${target.title}\0${target.body.length}`} body={target.body} />
+    return <TextMarkdownPreview key={`${target.title}\0${target.body.length}`} title={target.title} body={target.body} />
   }
   return <pre style={preStyle}>{target.body}</pre>
 }
