@@ -261,6 +261,27 @@ export function QuickCapture() {
         if (doneWaitingMessageRef.current) {
           flushAutoCopy(f.sessionId)
         }
+      } else if (f.kind === 'message' && f.role === 'system' && typeof f.content === 'string' && f.content.trim()) {
+        // Upload / turn refusals from Prometheus arrive as a system chat_message with no chat_done.
+        setStreaming(false)
+        doneWaitingMessageRef.current = false
+        const msg = f.content.trim()
+        setNote(msg)
+        const pending = activeAutoCopyRef.current
+        if (pending) {
+          activeAutoCopyRef.current = null
+          if (pending.delivery === 'silent-copy') {
+            void b.lasso
+              .copyReply({
+                text: '',
+                label: pending.label,
+                sessionId: f.sessionId,
+                notify: pending.notifyOnCopy,
+                error: msg
+              })
+              .catch(() => undefined)
+          }
+        }
       } else if (f.kind === 'done') {
         setStreaming(false)
         if (replyTextRef.current.trim()) {

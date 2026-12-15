@@ -603,25 +603,28 @@ export function LassoOverlay() {
     ]
   }, [annotations, textDraft, annotColor])
 
-  const commitTextDraft = useCallback((): void => {
-    if (!textDraft) return
-    const trimmed = textDraft.value.trim()
-    if (trimmed && annotations.length < LASSO_MAX_ANNOTATIONS) {
-      setAnnotations((prev) => [
-        ...prev,
-        {
-          id: `txt-${Date.now()}-${prev.length}`,
-          kind: 'text',
-          color: annotColor,
-          fontSize: LASSO_DEFAULT_FONT_SIZE,
-          x: textDraft.x,
-          y: textDraft.y,
-          text: trimmed
-        }
-      ])
-    }
-    setTextDraft(null)
-  }, [textDraft, annotations.length, annotColor])
+  const commitTextDraft = useCallback(
+    (explicitValue?: string): void => {
+      if (!textDraft) return
+      const trimmed = (explicitValue !== undefined ? explicitValue : textDraft.value).trim()
+      if (trimmed && annotations.length < LASSO_MAX_ANNOTATIONS) {
+        setAnnotations((prev) => [
+          ...prev,
+          {
+            id: `txt-${Date.now()}-${prev.length}`,
+            kind: 'text',
+            color: annotColor,
+            fontSize: LASSO_DEFAULT_FONT_SIZE,
+            x: textDraft.x,
+            y: textDraft.y,
+            text: trimmed
+          }
+        ])
+      }
+      setTextDraft(null)
+    },
+    [textDraft, annotations.length, annotColor]
+  )
 
   const buildAnnotatedPng = useCallback(
     (box: LassoRect): string | undefined => {
@@ -1323,13 +1326,13 @@ export function LassoOverlay() {
                   e.stopPropagation()
                   if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                     e.preventDefault()
-                    commitTextDraft()
+                    commitTextDraft(e.currentTarget.value)
                   } else if (e.key === 'Escape') {
                     e.preventDefault()
                     setTextDraft(null)
                   }
                 }}
-                onBlur={commitTextDraft}
+                onBlur={(e) => commitTextDraft(e.currentTarget.value)}
                 placeholder="Type label…"
                 aria-label="Annotation text label"
                 style={{
@@ -1399,9 +1402,10 @@ export function LassoOverlay() {
         </>
       )}
 
-      {/* Window hover pill: shows hovered app/window + 1-click Copy Window button. */}
+      {/* Window hover pill: shows hovered app/window + 1-click Copy Window button.
+          Non-interactive except for the Copy button so dragging a box near the top-left of a window is never blocked. */}
       {showingWindowHover && hoveredWindow ? (
-        <div data-lasso-winpill="true" style={windowBadgeStyle(winBadgeTop, winBadgeLeft)}>
+        <div style={{ ...windowBadgeStyle(winBadgeTop, winBadgeLeft), pointerEvents: 'none' }}>
           <span style={{ fontWeight: 600, color: 'var(--c-text)' }}>{hoveredWindow.app}</span>
           <span style={{ color: 'var(--c-text-dim)' }}>
             {frame?.mode === 'record'
@@ -1411,17 +1415,19 @@ export function LassoOverlay() {
                 : 'Click to select · ⌘-Click to copy · or drag'}
           </span>
           {frame?.mode === 'default' ? (
-            <button
-              style={chipBtn(true, busy)}
-              disabled={busy}
-              onClick={(e) => {
-                e.stopPropagation()
-                void commitCopy(hoveredWindow.rect, hoveredWindow.app)
-              }}
-              title="Copy this window to clipboard immediately"
-            >
-              Copy
-            </button>
+            <span data-lasso-winpill="true" style={{ pointerEvents: 'auto', display: 'inline-flex' }}>
+              <button
+                style={chipBtn(true, busy)}
+                disabled={busy}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  void commitCopy(hoveredWindow.rect, hoveredWindow.app)
+                }}
+                title="Copy this window to clipboard immediately"
+              >
+                Copy
+              </button>
+            </span>
           ) : null}
         </div>
       ) : null}
