@@ -116,7 +116,7 @@ check(def.accelerator === DEFAULT_LASSO_ACCELERATOR, 'default hotkey is ergonomi
 check(def.defaultDelivery === 'silent-copy', 'default reply delivery is silent auto-copy')
 check(def.windowHighlight === true && def.notifyOnCopy === true && def.pinTrayIcon === true, 'window hover-highlight, copy notifications, and pinned top-bar tray icon default on')
 check(def.recordMicAudio === false && def.revealRecordingOnStop === true, 'recording mic narration defaults off and Finder reveal-on-stop defaults on')
-check(def.allowHostedCaptures === false, 'sending screen captures to hosted models defaults OFF')
+check(def.allowHostedCaptures === true, 'sending screen captures to hosted models defaults ON (user can opt into local-only block in Settings)')
 check(pinnedBarPresets(def).length <= LASSO_BAR_MAX_PINNED && pinnedBarPresets(def).length === 3, 'default bar stays clean with 3 pinned chips (+ Act/Record/Copy + Deck)')
 check(overflowPresets(def).length === 1, 'unpinned built-ins move cleanly into Deck popover')
 check(formatAcceleratorLabel('CommandOrControl+Shift+2', 'darwin') === '⌘⇧2', 'macOS shortcut glyph formatting works')
@@ -131,10 +131,11 @@ check(
     migrated.windowHighlight === true &&
     migrated.recordMicAudio === false &&
     migrated.revealRecordingOnStop === true &&
-    migrated.allowHostedCaptures === false &&
+    migrated.allowHostedCaptures === true &&
     migrated.presets.length === 1,
-  'Phase 1 legacy prefs migrate cleanly with silent-copy, windowHighlight, recording, and hosted-capture-off defaults'
+  'Phase 1 legacy prefs migrate cleanly with silent-copy, windowHighlight, recording, and hosted-capture-on defaults'
 )
+check(parseLassoPrefs({ allowHostedCaptures: false }).allowHostedCaptures === false, 'explicitly disabling allowHostedCaptures persists as false')
 
 // 5b. Hosted-model capture destination guard (fail-closed)
 const localDest = classifyLassoDestination({ provider: 'ollama', model: 'gemma4:12b', kind: 'local' })
@@ -318,7 +319,7 @@ check(
 )
 check(def.trayLeftClickLasso === false, 'unified Armilla menu-bar icon opens options menu on left-click by default')
 check(trayIconSrc.includes('Codex Armilla'), 'lasso-tray-icon ships miniature Codex Armilla menu-bar glyphs')
-check(settingsSrc.includes('Send screen captures to hosted models') && settingsSrc.includes('allowHostedCaptures'), 'Settings exposes "Send screen captures to hosted models" toggle (default off)')
+check(settingsSrc.includes('Send screen captures to hosted models') && settingsSrc.includes('allowHostedCaptures'), 'Settings exposes "Send screen captures to hosted models" toggle')
 
 // 9. Phase 3 Box-to-Act helpers & QuickCapture computer-door compliance
 check(buildSkillRunGoal('crm-intake').includes('crm-intake'), 'buildSkillRunGoal names the selected skill')

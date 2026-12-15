@@ -193,6 +193,7 @@ export function QuickCapture() {
   const stagedFromLassoRef = useRef(false)
   const targetReadyPromiseRef = useRef<Promise<void>>(Promise.resolve())
   const activeAutoCopyRef = useRef<{ label: string; delivery: LassoReplyDelivery; notifyOnCopy: boolean } | null>(null)
+  const doneWaitingMessageRef = useRef(false)
   useEffect(() => {
     targetRef.current = target
   }, [target])
@@ -227,35 +228,71 @@ export function QuickCapture() {
   useEffect(() => {
     const b = window.beacon
     if (!b) return
+    const flushAutoCopy = (sessionId: string): void => {
+      const pending = activeAutoCopyRef.current
+      if (!pending || (pending.delivery !== 'silent-copy' && pending.delivery !== 'quick-capture-copy')) return
+      const finalText = replyTextRef.current.trim()
+      if (!finalText) return
+      activeAutoCopyRef.current = null
+      doneWaitingMessageRef.current = false
+      void b.lasso
+        .copyReply({
+          text: finalText,
+          label: pending.label,
+          sessionId,
+          notify: pending.notifyOnCopy
+        })
+        .then((res) => {
+          if (res.ok) setCopiedReply(true)
+        })
+        .catch(() => undefined)
+    }
     const off = b.chat.onStream((f) => {
       if (!('sessionId' in f) || f.sessionId !== targetRef.current) return
       if (f.kind === 'delta') {
         setStreaming(true)
         replyTextRef.current += f.content
         setReply((r) => r + f.content)
-      } else if (f.kind === 'done') {
+      } else if (f.kind === 'message' && f.role === 'assistant' && typeof f.content === 'string' && f.content.trim()) {
+        // Non-streamed or final consolidated assistant message: capture text so auto-copy works
+        // even when a provider/daemon sends chat_message instead of (or after) chat_delta frames.
+        replyTextRef.current = f.content
+        setReply(f.content)
+        if (doneWaitingMessageRef.current) {
+          flushAutoCopy(f.sessionId)
+        }
+      } else if (f.kind === 'message' && f.role === 'system' && typeof f.content === 'string' && f.content.trim()) {
+        // Upload / turn refusals from Prometheus arrive as a system chat_message with no chat_done.
         setStreaming(false)
+        doneWaitingMessageRef.current = false
+        const msg = f.content.trim()
+        setNote(msg)
         const pending = activeAutoCopyRef.current
-        if (pending && (pending.delivery === 'silent-copy' || pending.delivery === 'quick-capture-copy')) {
+        if (pending) {
           activeAutoCopyRef.current = null
-          const finalText = replyTextRef.current.trim()
-          if (finalText) {
+          if (pending.delivery === 'silent-copy') {
             void b.lasso
               .copyReply({
-                text: finalText,
+                text: '',
                 label: pending.label,
                 sessionId: f.sessionId,
-                notify: pending.notifyOnCopy
-              })
-              .then((res) => {
-                if (res.ok) setCopiedReply(true)
+                notify: pending.notifyOnCopy,
+                error: msg
               })
               .catch(() => undefined)
           }
         }
+      } else if (f.kind === 'done') {
+        setStreaming(false)
+        if (replyTextRef.current.trim()) {
+          flushAutoCopy(f.sessionId)
+        } else if (activeAutoCopyRef.current) {
+          doneWaitingMessageRef.current = true
+        }
       } else if (f.kind === 'error') {
         // A turn that died says so here too; without this the caret blinks forever.
         setStreaming(false)
+        doneWaitingMessageRef.current = false
         const errMsg = f.hint ? `${f.message} ${f.hint}` : f.message
         setNote(errMsg)
         const pending = activeAutoCopyRef.current
@@ -399,6 +436,7 @@ export function QuickCapture() {
         setTarget(sessionId)
       }
       replyTextRef.current = ''
+      doneWaitingMessageRef.current = false
       setReply('')
       setStreaming(true)
       setDraft('')

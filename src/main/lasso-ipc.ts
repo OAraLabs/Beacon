@@ -63,6 +63,8 @@ export interface LassoDeps {
   openSettingsAtLasso: () => void
   /** Open Beacon's main window on a session (e.g., when clicking a "Reply copied" notification). */
   openSession?: (sessionId?: string) => void
+  /** Reveal QuickCapture if a silent-copy handoff hits an error so errors never fail invisibly. */
+  revealQuickCapture?: () => void
   /** Start region video recording for SkillForge / video-ingest (Phase 2). */
   startSkillRecording?: (displayBounds: LassoBounds, rect: LassoRect) => Promise<{ ok: boolean; error?: string }>
   /** True while a skill recording is running (pressing hotkey again stops it). */
@@ -514,6 +516,9 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
         destination: handoffDestination ?? session.destination
       }
       const pos = placeQuickCaptureNear(displayBounds, req.rect, QUICK_CAPTURE_W, QUICK_CAPTURE_H, workArea)
+      if (handoff.mode === 'chat' && handoff.autoSend && handoff.delivery === 'silent-copy' && prefs.notifyOnCopy) {
+        showLassoNotice(`${handoff.label} — drafting…`, 'Will copy to your clipboard when ready')
+      }
       deps.deliverToQuickCapture(handoff, pos)
       return { ok: true }
     } finally {
@@ -539,6 +544,8 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
     const sessionId = typeof req.sessionId === 'string' && req.sessionId.trim() ? req.sessionId.trim() : undefined
 
     if (typeof req.error === 'string' && req.error.trim()) {
+      console.warn(`[lasso] ${label} failed:`, req.error.trim().slice(0, 200))
+      deps.revealQuickCapture?.()
       if (req.notify !== false && prefs.notifyOnCopy) {
         showLassoNotice(`${label} couldn't finish`, req.error.trim().slice(0, 140), () => deps.openSession?.(sessionId))
       }
@@ -548,6 +555,7 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
     const text = typeof req.text === 'string' ? req.text.trim() : ''
     if (!text) return { ok: false, error: 'empty reply' }
     await clipboard.writeText(text)
+    console.log(`[lasso] ${label} copied to clipboard (${text.length} chars)`)
     if (req.notify !== false && prefs.notifyOnCopy) {
       const preview = text.replace(/\s+/g, ' ').slice(0, 96)
       const suffix = text.length > 96 ? '…' : ''

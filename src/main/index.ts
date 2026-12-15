@@ -3034,6 +3034,12 @@ app.whenReady().then(() => {
       if (sessionId) showSession(sessionId)
       else showWindow()
     },
+    revealQuickCapture: () => {
+      if (captureWindow && !captureWindow.isDestroyed()) {
+        captureWindow.show()
+        captureWindow.focus()
+      }
+    },
     startSkillRecording: (displayBounds, rect) =>
       skillRecorder?.startRegion(displayBounds, rect) ?? Promise.resolve({ ok: false, error: 'skill recorder unavailable' }),
     isRecordingSkill: () => skillRecorder?.isRecording() === true,
