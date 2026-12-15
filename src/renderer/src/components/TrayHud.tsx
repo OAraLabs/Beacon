@@ -4,6 +4,7 @@ import { formatRecordElapsed, idleSkillRecordState, type SkillRecordState } from
 import { fmtUptime, type AgentStatusDTO } from '@shared/daemon-api'
 import { eventRowTs, type EventRow } from '@shared/gateway-events'
 import { Icon } from './Icon'
+import { OaraMark } from './OaraMark'
 
 /** Unified Menu-Bar Popover (#hud) — parked directly under the Armilla menu-bar icon.
  * Combines 1-tap circular icon launchers for Screen Lasso, Record Skill, and Box-to-Act
@@ -190,10 +191,11 @@ export function TrayHud() {
       }}
       data-testid="tray-hud-popover"
     >
-      {/* Header: live status + quick recordings folder & settings buttons */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span style={{ width: 8, height: 8, borderRadius: '50%', background: STATE_DOT[conn.state], flex: 'none' }} />
+      {/* Header: OAra mark + Beacon title + live connection dot + quick recordings & settings */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+        <OaraMark size={18} />
         <span style={{ fontFamily: 'var(--font-display)', fontSize: 16, fontWeight: 600, color: 'var(--c-text)' }}>Beacon</span>
+        <span style={{ width: 7, height: 7, borderRadius: '50%', background: STATE_DOT[conn.state], flex: 'none' }} />
         <span style={{ fontFamily: MONO, fontSize: 9.5, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--c-text-faint)' }}>
           {conn.state}
         </span>

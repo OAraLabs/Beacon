@@ -1,6 +1,7 @@
 import { ModelSwitcher } from './ModelSwitcher'
 import { HostChip } from './HostChip'
 import { SkinPicker } from './SkinPicker'
+import { OaraMark } from './OaraMark'
 
 // The Beacon banner for the Mission landing — the same chrome as ChatShell's topbar via the shared
 // .topbar CSS, but standalone: Mission has no chat session, so the model pill is READ-ONLY
@@ -21,7 +22,7 @@ export function MissionTopBar() {
   return (
     <header className="topbar">
       <div className="brand">
-        <span className="brand-dot" />
+        <OaraMark size={21} />
         Beacon
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
