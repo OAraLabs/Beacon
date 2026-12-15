@@ -1,12 +1,17 @@
 # OAra Beacon
 
-**The desktop cockpit for your local-first agent.**
+[![GitHub release](https://img.shields.io/github/v/release/OAraLabs/Beacon?style=flat-square&color=b8473a)](https://github.com/OAraLabs/Beacon/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-cebc8d?style=flat-square)](LICENSE)
+[![Website](https://img.shields.io/badge/site-oara.ai%2Fbeacon-1b2030?style=flat-square)](https://oara.ai/beacon)
+[![Prometheus Daemon](https://img.shields.io/badge/daemon-OAra%20Prometheus-1b2030?style=flat-square)](https://github.com/OAraLabs/Prometheus)
+
+**The native desktop cockpit for your local-first agent.**
 
 MIT-licensed native desktop client (Electron + React) for **[Prometheus](https://github.com/OAraLabs/Prometheus)** — your local-first AI agent daemon. No bundled backend, no model keys on disk; the daemon stays the single source of truth. It joins a Prometheus by approval or a one-time code, talks REST (`:8005`) + an authenticated WebSocket (`:8010`), and works the same whether the daemon is on `localhost` or across your tailnet.
 
-![Beacon's Mission home — Armilla telemetry sphere, live agent HUD, seven-entry left rail with Bots, and Editorial typography](docs/shots/install-9-mission-home.png)
+![OAra Beacon & Prometheus walkthrough — Mission Home Armilla, live tool timeline, offline interactive artifacts with PNG/PDF export, 21+ OAuth 2.1 MCP presets, Screen Lasso & SkillForge, and sandboxed coding runs](docs/shots/oara-cockpit-demo.gif)
 
-The full view-by-view tour lives in the Prometheus repo: **[Beacon guide](https://github.com/OAraLabs/Prometheus/blob/main/docs/guide/beacon.md)** · [Install & pairing walkthrough](https://github.com/OAraLabs/Prometheus/blob/main/docs/guide/install.md).
+The full view-by-view tour lives in the Prometheus repo: **[Beacon guide](https://github.com/OAraLabs/Prometheus/blob/main/docs/guide/beacon.md)** · **[oara.ai/beacon](https://oara.ai/beacon)** · [Install & pairing walkthrough](https://github.com/OAraLabs/Prometheus/blob/main/docs/guide/install.md).
 
 ## Install
 
@@ -64,13 +69,31 @@ Built for Prometheus `0.10.0+` (each daemon subsystem is experimental and off by
 - **Outside-agent handoffs (owner-only)** — under **Coding → Handoffs**, toggle per-project egress (default off, folder-bound), preview the server-compiled brief and confirm by hash before launching a confined outside ACP agent, watch live status, and cancel in flight.
 - **OAra Blackboard mission overlay (owner-only)** — under **Coding → Blackboard**, inspect git-verified mission progress, the pinned `mission.md` constitution, roadmap items, the append-only interpretations log, active worker worktrees, and Pillar status + **Revoke** (the daemon mints a pillar-only credential with a limited scope and never displays tokens in the UI). The coordinator lives in the OAra Blackboard pillar, which is separate and not yet available; this release ships the open core in Prometheus that the pillar plugs into.
 
+### Screen Lasso & SkillForge Record a Skill
+
+Summon **Screen Lasso** from the **Armilla menu-bar icon**, the top bar, or `⌘⇧2` to snap any window or region into Prometheus without leaving your flow. The Copy/Record-first action bar puts **1-click Ask**, optional **voice transcript context**, and your **Micro-Soul Deck** (4 built-in defaults + 6 starter cards — email rebuttal, error diagnosis, meeting setter, executive TL;DR — customizable up to 32 cards) right under your cursor. To teach a recurring multi-step workflow once instead of re-prompting it, click **Record a Skill** from the Lasso bar or **Workspace → Skills**: Beacon pre-checks your daemon's `video_ingest` capability, records the region, extracts keyframes via your configured vision model, and stages a human-approved `SKILL.md` draft.
+
+### Visual Artifact Gallery & 1-Click Export
+
+Under **Workspace → Artifacts**, every agent deliverable renders in a visual card gallery (with a persistent **Cards | List** toggle for large collections): live scaled sandbox previews for interactive HTML mini-apps, magic-byte-sniffed image thumbnails (`beacon-artifact://image/<id>`), miniature CSV tables, Markdown excerpts, and document cover plates. Open any interactive HTML app inside Beacon's strict `beacon-artifact://` sandbox (`connect-src 'none'` by default — zero external calls, persistent `window.oara.state`, immutable version history + restore, live theme sync, and **Pick Element** feedback straight back to chat). Every preview carries a 1-click **Export ▾** menu to save as **PNG**, full-page **vector PDF**, or **standalone HTML / SVG / Markdown** directly to `~/Downloads`.
+
+### Curated MCP Connector Gallery (OAuth 2.1 + PKCE)
+
+Under **Config → Connectors**, pick from **21+ verified remote MCP presets** with official brand marks — including **Google Workspace**, Notion, Linear, GitHub, Jira, Cloudflare, Sentry, Vercel, Railway, and Home Assistant — and connect via browser-based **OAuth 2.1 + PKCE** sign-in (with optional pre-registered client credentials and automatic token refresh). Every remote tool remains gated by Prometheus's per-tool allowlist and approval queue.
+
 ### Bots roster & manager (owner-only)
 
 From the top-level **Bots** rail destination right under Activity (desktop-only, **owner-only**, hidden in Everyday mode), Beacon surfaces Prometheus `0.10.0+` declarative bots:
 
+- **Archetypes & 3D mini-Armillas** — start from built-in archetypes (Inbox Triage, CI Guardian, Research Scout, Daily Digest), pick an interactive 3D mini-Armilla ring pigment & geometry, edit `SOUL.md` directly, and choose free local inference or daily USD spend caps on API backends.
 - **Roster & status** — light (shared daemon) vs heavy (dedicated) deployment, exposure (`internal` vs `internet-facing`), read-only or isolated memory badges, daily USD spend bar against the persisted spend ledger, Pause state, manifest errors, and declared routines.
 - **Manage & organize** — create, edit, enable/disable, and delete or purge bots; organize and filter by Group and Tags; **Run now** (unattended fail-closed by default, or attended routing approvals to **NEEDS YOU** labeled with the bot); and **Open bot chat**.
 - **Scoped grants & confirmations** — inspect each bot's scoped grants with their `run_mode` (attended chat grants never apply to scheduled/unattended runs unless explicitly promoted), revoke a single bot's grants without touching owner grants, and confirm power-widening edits, enabling, purge, or grant promotion through server-verified confirmation steps.
+
+### Activity → Gym & Hardware Companions
+
+- **OAra Gym Codex Forge (`Activity → Gym`)** — live training telemetry, round history, dataset metrics, host health, and two-step confirmed Promote / Rollback for local SFT + dual-LoRA DPO runs powered by [OAra Gym](https://github.com/OAraLabs/oara-gym).
+- **Beacon iOS & Even Realities G2 (preview)** — [Beacon for iOS](https://oara.ai/beacon-ios) (public TestFlight beta) and **OAra Beacon G2** (hardware preview for Even Realities G2 smart glasses & the Even R1 ring) pair to the same Prometheus daemon over scoped control-plane routes.
 
 ### Documents with AI redlines
 
