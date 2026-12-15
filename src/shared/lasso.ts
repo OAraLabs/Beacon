@@ -131,7 +131,7 @@ export interface LassoPrefs {
   recordMicAudio: boolean
   /** Reveal the saved .mov file in Finder / file manager when a skill recording stops. */
   revealRecordingOnStop: boolean
-  /** Allow sending cropped screenshots to hosted/cloud models (default true; uncheck in Settings for local-only mode). */
+  /** Allow sending cropped screenshots to hosted/cloud models (default false — local models only). */
   allowHostedCaptures: boolean
   presets: LassoPreset[]
 }
@@ -461,7 +461,7 @@ export function defaultLassoPrefs(): LassoPrefs {
     trayLeftClickLasso: false,
     recordMicAudio: false,
     revealRecordingOnStop: true,
-    allowHostedCaptures: true,
+    allowHostedCaptures: false,
     presets: DEFAULT_LASSO_PRESETS.map(clonePreset)
   }
 }
@@ -569,7 +569,7 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
   const trayLeftClickLasso = obj.trayLeftClickLasso === true
   const recordMicAudio = obj.recordMicAudio === true
   const revealRecordingOnStop = obj.revealRecordingOnStop !== false
-  const allowHostedCaptures = obj.allowHostedCaptures !== false
+  const allowHostedCaptures = obj.allowHostedCaptures === true
 
   if (!Array.isArray(obj.presets) || obj.presets.length === 0) {
     return {
