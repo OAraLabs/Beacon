@@ -375,7 +375,7 @@ export function ScreenLassoSection() {
         </label>
       </div>
       <div style={{ fontSize: 11, color: 'var(--c-text-faint)', lineHeight: 1.4 }}>
-        On by default so explicit screenshots work with your configured model. Uncheck to restrict Screen Lasso &amp; Skill Recording to local models only — Copy and Save PNG always stay local.
+        Local models always work. When off (default), Screen Lasso refuses to send screenshots whenever Prometheus&apos;s active model is hosted — Copy and Save PNG still stay local.
       </div>
 
       {/* Starter Micro-Soul Templates */}
