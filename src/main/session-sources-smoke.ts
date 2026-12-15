@@ -23,6 +23,7 @@ import {
   AUTOMATED_KEY,
   BEACON_GATEWAY,
   BEACON_SMOKE_GATEWAY,
+  LASSO_GATEWAY,
   HARNESS_KEY,
   UNDECLARED_GATEWAY,
   buildSourceChips,
@@ -249,9 +250,16 @@ for (const ns of ['bakeoff', 'coding', 'eval', 'gym', 'smoke']) {
 check(chipKeyFor({ id: 'smoke:step2', gateway: 'smoke' }) === AUTOMATED_KEY, 'step2 probe is automated, not a desktop chat')
 check(chipKeyFor({ id: 'smoke:s4-123.456', gateway: 'smoke' }) === AUTOMATED_KEY, 'step4 probe is automated, not a desktop chat')
 // And the live namespaces must NOT be swallowed by that widening.
-for (const live of ['beacon', 'desktop', 'ios', 'telegram', 'web', 'voice']) {
+for (const live of ['beacon', 'desktop', 'ios', 'lasso', 'telegram', 'web', 'voice']) {
   check(chipKeyFor({ id: `${live}:abc`, gateway: live }) !== AUTOMATED_KEY, `${live}: stays a real conversation source`)
 }
+check(sourceLabel(LASSO_GATEWAY) === 'Lasso', 'Screen Lasso gateway labels as Lasso')
+check(
+  !isUndeclaredApiSession({ id: `${LASSO_GATEWAY}:abc`, gateway: LASSO_GATEWAY }) &&
+    chipKeyFor({ id: `${LASSO_GATEWAY}:abc`, gateway: LASSO_GATEWAY }) === LASSO_GATEWAY &&
+    isDefaultVisible({ id: `${LASSO_GATEWAY}:abc`, gateway: LASSO_GATEWAY }),
+  'Screen Lasso sessions are default-visible under their own Lasso chip (not collapsed under Desktop)'
+)
 check(
   !isHarnessId('3872cf88-4168-4f2b-9a9d-d5134b5199aa'),
   'a real session with NO colon-prefixed origin is still not harness — a bare uuid is a program that did not declare, not a hand-typed probe'
@@ -266,7 +274,7 @@ check(
 // fail on first run — a round trip we can pin here for free.
 console.log('\n=== the gateways we declare are ones the daemon accepts ===')
 const DAEMON_GATEWAY_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/i
-for (const gw of [BEACON_GATEWAY, BEACON_SMOKE_GATEWAY]) {
+for (const gw of [BEACON_GATEWAY, BEACON_SMOKE_GATEWAY, LASSO_GATEWAY]) {
   check(DAEMON_GATEWAY_RE.test(gw), `"${gw}" satisfies the daemon's [a-z0-9][a-z0-9_-]{0,31} guard`)
   check(!gw.includes(':'), `"${gw}" has no colon — the id is split on the first one`)
 }

@@ -30,6 +30,7 @@ const SOURCE_LABELS: Record<string, string> = {
   web: 'Web',
   paperclip: 'Paperclip',
   bot: 'Bot',
+  lasso: 'Lasso',
   coding: 'Coding',
   bakeoff: 'Bakeoff',
   unknown: 'Unlabelled'
@@ -255,6 +256,9 @@ export const UNDECLARED_GATEWAY = 'desktop'
  * Conversational, its own chip, default-visible.
  */
 export const BEACON_GATEWAY = 'beacon'
+
+/** What Screen Lasso declares when it mints a capture/handoff session — conversational, own Lasso chip & LA badge. */
+export const LASSO_GATEWAY = 'lasso'
 
 /**
  * What Beacon's FIRST-RUN SMOKE TEST declares.

@@ -331,6 +331,7 @@ check(qcSrc.includes('startFormError('), 'QuickCapture Act path validates goal v
 check(qcSrc.includes('pickerRows(') && qcSrc.includes('isNeedsApp('), 'QuickCapture Act path uses computer-door picker & needs_app flow')
 check(qcSrc.includes('b.lasso') && qcSrc.includes('copyReply('), 'QuickCapture delivers silent-copy replies via main clipboard IPC')
 check(qcSrc.includes('checkHostedGuard(') && qcSrc.includes('targetReadyPromiseRef'), 'QuickCapture re-verifies hosted-model guard before upload and serializes cold-start target load')
+check(qcSrc.includes('LASSO_GATEWAY'), 'QuickCapture stamps Screen Lasso sessions with the dedicated lasso gateway')
 
 // 10. Inline screenshot annotations & icon-driven TrayHud popover
 const clampedPt = clampPointToRect(500, 10, { x: 100, y: 50, width: 200, height: 100 })
