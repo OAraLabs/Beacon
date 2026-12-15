@@ -32,18 +32,34 @@ import {
   type LassoWindowTarget
 } from '@shared/lasso'
 import { appendDictation, parseDictationOutcome } from '@shared/dictation'
+import {
+  LASSO_ANNOTATION_COLORS,
+  LASSO_DEFAULT_FONT_SIZE,
+  LASSO_DEFAULT_STROKE_WIDTH,
+  LASSO_MAX_ANNOTATIONS,
+  annotationColorCssVar,
+  arrowHeadPolygon,
+  arrowShaftEnd,
+  clampPointToRect,
+  isUsableAnnotation,
+  normalizeBoxEndpoints,
+  type LassoAnnotation,
+  type LassoAnnotationColorId,
+  type LassoAnnotationTool
+} from '@shared/lasso-annotations'
 import { SKILL_RECORD_COUNTDOWN_START, SKILL_RECORD_COUNTDOWN_STEP_MS } from '@shared/skill-record'
 import { float32ToPcm16At16k, pcm16ToBase64 } from '@shared/voice'
 import { ipcErrorMessage } from '@shared/voice-gate'
+import { renderAnnotatedSelectionPng } from '../lasso-canvas'
 import { startVoiceCapture, type VoiceCapture } from '../voice-capture'
 import { Icon } from './Icon'
 
 // Screen Lasso overlay (#lasso) — fullscreen frozen-display window & region selector with a
-// floating action bar + searchable Micro-Soul card deck. Uses Beacon design tokens exclusively.
+// floating action bar + inline annotation tools + searchable Micro-Soul card deck. Uses Beacon design tokens exclusively.
 
 const VEIL_BG = 'color-mix(in srgb, var(--c-base) 52%, transparent)'
-const BAR_EST_W = 520
-const BAR_EST_H = 44
+const BAR_EST_W = 640
+const BAR_EST_H = 92
 const CLICK_DRAG_THRESHOLD_PX = 6
 
 const rootStyle: CSSProperties = {
@@ -153,7 +169,21 @@ const contextPillStyle: CSSProperties = {
   boxShadow: '0 6px 20px color-mix(in srgb, var(--c-base) 68%, transparent)',
   color: 'var(--c-text)',
   fontSize: 11.5,
-  maxWidth: 520
+  maxWidth: 620
+}
+
+const errorPillStyle: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  padding: '5px 9px 5px 12px',
+  borderRadius: 'var(--r-round)',
+  background: 'var(--c-raise)',
+  border: '1px solid var(--c-err)',
+  boxShadow: '0 6px 20px color-mix(in srgb, var(--c-base) 72%, transparent)',
+  color: 'var(--c-err)',
+  fontSize: 11.5,
+  maxWidth: 620
 }
 
 const dividerStyle: CSSProperties = {
@@ -339,6 +369,150 @@ const countdownLabelStyle: CSSProperties = {
   fontFamily: 'var(--font-mono)'
 }
 
+const annotBarStyle: CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 4,
+  padding: '4px 7px',
+  borderRadius: 'var(--r-round)',
+  background: 'var(--c-raise)',
+  border: '1px solid var(--c-line)',
+  boxShadow: '0 6px 20px color-mix(in srgb, var(--c-base) 65%, transparent)',
+  cursor: 'default'
+}
+
+const annotToolBtn = (active: boolean, disabled: boolean): CSSProperties => ({
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  width: 26,
+  height: 26,
+  padding: 0,
+  borderRadius: 'var(--r-round)',
+  border: `1px solid ${active ? 'var(--sang)' : 'transparent'}`,
+  background: active ? 'var(--sang)' : 'transparent',
+  color: disabled ? 'var(--c-text-faint)' : active ? 'var(--on-sang)' : 'var(--c-text-dim)',
+  cursor: disabled ? 'not-allowed' : 'pointer'
+})
+
+const swatchBtn = (cssVar: string, active: boolean, disabled: boolean): CSSProperties => ({
+  width: 16,
+  height: 16,
+  padding: 0,
+  borderRadius: 'var(--r-round)',
+  border: active ? '2px solid var(--c-text)' : '1px solid var(--c-line-bright)',
+  background: `var(${cssVar})`,
+  cursor: disabled ? 'not-allowed' : 'pointer',
+  boxSizing: 'border-box'
+})
+
+const ANNOT_TOOLS: readonly { id: LassoAnnotationTool; label: string; title: string }[] = [
+  { id: 'select', label: 'Select', title: 'Move or resize selection box' },
+  { id: 'arrow', label: 'Arrow', title: 'Draw an arrow' },
+  { id: 'rect', label: 'Rectangle', title: 'Draw a rectangle' },
+  { id: 'ellipse', label: 'Circle', title: 'Draw a circle / oval' },
+  { id: 'line', label: 'Line', title: 'Draw a straight line' },
+  { id: 'pen', label: 'Pen', title: 'Freehand draw' },
+  { id: 'blur', label: 'Blur', title: 'Pixelate / redact sensitive area' },
+  { id: 'text', label: 'Text', title: 'Click inside box to add text label' }
+]
+
+function AnnotToolGlyph({ tool }: { tool: LassoAnnotationTool }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {tool === 'select' ? (
+        <path d="M5 3l14 9-6.5 1.5L9.5 20 5 3z" />
+      ) : tool === 'arrow' ? (
+        <>
+          <line x1="5" y1="19" x2="19" y2="5" />
+          <polyline points="10 5 19 5 19 14" />
+        </>
+      ) : tool === 'rect' ? (
+        <rect x="4" y="5" width="16" height="14" rx="2" />
+      ) : tool === 'ellipse' ? (
+        <ellipse cx="12" cy="12" rx="8" ry="6.5" />
+      ) : tool === 'line' ? (
+        <line x1="5" y1="19" x2="19" y2="5" />
+      ) : tool === 'pen' ? (
+        <path d="M4 18c2-4 5-10 8-10s2 6 5 6 3-3 3-4" />
+      ) : tool === 'blur' ? (
+        <>
+          <rect x="4" y="4" width="16" height="16" rx="2" />
+          <line x1="12" y1="4" x2="12" y2="20" />
+          <line x1="4" y1="12" x2="20" y2="12" />
+        </>
+      ) : (
+        <>
+          <line x1="5" y1="6" x2="19" y2="6" />
+          <line x1="12" y1="6" x2="12" y2="19" />
+          <line x1="9" y1="19" x2="15" y2="19" />
+        </>
+      )}
+    </svg>
+  )
+}
+
+function renderAnnotationSvg(a: LassoAnnotation) {
+  const stroke = `var(${annotationColorCssVar(a.color)})`
+  if (a.kind === 'blur') {
+    return null
+  }
+  if (a.kind === 'rect') {
+    const box = normalizeBoxEndpoints(a.x1, a.y1, a.x2, a.y2)
+    return <rect key={a.id} x={box.x} y={box.y} width={box.width} height={box.height} fill="none" stroke={stroke} strokeWidth={a.strokeWidth} />
+  }
+  if (a.kind === 'ellipse') {
+    const box = normalizeBoxEndpoints(a.x1, a.y1, a.x2, a.y2)
+    return (
+      <ellipse
+        key={a.id}
+        cx={box.x + box.width / 2}
+        cy={box.y + box.height / 2}
+        rx={box.width / 2}
+        ry={box.height / 2}
+        fill="none"
+        stroke={stroke}
+        strokeWidth={a.strokeWidth}
+      />
+    )
+  }
+  if (a.kind === 'line') {
+    return <line key={a.id} x1={a.x1} y1={a.y1} x2={a.x2} y2={a.y2} stroke={stroke} strokeWidth={a.strokeWidth} strokeLinecap="round" />
+  }
+  if (a.kind === 'arrow') {
+    const shaftEnd = arrowShaftEnd(a.x1, a.y1, a.x2, a.y2, a.strokeWidth)
+    const [p0, p1, p2] = arrowHeadPolygon(a.x1, a.y1, a.x2, a.y2, a.strokeWidth)
+    return (
+      <g key={a.id}>
+        <line x1={a.x1} y1={a.y1} x2={shaftEnd.x} y2={shaftEnd.y} stroke={stroke} strokeWidth={a.strokeWidth} strokeLinecap="round" />
+        <polygon points={`${p0.x},${p0.y} ${p1.x},${p1.y} ${p2.x},${p2.y}`} fill={stroke} />
+      </g>
+    )
+  }
+  if (a.kind === 'pen') {
+    const pts = a.points.map((p) => `${p.x},${p.y}`).join(' ')
+    return <polyline key={a.id} points={pts} fill="none" stroke={stroke} strokeWidth={a.strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+  }
+  if (a.kind !== 'text') return null
+  return (
+    <text
+      key={a.id}
+      x={a.x}
+      y={a.y}
+      dominantBaseline="hanging"
+      fill={stroke}
+      stroke="var(--c-base)"
+      strokeWidth={3.5}
+      paintOrder="stroke"
+      fontSize={a.fontSize}
+      fontWeight={700}
+      fontFamily="-apple-system, BlinkMacSystemFont, Inter, sans-serif"
+    >
+      {a.text}
+    </text>
+  )
+}
+
 export function LassoOverlay() {
   const [frame, setFrame] = useState<LassoDisplayFrame | null>(null)
   const [dragging, setDragging] = useState(false)
@@ -361,7 +535,14 @@ export function LassoOverlay() {
   const [deckQuery, setDeckQuery] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [annotTool, setAnnotTool] = useState<LassoAnnotationTool>('select')
+  const [annotColor, setAnnotColor] = useState<LassoAnnotationColorId>('sang')
+  const [annotations, setAnnotations] = useState<LassoAnnotation[]>([])
+  const [draftAnnotation, setDraftAnnotation] = useState<LassoAnnotation | null>(null)
+  const [textDraft, setTextDraft] = useState<{ x: number; y: number; value: string } | null>(null)
+  const backdropImgRef = useRef<HTMLImageElement>(null)
   const askInputRef = useRef<HTMLInputElement>(null)
+  const textDraftInputRef = useRef<HTMLInputElement>(null)
   const deckSearchRef = useRef<HTMLInputElement>(null)
   const voiceCaptureRef = useRef<VoiceCapture | null>(null)
   const voiceCheckingRef = useRef(false)
@@ -398,6 +579,60 @@ export function LassoOverlay() {
   useEffect(() => {
     if (askMode !== 'none') askInputRef.current?.focus()
   }, [askMode])
+
+  useEffect(() => {
+    if (textDraft) {
+      setTimeout(() => textDraftInputRef.current?.focus(), 0)
+    }
+  }, [textDraft])
+
+  const buildEffectiveAnnotations = useCallback((): LassoAnnotation[] => {
+    const trimmed = textDraft?.value.trim() ?? ''
+    if (!textDraft || !trimmed) return annotations
+    return [
+      ...annotations,
+      {
+        id: `txt-${Date.now()}`,
+        kind: 'text',
+        color: annotColor,
+        fontSize: LASSO_DEFAULT_FONT_SIZE,
+        x: textDraft.x,
+        y: textDraft.y,
+        text: trimmed
+      }
+    ]
+  }, [annotations, textDraft, annotColor])
+
+  const commitTextDraft = useCallback((): void => {
+    if (!textDraft) return
+    const trimmed = textDraft.value.trim()
+    if (trimmed && annotations.length < LASSO_MAX_ANNOTATIONS) {
+      setAnnotations((prev) => [
+        ...prev,
+        {
+          id: `txt-${Date.now()}-${prev.length}`,
+          kind: 'text',
+          color: annotColor,
+          fontSize: LASSO_DEFAULT_FONT_SIZE,
+          x: textDraft.x,
+          y: textDraft.y,
+          text: trimmed
+        }
+      ])
+    }
+    setTextDraft(null)
+  }, [textDraft, annotations.length, annotColor])
+
+  const buildAnnotatedPng = useCallback(
+    (box: LassoRect): string | undefined => {
+      const effective = buildEffectiveAnnotations()
+      if (effective.length === 0) return undefined
+      const img = backdropImgRef.current
+      if (!img) return undefined
+      return renderAnnotatedSelectionPng(img, box, window.innerWidth, window.innerHeight, effective) ?? undefined
+    },
+    [buildEffectiveAnnotations]
+  )
 
   useEffect(() => {
     if (moreOpen) {
@@ -474,34 +709,44 @@ export function LassoOverlay() {
       const box = targetRect ?? rect
       if (!frame || !box || !isUsableSelection(box) || busy) return
       stopVoiceCaptureSilently()
+      const annotatedPngBase64 = targetRect ? undefined : buildAnnotatedPng(box)
+      setTextDraft(null)
       setBusy(true)
       setError('')
       const res = await window.beacon?.lasso.commit({
         frameId: frame.frameId,
         rect: box,
         action: 'copy',
-        windowLabel: windowLabel ?? selectedWindowLabel
+        windowLabel: windowLabel ?? selectedWindowLabel,
+        annotatedPngBase64
       })
       if (res && !res.ok) {
         setError(res.error)
         setBusy(false)
       }
     },
-    [frame, rect, selectedWindowLabel, busy, stopVoiceCaptureSilently]
+    [frame, rect, selectedWindowLabel, busy, stopVoiceCaptureSilently, buildAnnotatedPng]
   )
 
   const commitSave = useCallback(async (): Promise<void> => {
     if (!frame || !rect || !isUsableSelection(rect) || busy) return
     stopVoiceCaptureSilently()
+    const annotatedPngBase64 = buildAnnotatedPng(rect)
+    setTextDraft(null)
     setBusy(true)
     setMoreOpen(false)
     setError('')
-    const res = await window.beacon?.lasso.commit({ frameId: frame.frameId, rect, action: 'save' })
+    const res = await window.beacon?.lasso.commit({
+      frameId: frame.frameId,
+      rect,
+      action: 'save',
+      annotatedPngBase64
+    })
     if (res && !res.ok) {
       setError(res.error)
       setBusy(false)
     }
-  }, [frame, rect, busy, stopVoiceCaptureSilently])
+  }, [frame, rect, busy, stopVoiceCaptureSilently, buildAnnotatedPng])
 
   const commitRecord = useCallback(
     async (targetRect?: LassoRect): Promise<void> => {
@@ -564,6 +809,8 @@ export function LassoOverlay() {
         return
       }
       stopVoiceCaptureSilently()
+      const annotatedPngBase64 = opts?.targetRect ? undefined : buildAnnotatedPng(box)
+      setTextDraft(null)
       setBusy(true)
       setMoreOpen(false)
       setError('')
@@ -576,14 +823,15 @@ export function LassoOverlay() {
         autoSend: opts?.mode === 'act' ? false : autoSend,
         label,
         skillName: opts?.skillName,
-        delivery: opts?.mode === 'act' ? 'quick-capture' : opts?.delivery
+        delivery: opts?.mode === 'act' ? 'quick-capture' : opts?.delivery,
+        annotatedPngBase64
       })
       if (res && !res.ok) {
         setError(res.error)
         setBusy(false)
       }
     },
-    [frame, rect, busy, stopVoiceCaptureSilently]
+    [frame, rect, busy, stopVoiceCaptureSilently, buildAnnotatedPng]
   )
 
   const runPreset = useCallback(
@@ -603,9 +851,22 @@ export function LassoOverlay() {
     [frame, voiceContext, commitHandoff]
   )
 
-  // Global keyboard shortcuts inside the overlay: Esc cancels, Enter/⌘C copies, Arrow keys nudge box.
+  const sendVoiceContext = useCallback((): void => {
+    const extra = voiceContext.trim()
+    if (!extra) return
+    void commitHandoff(compileAskPrompt(extra), true, 'Ask', { delivery: 'quick-capture-copy' })
+  }, [voiceContext, commitHandoff])
+
+  // Global keyboard shortcuts inside the overlay: Esc cancels, ⌘Z undoes annotation, Enter sends voice note (or copies PNG), ⌘C copies, Arrow keys nudge box.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
+      if (textDraft) {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          setTextDraft(null)
+        }
+        return
+      }
       if (e.key === 'Escape') {
         e.preventDefault()
         if (voiceState === 'recording') {
@@ -625,10 +886,30 @@ export function LassoOverlay() {
           setMoreOpen(false)
           return
         }
+        if (annotTool !== 'select') {
+          setAnnotTool('select')
+          return
+        }
         cancel()
-      } else if (e.key === 'Enter' && askMode === 'none' && !moreOpen && voiceState === 'idle' && isUsableSelection(rect)) {
-        e.preventDefault()
-        void commitCopy()
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && askMode === 'none' && !moreOpen) {
+        if (annotations.length > 0) {
+          e.preventDefault()
+          setAnnotations((prev) => prev.slice(0, -1))
+        }
+      } else if (e.key === 'Enter' && askMode === 'none' && !moreOpen && isUsableSelection(rect)) {
+        if (voiceState === 'recording') {
+          e.preventDefault()
+          void toggleVoiceContext()
+          return
+        }
+        if (voiceState === 'idle') {
+          e.preventDefault()
+          if (voiceContext.trim().length > 0) {
+            sendVoiceContext()
+          } else {
+            void commitCopy()
+          }
+        }
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c' && askMode === 'none' && !moreOpen) {
         if (isUsableSelection(rect)) {
           e.preventDefault()
@@ -653,7 +934,85 @@ export function LassoOverlay() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [voiceState, stopVoiceCaptureSilently, countdown, askMode, moreOpen, rect, hoveredWindow, cancel, commitCopy])
+  }, [textDraft, annotTool, annotations.length, voiceState, voiceContext, stopVoiceCaptureSilently, toggleVoiceContext, sendVoiceContext, countdown, askMode, moreOpen, rect, hoveredWindow, cancel, commitCopy])
+
+  const onCutoutPointerDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    if (e.button !== 0 || busy || !rect || !isUsableSelection(rect)) return
+    if ((e.target as HTMLElement).closest('[data-lasso-text-draft="true"]')) return
+    if (annotTool === 'select') {
+      startAdjust('move', e)
+      return
+    }
+    e.stopPropagation()
+    setMoreOpen(false)
+    setError('')
+    const pt = clampPointToRect(e.clientX, e.clientY, rect)
+    if (annotTool === 'text') {
+      if (textDraft) commitTextDraft()
+      setTextDraft({ x: Math.min(pt.x, Math.max(0, rect.width - 90)), y: Math.min(pt.y, Math.max(0, rect.height - 28)), value: '' })
+      return
+    }
+    if (textDraft) commitTextDraft()
+    if (annotations.length >= LASSO_MAX_ANNOTATIONS) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    const id = `ann-${Date.now()}-${annotations.length}`
+    if (annotTool === 'pen') {
+      setDraftAnnotation({
+        id,
+        kind: 'pen',
+        color: annotColor,
+        strokeWidth: LASSO_DEFAULT_STROKE_WIDTH,
+        points: [pt]
+      })
+    } else {
+      setDraftAnnotation({
+        id,
+        kind: annotTool,
+        color: annotColor,
+        strokeWidth: LASSO_DEFAULT_STROKE_WIDTH,
+        x1: pt.x,
+        y1: pt.y,
+        x2: pt.x,
+        y2: pt.y
+      })
+    }
+  }
+
+  const onCutoutPointerMove = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    if (adjusting) {
+      onAdjustMove(e)
+      return
+    }
+    if (!draftAnnotation || !rect) return
+    e.stopPropagation()
+    const pt = clampPointToRect(e.clientX, e.clientY, rect)
+    setDraftAnnotation((cur) => {
+      if (!cur) return null
+      if (cur.kind === 'pen') {
+        const last = cur.points[cur.points.length - 1]
+        if (last && Math.hypot(pt.x - last.x, pt.y - last.y) < 2) return cur
+        return { ...cur, points: [...cur.points, pt] }
+      }
+      if (cur.kind === 'text') return cur
+      return { ...cur, x2: pt.x, y2: pt.y }
+    })
+  }
+
+  const onCutoutPointerUp = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    if (adjusting) {
+      onAdjustUp(e)
+      return
+    }
+    if (!draftAnnotation) return
+    e.stopPropagation()
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+    if (isUsableAnnotation(draftAnnotation)) {
+      setAnnotations((prev) => [...prev, draftAnnotation])
+    }
+    setDraftAnnotation(null)
+  }
 
   const startAdjust = (handle: LassoDragHandle, e: ReactPointerEvent<HTMLDivElement>): void => {
     if (e.button !== 0 || busy || !rect || !isUsableSelection(rect)) return
@@ -705,6 +1064,10 @@ export function LassoOverlay() {
     setAskText('')
     setMoreOpen(false)
     setError('')
+    setAnnotations([])
+    setDraftAnnotation(null)
+    setTextDraft(null)
+    setAnnotTool('select')
     setSelectedWindowLabel(undefined)
     setDragging(true)
     setAnchor({ x: e.clientX, y: e.clientY })
@@ -842,7 +1205,7 @@ export function LassoOverlay() {
       role="application"
       aria-label="Beacon Screen Lasso"
     >
-      {frame ? <img src={frame.dataUrl} alt="" style={backdropStyle} draggable={false} /> : null}
+      {frame ? <img ref={backdropImgRef} src={frame.dataUrl} alt="" style={backdropStyle} draggable={false} /> : null}
 
       {/* Dimming veil: full-screen when idle, or 4 non-overlapping panels around the active box/window. */}
       {!cutout ? (
@@ -893,13 +1256,101 @@ export function LassoOverlay() {
               border: showingWindowHover ? '2px solid var(--sang)' : '1.5px solid var(--sang)',
               boxSizing: 'border-box',
               pointerEvents: hasSelection && !dragging ? 'auto' : 'none',
-              cursor: adjusting ? cursorForHandle(adjusting.handle) : hasSelection && !dragging ? 'move' : 'crosshair'
+              cursor: adjusting
+                ? cursorForHandle(adjusting.handle)
+                : hasSelection && !dragging
+                  ? annotTool === 'select'
+                    ? 'move'
+                    : annotTool === 'text'
+                      ? 'text'
+                      : 'crosshair'
+                  : 'crosshair'
             }}
             data-lasso-handle={hasSelection && !dragging ? 'true' : undefined}
-            onPointerDown={hasSelection && !dragging ? (e) => startAdjust('move', e) : undefined}
-            onPointerMove={adjusting ? onAdjustMove : undefined}
-            onPointerUp={adjusting ? onAdjustUp : undefined}
+            onPointerDown={hasSelection && !dragging ? onCutoutPointerDown : undefined}
+            onPointerMove={hasSelection && !dragging ? onCutoutPointerMove : undefined}
+            onPointerUp={hasSelection && !dragging ? onCutoutPointerUp : undefined}
           >
+            {/* Live Blur/Redact previews clipped inside the selection box */}
+            {hasSelection && !dragging
+              ? [...annotations, ...(draftAnnotation ? [draftAnnotation] : [])].map((b) => {
+                  if (b.kind !== 'blur') return null
+                  const box = normalizeBoxEndpoints(b.x1, b.y1, b.x2, b.y2)
+                  return (
+                    <div
+                      key={b.id}
+                      style={{
+                        position: 'absolute',
+                        left: box.x,
+                        top: box.y,
+                        width: box.width,
+                        height: box.height,
+                        backdropFilter: 'blur(9px)',
+                        WebkitBackdropFilter: 'blur(9px)',
+                        background: 'color-mix(in srgb, var(--c-base) 26%, transparent)',
+                        border: '1px dashed var(--c-line-bright)',
+                        pointerEvents: 'none',
+                        boxSizing: 'border-box'
+                      }}
+                    />
+                  )
+                })
+              : null}
+
+            {/* Live SVG annotations layer (arrows, rects, circles, lines, freehand, text) */}
+            {hasSelection && !dragging && (annotations.length > 0 || draftAnnotation) ? (
+              <svg
+                width={cutout.width}
+                height={cutout.height}
+                viewBox={`0 0 ${cutout.width} ${cutout.height}`}
+                style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden', zIndex: 12 }}
+                data-testid="lasso-annotations-svg"
+              >
+                {annotations.map(renderAnnotationSvg)}
+                {draftAnnotation ? renderAnnotationSvg(draftAnnotation) : null}
+              </svg>
+            ) : null}
+
+            {/* Inline live text input when stamping a Text annotation */}
+            {hasSelection && !dragging && textDraft ? (
+              <input
+                ref={textDraftInputRef}
+                data-lasso-text-draft="true"
+                type="text"
+                value={textDraft.value}
+                onChange={(e) => setTextDraft((cur) => (cur ? { ...cur, value: e.target.value } : null))}
+                onKeyDown={(e) => {
+                  e.stopPropagation()
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    commitTextDraft()
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault()
+                    setTextDraft(null)
+                  }
+                }}
+                onBlur={commitTextDraft}
+                placeholder="Type label…"
+                aria-label="Annotation text label"
+                style={{
+                  position: 'absolute',
+                  left: textDraft.x,
+                  top: textDraft.y,
+                  zIndex: 22,
+                  minWidth: 110,
+                  maxWidth: Math.max(110, cutout.width - textDraft.x - 6),
+                  padding: '2px 6px',
+                  borderRadius: 'var(--r-1)',
+                  border: `1px solid var(${annotationColorCssVar(annotColor)})`,
+                  background: 'color-mix(in srgb, var(--c-base) 82%, transparent)',
+                  color: `var(${annotationColorCssVar(annotColor)})`,
+                  fontSize: LASSO_DEFAULT_FONT_SIZE,
+                  fontWeight: 700,
+                  fontFamily: '-apple-system, BlinkMacSystemFont, Inter, sans-serif',
+                  outline: 'none'
+                }}
+              />
+            ) : null}
             {!showingWindowHover ? (
               <div style={sizeBadgeStyle}>
                 {selectedWindowLabel ? `${selectedWindowLabel} · ` : ''}
@@ -994,6 +1445,38 @@ export function LassoOverlay() {
 
       {hasSelection && !dragging && !adjusting && !countdown && barPos ? (
         <div data-lasso-bar="true" style={barWrapStyle(barPos.left, barPos.top)}>
+          {error ? (
+            <div style={errorPillStyle} role="alert" data-testid="lasso-error-pill">
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }} title={error}>
+                {error}
+              </span>
+              {error.includes('Settings → Screen Lasso') ? (
+                <button
+                  style={chipBtn(true, busy)}
+                  disabled={busy}
+                  onClick={() => window.beacon?.lasso.openSettings()}
+                >
+                  Open Settings
+                </button>
+              ) : null}
+              <button
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: 'var(--c-text-dim)',
+                  cursor: busy ? 'not-allowed' : 'pointer',
+                  padding: '0 4px',
+                  fontSize: 13,
+                  lineHeight: 1
+                }}
+                disabled={busy}
+                onClick={() => setError('')}
+                aria-label="Dismiss error"
+              >
+                ×
+              </button>
+            </div>
+          ) : null}
           {voiceContext.trim() && askMode === 'none' ? (
             <div style={contextPillStyle} data-testid="lasso-voice-context-pill" role="status">
               <Icon name="mic" size={11} />
@@ -1009,6 +1492,15 @@ export function LassoOverlay() {
               >
                 {voiceContext}
               </span>
+              <button
+                style={chipBtn(true, busy)}
+                disabled={busy}
+                onClick={sendVoiceContext}
+                title="Send screenshot + spoken instruction now (Enter) — streams reply and auto-copies to clipboard"
+                data-testid="lasso-voice-send-btn"
+              >
+                Send ↵
+              </button>
               <button
                 style={chipBtn(false, busy)}
                 disabled={busy}
@@ -1088,12 +1580,12 @@ export function LassoOverlay() {
             </>
           ) : (
             <>
-              {/* 1. Copy (default primary action, far left) */}
+              {/* 1. Copy (default primary action when no voice note is attached, far left) */}
               <button
-                style={chipBtn(true, busy)}
+                style={chipBtn(voiceContext.trim().length === 0, busy)}
                 disabled={busy}
                 onClick={() => void commitCopy()}
-                title="Copy cropped PNG (Enter or ⌘C)"
+                title={voiceContext.trim().length > 0 ? 'Copy cropped PNG image (⌘C)' : 'Copy cropped PNG (Enter or ⌘C)'}
                 data-testid="lasso-copy-btn"
               >
                 <Icon name="copy" size={12} />
@@ -1105,7 +1597,7 @@ export function LassoOverlay() {
                 style={chipBtn(false, busy)}
                 disabled={busy}
                 onClick={() => beginRecordCountdown()}
-                title="Record this region as a reusable skill (3-2-1 countdown)"
+                title="Record this screen region as a reusable skill (3-2-1 countdown)"
                 data-testid="lasso-record-btn"
               >
                 <span style={recordDotStyle} aria-hidden="true" />
@@ -1128,19 +1620,19 @@ export function LassoOverlay() {
                         ? 'Stop speaking context'
                         : voiceState === 'processing'
                           ? 'Transcribing voice context'
-                          : 'Speak context to attach to Ask, Reply, Extract, Act, or any Deck card'
+                          : 'Speak voice instruction or context for this screenshot'
                     }
                     title={
                       isRec
-                        ? 'Click to stop & transcribe context'
+                        ? 'Click or press Enter to stop & transcribe'
                         : voiceState === 'processing'
                           ? 'Transcribing…'
-                          : 'Speak context for this screenshot (attaches to Ask, Reply, Extract, Act, or Deck)'
+                          : 'Speak an instruction or context for this screenshot (then press Send ↵, Reply, Ask, or Act)'
                     }
                     data-testid="lasso-mic-btn"
                   >
                     <Icon name="mic" size={12} />
-                    {isRec ? <span>Stop</span> : voiceState === 'processing' ? <span>…</span> : null}
+                    <span>{isRec ? 'Stop' : voiceState === 'processing' ? '…' : 'Voice'}</span>
                   </button>
                 )
               })()}
@@ -1326,46 +1818,111 @@ export function LassoOverlay() {
             </>
           )}
           {frame ? (
-            <span
-              style={{
+            (() => {
+              const hostedBlocked = Boolean(lassoHostedBlockedReason(frame.destination, frame.prefs.allowHostedCaptures))
+              const destText = formatLassoDestination(frame.destination)
+              const badgeStyle: CSSProperties = {
                 fontSize: 10.5,
                 fontFamily: 'var(--font-mono)',
                 padding: '2px 7px',
                 borderRadius: 'var(--r-round)',
-                background: lassoHostedBlockedReason(frame.destination, frame.prefs.allowHostedCaptures)
-                  ? 'var(--c-amber-soft)'
-                  : 'var(--c-inset)',
-                color: lassoHostedBlockedReason(frame.destination, frame.prefs.allowHostedCaptures)
-                  ? 'var(--c-amber-text)'
-                  : 'var(--c-text-dim)',
+                border: 'none',
+                background: hostedBlocked ? 'var(--c-amber-soft)' : 'var(--c-inset)',
+                color: hostedBlocked ? 'var(--c-amber-text)' : 'var(--c-text-dim)',
                 maxWidth: 210,
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap'
-              }}
-              data-testid="lasso-destination-badge"
-              title={`Destination: ${formatLassoDestination(frame.destination)}`}
-            >
-              {formatLassoDestination(frame.destination)}
-            </span>
+                whiteSpace: 'nowrap',
+                cursor: hostedBlocked ? 'pointer' : 'default'
+              }
+              return hostedBlocked ? (
+                <button
+                  style={badgeStyle}
+                  data-testid="lasso-destination-badge"
+                  onClick={() => window.beacon?.lasso.openSettings()}
+                  title={`Blocked: ${destText} is hosted and "Send screen captures to hosted models" is off. Click to open Settings → Screen Lasso.`}
+                >
+                  {destText}
+                </button>
+              ) : (
+                <span
+                  style={badgeStyle}
+                  data-testid="lasso-destination-badge"
+                  title={`Destination: ${destText}`}
+                >
+                  {destText}
+                </span>
+              )
+            })()
           ) : null}
-          {error ? (
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: 4 }} role="alert">
-              <span style={{ color: 'var(--c-err)', fontSize: 11, maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={error}>
-                {error}
-              </span>
-              {error.includes('Settings → Screen Lasso') ? (
+          </div>
+          {askMode === 'none' ? (
+            <div style={annotBarStyle} role="toolbar" aria-label="Screenshot annotation tools" data-testid="lasso-annot-bar">
+              {ANNOT_TOOLS.map((t) => (
+                <button
+                  key={t.id}
+                  style={annotToolBtn(annotTool === t.id, busy)}
+                  disabled={busy}
+                  onClick={() => {
+                    if (textDraft) commitTextDraft()
+                    setAnnotTool(t.id)
+                  }}
+                  aria-label={t.label}
+                  aria-pressed={annotTool === t.id}
+                  title={t.title}
+                  data-testid={`lasso-annot-${t.id}`}
+                >
+                  <AnnotToolGlyph tool={t.id} />
+                </button>
+              ))}
+              <span style={dividerStyle} aria-hidden="true" />
+              {LASSO_ANNOTATION_COLORS.map((c) => (
+                <button
+                  key={c.id}
+                  style={swatchBtn(c.cssVar, annotColor === c.id, busy)}
+                  disabled={busy}
+                  onClick={() => setAnnotColor(c.id)}
+                  aria-label={c.label}
+                  aria-pressed={annotColor === c.id}
+                  title={c.label}
+                  data-testid={`lasso-color-${c.id}`}
+                />
+              ))}
+              <span style={dividerStyle} aria-hidden="true" />
+              {(() => {
+                const undoDisabled = busy || annotations.length === 0
+                return (
+                  <button
+                    style={annotToolBtn(false, undoDisabled)}
+                    disabled={undoDisabled}
+                    onClick={() => setAnnotations((prev) => prev.slice(0, -1))}
+                    aria-label="Undo last annotation"
+                    title="Undo last annotation (⌘Z)"
+                    data-testid="lasso-annot-undo"
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <polyline points="9 14 4 9 9 4" />
+                      <path d="M20 20v-7a4 4 0 0 0-4-4H4" />
+                    </svg>
+                  </button>
+                )
+              })()}
+              {annotations.length > 0 ? (
                 <button
                   style={chipBtn(false, busy)}
                   disabled={busy}
-                  onClick={() => window.beacon?.lasso.openSettings()}
+                  onClick={() => {
+                    setTextDraft(null)
+                    setAnnotations([])
+                  }}
+                  title="Clear all annotations"
+                  data-testid="lasso-annot-clear"
                 >
-                  Open Settings
+                  Clear ({annotations.length})
                 </button>
               ) : null}
-            </span>
+            </div>
           ) : null}
-          </div>
         </div>
       ) : null}
     </div>

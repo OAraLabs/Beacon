@@ -15,6 +15,14 @@ import { strict as assert } from 'node:assert'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
+  LASSO_ANNOTATION_COLORS,
+  arrowHeadPolygon,
+  arrowShaftEnd,
+  clampPointToRect,
+  isUsableAnnotation,
+  normalizeBoxEndpoints
+} from '@shared/lasso-annotations'
+import {
   DEFAULT_LASSO_ACCELERATOR,
   DEFAULT_LASSO_ASK_PROMPT,
   LASSO_BAR_MAX_PINNED,
@@ -282,7 +290,13 @@ const chromeSrc = readFileSync(resolve('src/renderer/src/components/AppChrome.ts
 check(chromeSrc.includes('app-chrome-lasso') && chromeSrc.includes('lasso.start()'), 'AppChrome top title bar exposes the Screen Lasso button')
 
 const mainSrc = readFileSync(resolve('src/main/index.ts'), 'utf8')
-check(mainSrc.includes('function syncLassoTray') && mainSrc.includes('buildLassoTrayIcon('), 'main wires dedicated pinned Screen Lasso top-bar tray icon for macOS & Linux')
+check(
+  mainSrc.includes('LASSO_TRAY_TEMPLATE_16') &&
+    mainSrc.includes('LASSO_TRAY_TEMPLATE_ATTN_16') &&
+    mainSrc.includes('LASSO_TRAY_REC_16') &&
+    !mainSrc.includes('let lassoTray'),
+  'main unifies Beacon & Screen Lasso into a single Codex Armilla menu-bar icon (no duplicate tray)'
+)
 check(mainSrc.includes('getActiveDestination:') && mainSrc.includes("'/api/model'"), 'main resolves connected daemon active model for Lasso hosted-model guard')
 
 const overlaySrc = readFileSync(resolve('src/renderer/src/components/LassoOverlay.tsx'), 'utf8')
@@ -295,9 +309,14 @@ check(
   'LassoOverlay orders Copy (default primary) -> Record (red dot) -> Mic voice context -> presets'
 )
 check(
-  overlaySrc.includes('compileAskPrompt(') && overlaySrc.includes('b.voice.dictate(') && overlaySrc.includes('startVoiceCapture('),
-  'LassoOverlay sends Ask directly via compileAskPrompt and wires mic voice context via existing Beacon dictation'
+  overlaySrc.includes('compileAskPrompt(') &&
+    overlaySrc.includes('b.voice.dictate(') &&
+    overlaySrc.includes('startVoiceCapture(') &&
+    overlaySrc.includes('data-testid="lasso-voice-send-btn"') &&
+    overlaySrc.includes('sendVoiceContext()'),
+  'LassoOverlay sends Ask directly via compileAskPrompt, wires mic voice context, and routes Send/Enter with voice note to sendVoiceContext'
 )
+check(def.trayLeftClickLasso === false, 'unified Armilla menu-bar icon opens options menu on left-click by default')
 check(trayIconSrc.includes('Codex Armilla'), 'lasso-tray-icon ships miniature Codex Armilla menu-bar glyphs')
 check(settingsSrc.includes('Send screen captures to hosted models') && settingsSrc.includes('allowHostedCaptures'), 'Settings exposes "Send screen captures to hosted models" toggle (default off)')
 
@@ -312,5 +331,35 @@ check(qcSrc.includes('startFormError('), 'QuickCapture Act path validates goal v
 check(qcSrc.includes('pickerRows(') && qcSrc.includes('isNeedsApp('), 'QuickCapture Act path uses computer-door picker & needs_app flow')
 check(qcSrc.includes('b.lasso') && qcSrc.includes('copyReply('), 'QuickCapture delivers silent-copy replies via main clipboard IPC')
 check(qcSrc.includes('checkHostedGuard(') && qcSrc.includes('targetReadyPromiseRef'), 'QuickCapture re-verifies hosted-model guard before upload and serializes cold-start target load')
+
+// 10. Inline screenshot annotations & icon-driven TrayHud popover
+const clampedPt = clampPointToRect(500, 10, { x: 100, y: 50, width: 200, height: 100 })
+check(clampedPt.x === 200 && clampedPt.y === 0, 'clampPointToRect bounds annotation coordinates to selection box')
+const normBox = normalizeBoxEndpoints(120, 90, 20, 10)
+check(normBox.x === 20 && normBox.y === 10 && normBox.width === 100 && normBox.height === 80, 'normalizeBoxEndpoints orders inverted drag corners')
+const [tip, w1, w2] = arrowHeadPolygon(0, 0, 100, 0, 3)
+check(tip.x === 100 && tip.y === 0 && w1.x < 100 && w2.x < 100 && w1.y * w2.y < 0, 'arrowHeadPolygon computes symmetric wings behind the tip')
+const shaft = arrowShaftEnd(0, 0, 100, 0, 3)
+check(shaft.x > 0 && shaft.x < 100 && Math.abs(shaft.y) < 0.01, 'arrowShaftEnd trims shaft cleanly behind arrowhead tip')
+check(
+  isUsableAnnotation({ id: 'a1', kind: 'arrow', color: 'sang', strokeWidth: 3, x1: 0, y1: 0, x2: 40, y2: 30 }) &&
+    !isUsableAnnotation({ id: 'a2', kind: 'rect', color: 'sang', strokeWidth: 3, x1: 10, y1: 10, x2: 11, y2: 11 }),
+  'isUsableAnnotation keeps deliberate shapes and filters accidental micro-clicks'
+)
+check(LASSO_ANNOTATION_COLORS.length === 4 && LASSO_ANNOTATION_COLORS[0].cssVar === '--sang', 'annotation color palette is token-backed with Sanguine default')
+check(
+  overlaySrc.includes('data-testid="lasso-annot-bar"') &&
+    overlaySrc.includes('renderAnnotatedSelectionPng(') &&
+    ipcSrc.includes('annotatedPngBase64'),
+  'LassoOverlay exposes inline annotation toolbar and composites annotated PNG into lasso-ipc commit'
+)
+const hudSrc = readFileSync(resolve('src/renderer/src/components/TrayHud.tsx'), 'utf8')
+check(
+  hudSrc.includes('data-testid="tray-hud-hero-grid"') &&
+    hudSrc.includes('data-testid="tray-hud-lasso-btn"') &&
+    hudSrc.includes('data-testid="tray-hud-record-btn"') &&
+    hudSrc.includes('data-testid="tray-hud-act-btn"'),
+  'TrayHud renders circular icon hero launchers for Screen Lasso, Record Skill, and Box-to-Act'
+)
 
 console.log('lasso-smoke: PASS')

@@ -125,6 +125,8 @@ export interface LassoPrefs {
   notifyOnCopy: boolean
   /** Pin a dedicated 1-click Screen Lasso icon in the OS top menu bar / system tray (macOS & Linux). */
   pinTrayIcon: boolean
+  /** Left-clicking the unified Armilla menu-bar icon launches Screen Lasso directly instead of opening the menu. */
+  trayLeftClickLasso: boolean
   /** Capture default microphone narration when recording a skill region (macOS screencapture -g). */
   recordMicAudio: boolean
   /** Reveal the saved .mov file in Finder / file manager when a skill recording stops. */
@@ -234,8 +236,8 @@ export interface LassoDisplayFrame {
 }
 
 export type LassoCommitRequest =
-  | { frameId: string; rect: LassoRect; action: 'copy'; windowLabel?: string }
-  | { frameId: string; rect: LassoRect; action: 'save' }
+  | { frameId: string; rect: LassoRect; action: 'copy'; windowLabel?: string; annotatedPngBase64?: string }
+  | { frameId: string; rect: LassoRect; action: 'save'; annotatedPngBase64?: string }
   | { frameId: string; rect: LassoRect; action: 'record' }
   | {
       frameId: string
@@ -247,6 +249,7 @@ export type LassoCommitRequest =
       label: string
       skillName?: string
       delivery?: LassoReplyDelivery
+      annotatedPngBase64?: string
     }
 
 export type LassoCommitResult =
@@ -455,6 +458,7 @@ export function defaultLassoPrefs(): LassoPrefs {
     defaultDelivery: 'silent-copy',
     notifyOnCopy: true,
     pinTrayIcon: true,
+    trayLeftClickLasso: false,
     recordMicAudio: false,
     revealRecordingOnStop: true,
     allowHostedCaptures: false,
@@ -562,6 +566,7 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
     : 'silent-copy'
   const notifyOnCopy = obj.notifyOnCopy !== false
   const pinTrayIcon = obj.pinTrayIcon !== false
+  const trayLeftClickLasso = obj.trayLeftClickLasso === true
   const recordMicAudio = obj.recordMicAudio === true
   const revealRecordingOnStop = obj.revealRecordingOnStop !== false
   const allowHostedCaptures = obj.allowHostedCaptures === true
@@ -573,6 +578,7 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
       defaultDelivery,
       notifyOnCopy,
       pinTrayIcon,
+      trayLeftClickLasso,
       recordMicAudio,
       revealRecordingOnStop,
       allowHostedCaptures,
@@ -620,6 +626,7 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
       defaultDelivery,
       notifyOnCopy,
       pinTrayIcon,
+      trayLeftClickLasso,
       recordMicAudio,
       revealRecordingOnStop,
       allowHostedCaptures,
@@ -632,6 +639,7 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
     defaultDelivery,
     notifyOnCopy,
     pinTrayIcon,
+    trayLeftClickLasso,
     recordMicAudio,
     revealRecordingOnStop,
     allowHostedCaptures,
