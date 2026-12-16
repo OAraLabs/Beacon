@@ -25,6 +25,7 @@ export function ComputerEmergencyStop({ onNotify }: ComputerEmergencyStopProps):
   const stoppingRef = useRef(false)
 
   useEffect(() => {
+    let alive = true
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape' || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return
       const running = runningComputerTasks(computerRef.current)
@@ -37,21 +38,23 @@ export function ComputerEmergencyStop({ onNotify }: ComputerEmergencyStopProps):
       if (!triggered || stoppingRef.current) return
 
       e.preventDefault()
-      const b = window.beacon
-      if (!b) return
+      e.stopPropagation()
+      const stopTask = window.beacon?.computer?.stopTask
+      if (!stopTask) return
       stoppingRef.current = true
-      void Promise.allSettled(running.map((t) => b.computer.stopTask(t.taskId)))
+      void Promise.allSettled(running.map((t) => Promise.resolve().then(() => stopTask(t.taskId))))
         .then((results) => {
-          const sentCount = results.filter(
-            (r) => r.status === 'fulfilled' && r.value && r.value.sent
-          ).length
-          if (sentCount > 0) {
+          if (!alive) return
+          const sentTasks = running.filter(
+            (_, idx) => results[idx]?.status === 'fulfilled' && Boolean(results[idx].value?.sent)
+          )
+          if (sentTasks.length > 0) {
             const label =
-              sentCount === 1
-                ? running[0].app
-                  ? `Emergency stop sent to desktop task (${running[0].app})`
+              sentTasks.length === 1
+                ? sentTasks[0].app
+                  ? `Emergency stop sent to desktop task (${sentTasks[0].app})`
                   : 'Emergency stop sent to desktop task'
-                : `Emergency stop sent to ${sentCount} desktop tasks`
+                : `Emergency stop sent to ${sentTasks.length} desktop tasks`
             onNotifyRef.current?.({ kind: 'warn', message: label })
           } else {
             onNotifyRef.current?.({
@@ -66,7 +69,10 @@ export function ComputerEmergencyStop({ onNotify }: ComputerEmergencyStopProps):
     }
 
     window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
+    return () => {
+      alive = false
+      window.removeEventListener('keydown', onKeyDown, true)
+    }
   }, [])
 
   return null

@@ -374,6 +374,15 @@ const voicePresets = [
     autoSend: true,
     pinned: false,
     builtin: false
+  },
+  {
+    id: 'custom-cpp',
+    label: 'C++',
+    kind: 'prompt' as const,
+    prompt: 'Review modern C++ idioms.',
+    autoSend: true,
+    pinned: false,
+    builtin: false
   }
 ]
 check(parseLassoVoiceCommand('   ', voicePresets) === null, 'parseLassoVoiceCommand returns null for empty input')
@@ -381,15 +390,22 @@ check(parseLassoVoiceCommand('Hey, please copy screenshot', voicePresets)?.kind 
 check(parseLassoVoiceCommand('Go ahead and record skill', voicePresets)?.kind === 'record', 'voice grammar routes "record skill" locally to Record')
 check(parseLassoVoiceCommand('never mind', voicePresets)?.kind === 'cancel', 'voice grammar routes "never mind" locally to Cancel')
 
+const replyOnly = parseLassoVoiceCommand('reply', voicePresets)
+check(
+  replyOnly?.kind === 'preset' && replyOnly.presetId === 'reply' && replyOnly.note === '',
+  'voice grammar routes bare "reply" to Reply with empty note'
+)
+
 const replyIntent = parseLassoVoiceCommand(
-  "Give me a response back telling her I'll follow up with the group later this week",
+  "Give me a response back telling José I'll meet at the café later this week",
   voicePresets
 )
 check(
   replyIntent?.kind === 'preset' &&
     replyIntent.presetId === 'reply' &&
-    replyIntent.note.includes("follow up with the group"),
-  'voice grammar routes "Give me a response back ..." to the Reply Micro-Soul card with note intact'
+    replyIntent.note.includes('José') &&
+    replyIntent.note.includes('café'),
+  'voice grammar routes "Give me a response back ..." to Reply while preserving diacritics'
 )
 
 const extractIntent = parseLassoVoiceCommand('Can you OCR this as JSON?', voicePresets)
@@ -404,6 +420,15 @@ check(
   'voice grammar routes "Automate this: ..." to Box-to-Act (never autoSend)'
 )
 
+const actAsIntent = parseLassoVoiceCommand('Act as a copy editor and tighten this', voicePresets)
+check(actAsIntent?.kind === 'ask', 'voice grammar does not misroute "Act as ..." persona prompts to Box-to-Act')
+
+const actuallyIntent = parseLassoVoiceCommand('actually what is this?', voicePresets)
+check(actuallyIntent?.kind === 'ask', 'voice grammar does not misroute "actually ..." to Box-to-Act')
+
+const copyInSentence = parseLassoVoiceCommand('I need to copy this formula to row 5', voicePresets)
+check(copyInSentence?.kind === 'ask', 'voice grammar does not trigger Copy on long sentences containing "copy"')
+
 const customIntent = parseLassoVoiceCommand('Use Sales Rebuttal: suggest Tuesday at 2pm', voicePresets)
 check(
   customIntent?.kind === 'preset' &&
@@ -412,13 +437,21 @@ check(
   'voice grammar matches custom Micro-Soul card by spoken label prefix'
 )
 
+const cppMatch = parseLassoVoiceCommand('C++ explain this template error', voicePresets)
+check(
+  cppMatch?.kind === 'preset' && cppMatch.presetId === 'custom-cpp' && cppMatch.note === 'explain this template error',
+  'voice grammar matches symbol-ending custom preset labels like "C++"'
+)
+const cppNoFalseMatch = parseLassoVoiceCommand('C++foo what is this?', voicePresets)
+check(cppNoFalseMatch?.kind === 'ask', 'voice grammar rejects symbol-ending preset prefix without a delimiter')
+
 const obfuscatedCopy = parseLassoVoiceCommand('Co\u200bpy\x00 screenshot', voicePresets)
 check(obfuscatedCopy?.kind === 'copy', 'voice grammar normalizes Unicode Cf and Cc control characters')
 
-const askIntent = parseLassoVoiceCommand('What does this error code mean?', voicePresets)
+const jpMathIntent = parseLassoVoiceCommand('Explain 2² = 4 and がんばって', voicePresets)
 check(
-  askIntent?.kind === 'ask' && askIntent.note === 'What does this error code mean?',
-  'voice grammar falls back cleanly to Ask for general questions'
+  jpMathIntent?.kind === 'ask' && jpMathIntent.note === 'Explain 2² = 4 and がんばって',
+  'voice grammar preserves math superscripts and Japanese dakuten in Ask notes'
 )
 
 check(

@@ -21,18 +21,19 @@ export type LassoVoiceIntent =
   | { kind: 'act'; goal: string; label: string }
   | { kind: 'ask'; note: string; label: string }
 
-/** Normalize Unicode (NFKD), drop Cf format / Mn combining / non-whitespace Cc chars. */
+/**
+ * Strip Unicode Cf format chars (soft hyphen, ZW*, bidi, BOM) and non-whitespace Cc control chars
+ * while preserving diacritics, kana dakuten, and math superscripts in user-facing notes/goals.
+ */
 function cleanSpokenText(raw: string): string {
-  const decomposed = String(raw ?? '').normalize('NFKD')
+  const s = String(raw ?? '')
   let out = ''
-  for (const ch of decomposed) {
+  for (const ch of s) {
     const cp = ch.codePointAt(0) ?? 0
-    // Strip non-whitespace C0/C1 control chars (Cc)
     if ((cp < 0x20 || (cp >= 0x7f && cp <= 0x9f)) && ch !== '\t' && ch !== '\n' && ch !== '\r') {
       continue
     }
-    // Strip Unicode combining marks (Mn) and common format chars (Cf: soft hyphen, ZW*, bidi, BOM)
-    if (/\p{Mn}|\p{Cf}/u.test(ch)) {
+    if (/\p{Cf}/u.test(ch)) {
       continue
     }
     out += ch
@@ -50,6 +51,8 @@ function stripLeadIn(text: string): string {
 
 function normalizePhrase(text: string): string {
   return text
+    .normalize('NFKD')
+    .replace(/\p{Mn}|\p{Cf}/gu, '')
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -101,9 +104,10 @@ const REPLY_PREFIX_RE =
 const EXTRACT_PREFIX_RE =
   /^(?:extract(?:\s+(?:the\s+)?text|\s+this)?|ocr(?:\s+this)?|pull\s+(?:the\s+)?text|grab\s+(?:the\s+)?text|read\s+(?:the\s+)?text|copy\s+(?:the\s+)?text|transcribe(?:\s+this)?)(?:\b[\s,.:;-]*|$)/i
 
-/** Leading phrases that map to Box-to-Act (computer use — always autoSend=false). */
+/** Leading phrases that map to Box-to-Act (computer use — always autoSend=false).
+ *  Excludes persona phrasing like "Act as a copy editor" / "Act like a lawyer". */
 const ACT_PREFIX_RE =
-  /^(?:box\s+to\s+act|run\s+on\s+screen|do\s+this\s+on\s+screen|automate(?:\s+this)?|act\s+on\s+this|act)(?:\b[\s,.:;-]*(?:(?:to|and)\b[\s,.:;-]*)?|$)/i
+  /^(?:box\s+to\s+act|run\s+on\s+screen|do\s+this\s+on\s+screen|automate(?:\s+this)?|act\s+on\s+this|act(?!\s+(?:as|like)\b))(?:\b[\s,.:;-]*(?:(?:to|and)\b[\s,.:;-]*)?|$)/i
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -133,8 +137,12 @@ function matchCustomPresetPrefix(
   for (const preset of candidates) {
     const labelClean = cleanSpokenText(preset.label)
     if (labelClean.length < 3) continue
-    // Built-in Reply/Extract have richer phrase matchers below, but exact label prefix still works.
-    const re = new RegExp(`^${escapeRegex(labelClean)}(?:\\b[\\s,.:;-]*(?:(?:card|preset|to|for|with)\\b[\\s,.:;-]*)?|$)`, 'i')
+    // Require a whitespace/punctuation/end boundary after the label so symbol-ending labels
+    // like "C++" or "Fix (JS)" match "C++ explain this" and never false-match "C++foo".
+    const re = new RegExp(
+      `^${escapeRegex(labelClean)}(?=$|[\\s,.:;-])(?:[\\s,.:;-]*(?:(?:card|preset|to|for|with)(?=$|[\\s,.:;-])[\\s,.:;-]*)?)`,
+      'i'
+    )
     for (const candidateText of [stripped, withoutUse]) {
       const m = candidateText.match(re)
       if (m) {

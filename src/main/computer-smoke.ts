@@ -607,6 +607,13 @@ async function main(): Promise<void> {
     })
     check('runningComputerTasks excludes a task already confirmed stopped by stop_ack', runningComputerTasks(acked).length === 0)
 
+    const ackedFalse = reduceComputer(startedOnly, {
+      type: COMPUTER_STOP_ACK,
+      payload: { task_id: scenarios.task.task_id, stopped: false },
+      ts: 999_999
+    })
+    check('runningComputerTasks excludes a task already answered by stop_ack (stopped=false)', runningComputerTasks(ackedFalse).length === 0)
+
     const d1 = detectDoubleEscape(0, 1000)
     check('first Escape arms the double-Esc window without triggering', !d1.triggered && d1.nextLastEscapeMs === 1000)
     const d2 = detectDoubleEscape(d1.nextLastEscapeMs, 1000 + DOUBLE_ESC_WINDOW_MS)
@@ -621,11 +628,17 @@ async function main(): Promise<void> {
     const stopCompSrc = readFileSync(new URL('../../src/renderer/src/components/ComputerEmergencyStop.tsx', import.meta.url), 'utf8')
     check('MainView mounts ComputerEmergencyStop inside GatewayStoreProvider', mainViewSrc.includes('<ComputerEmergencyStop'))
     check('SessionWindow mounts ComputerEmergencyStop inside GatewayStoreProvider', sessionWinSrc.includes('<ComputerEmergencyStop'))
-    check('ComputerEmergencyStop calls b.computer.stopTask on double-Escape', stopCompSrc.includes('detectDoubleEscape(') && stopCompSrc.includes('computer.stopTask('))
+    check(
+      'ComputerEmergencyStop calls computer.stopTask and stops propagation on double-Escape',
+      stopCompSrc.includes('detectDoubleEscape(') &&
+        stopCompSrc.includes('computer?.stopTask') &&
+        stopCompSrc.includes('stopTask(t.taskId)') &&
+        stopCompSrc.includes('e.stopPropagation()')
+    )
   }
 
   // Last, so it covers every section above it.
-  const MIN_CHECKS = 173
+  const MIN_CHECKS = 174
   if (checks < MIN_CHECKS) {
     check(`at least ${MIN_CHECKS} checks ran (got ${checks}) — a section stopped running`, false)
   }

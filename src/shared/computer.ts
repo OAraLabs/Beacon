@@ -712,7 +712,7 @@ export interface RunningComputerTask {
 }
 
 /**
- * Every desktop task currently live (no `ended` frame yet and not already confirmed stopped),
+ * Every desktop task currently live (no `ended` frame yet and not already answered by a `stop_ack`),
  * ordered newest-first. Used by the global double-Escape emergency stop in MainView.
  */
 export function runningComputerTasks(state: ComputerState): RunningComputerTask[] {
@@ -720,7 +720,7 @@ export function runningComputerTasks(state: ComputerState): RunningComputerTask[
   for (const [sessionId, sess] of Object.entries(state.sessions)) {
     for (const task of Object.values(sess.tasks)) {
       if (task.ended !== null) continue
-      if (task.stopAck === true) continue
+      if (task.stopAck !== null) continue
       out.push({
         sessionId,
         taskId: task.taskId,
