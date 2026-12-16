@@ -266,6 +266,8 @@ export const IPC = {
   MODEL_SIGNIN: 'model:signin', // renderer -> main: sign in with OpenRouter in the browser, then check the key; the step's outcome
   MODEL_SIGNIN_CANCEL: 'model:signin:cancel', // renderer -> main: Back from the sign-in: stop waiting, close the listener
   MODEL_CHECK_KEY: 'model:check-key', // renderer -> main: a pasted Anthropic or OpenAI key, checked; the step's outcome
+  MODEL_DETECT_LOCAL: 'model:detect-local', // renderer -> main: ask setup-mode Prometheus for ready local AI apps on this Mac
+  MODEL_SELECT_LOCAL: 'model:select-local', // renderer -> main: lock one previously detected local option for finish
   MODEL_FINISH: 'model:finish', // renderer -> main: save, start, and connect this Mac as the owner; the view when it ends
   MODEL_UPDATE: 'model:update', // main -> renderer: the finish's progress (no key, no credential)
   // Settings → About (@shared/legal-docs): open Beacon's license, the third-party notices or Chromium's
@@ -1449,6 +1451,8 @@ export interface BeaconBridge {
     signIn(): Promise<import('./model-setup').KeyStep>
     cancelSignIn(): Promise<void>
     checkKey(company: 'anthropic' | 'openai' | 'gemini', key: string): Promise<import('./model-setup').KeyStep>
+    detectLocal(): Promise<{ options: import('./model-setup').LocalDetectedOption[] }>
+    selectLocal(choice: { provider: string; baseUrl: string; model: string }): Promise<{ ok: boolean }>
     finish(): Promise<import('./model-setup').ModelSetupView>
     onUpdate(cb: (v: import('./model-setup').ModelSetupView) => void): () => void
   }

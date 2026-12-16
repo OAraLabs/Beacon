@@ -1,17 +1,18 @@
 import { IPC } from '@shared/ipc'
-import { keyStepFrom, pastedKeyLooksRight, type CloudChoice, type KeyStep, type ModelSetupView } from '@shared/model-setup'
+import { keyStepFrom, pastedKeyLooksRight, type CloudChoice, type KeyStep, type LocalDetectedOption, type ModelSetupView } from '@shared/model-setup'
 import type { ModelSetup } from './model-setup'
 import type { OpenRouterSignIn } from './openrouter'
 import { handleFromShell } from './shell-windows'
 
-// O9 IPC (docs/ONBOARDING-v0.4.0-O9.md): the OpenRouter sign-in and its key check, a pasted key and its check, and the finish. The
-// key that a step accepts is held here, in main, for the finish; the page gets only "on" or a card. A pasted key is sent once and
-// never returned; the setup credential never leaves main.
+// O9 IPC (docs/ONBOARDING-v0.4.0-O9.md): the OpenRouter sign-in and its key check, a pasted key and its check, local detection,
+// and the finish. The key or detected local option that a step accepts is held here, in main, for the finish; the page gets only
+// "on" or a card. A pasted key is sent once and never returned; the setup credential never leaves main.
 export function registerModelSetupHandlers(o: { setup: ModelSetup; newSignIn: () => Promise<OpenRouterSignIn>; tradeOwed: () => boolean }): void {
   let signIn: OpenRouterSignIn | null = null
-  let held: { choice: CloudChoice; key: string } | null = null
+  let lastDetected: LocalDetectedOption[] = []
+  let held: { kind: 'cloud'; choice: CloudChoice; key: string } | { kind: 'local'; local: LocalDetectedOption } | null = null
   const accept = (choice: CloudChoice, key: string, step: KeyStep): KeyStep => {
-    held = step.ok ? { choice, key } : null
+    held = step.ok ? { kind: 'cloud', choice, key } : null
     return step
   }
   handleFromShell(IPC.MODEL_SIGNIN, async (): Promise<KeyStep> => {
@@ -44,11 +45,24 @@ export function registerModelSetupHandlers(o: { setup: ModelSetup; newSignIn: ()
     if (typeof key !== 'string' || !pastedKeyLooksRight(company, key)) return { ok: false, card: 'shape', details: 'not shaped like a key' }
     return accept(company, key.trim(), keyStepFrom(await o.setup.check(company, key.trim())))
   })
+  handleFromShell(IPC.MODEL_DETECT_LOCAL, async (): Promise<{ options: LocalDetectedOption[] }> => {
+    const options = await o.setup.detectLocal()
+    lastDetected = options
+    return { options }
+  })
+  handleFromShell(IPC.MODEL_SELECT_LOCAL, async (_e, raw: unknown): Promise<{ ok: boolean }> => {
+    if (typeof raw !== 'object' || raw === null) return { ok: false }
+    const { provider, baseUrl, model } = raw as Record<string, unknown>
+    const match = lastDetected.find((opt) => opt.provider === provider && opt.baseUrl === baseUrl && opt.model === model)
+    if (!match) return { ok: false }
+    held = { kind: 'local', local: match }
+    return { ok: true }
+  })
   handleFromShell(IPC.MODEL_FINISH, async (): Promise<ModelSetupView> => {
-    // No key in hand: a relaunch part-way through the owner trade (A5 reopened at launch). The trade is all that is left.
+    // No choice in hand: a relaunch part-way through the owner trade (A5 reopened at launch). The trade is all that is left.
     if (!held) return o.tradeOwed() ? o.setup.resumeTrade() : { phase: 'failed', step: 'check', failure: { kind: 'not-started', details: 'no checked key to set up with' } }
-    const v = await o.setup.finish(held.choice, held.key)
-    // Done: the key is Prometheus's now (its env file), and Beacon keeps no copy.
+    const v = held.kind === 'local' ? await o.setup.finishLocal(held.local) : await o.setup.finish(held.choice, held.key)
+    // Done: the key (or local config) is Prometheus's now, and Beacon keeps no copy.
     if (v.phase === 'done') held = null
     return v
   })

@@ -5,12 +5,76 @@
 
 /** POST, master token: {provider, api_key} → 200 {result, status?, detail?} (Prometheus #732). */
 export const CHECK_KEY_ROUTE = '/api/setup/check-key'
+export const DETECT_ROUTE = '/api/setup/detect'
 export const CONFIGURE_ROUTE = '/api/setup/configure'
 export const COMPLETE_ROUTE = '/api/setup/complete'
 export type PastedKeyCompany = 'anthropic' | 'openai' | 'gemini'
 export type CloudChoice = 'openrouter' | PastedKeyCompany
 export type KeyCheck = 'ok' | 'bad_key' | 'no_credit' | 'unreachable'
 const RESULTS: readonly string[] = ['ok', 'bad_key', 'no_credit', 'unreachable']
+
+/** One ready local AI app + model reported by Prometheus `GET /api/setup/detect` (`local.found`). */
+export interface LocalDetectedOption {
+  app: string
+  appLabel: string
+  provider: string
+  baseUrl: string
+  model: string
+}
+
+const LOCAL_APP_LABELS: Readonly<Record<string, string>> = {
+  ollama: 'Ollama',
+  lm_studio: 'LM Studio',
+  llama_cpp: 'llama.cpp',
+  vllm: 'vLLM',
+  tensorfold: 'TensorFold',
+  openai_compatible: 'Local AI'
+}
+
+const LOCAL_LOOPBACK_RE = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?(\/.*)?$/i
+
+/** Extract only usable, loopback-hosted local options from Prometheus `GET /api/setup/detect`. */
+export function parseLocalDetect(status: number, body: unknown): LocalDetectedOption[] {
+  if (status !== 200 || typeof body !== 'object' || body === null || Array.isArray(body)) return []
+  const local = (body as { local?: unknown }).local
+  if (typeof local !== 'object' || local === null || Array.isArray(local)) return []
+  const found = (local as { found?: unknown }).found
+  if (!Array.isArray(found)) return []
+  const out: LocalDetectedOption[] = []
+  const seen = new Set<string>()
+  for (const item of found) {
+    if (typeof item !== 'object' || item === null) continue
+    const rec = item as Record<string, unknown>
+    const app = typeof rec.app === 'string' ? rec.app.trim() : ''
+    const provider = typeof rec.provider === 'string' ? rec.provider.trim() : ''
+    const baseUrl = typeof rec.base_url === 'string' ? rec.base_url.trim() : ''
+    if (!provider || !baseUrl || !LOCAL_LOOPBACK_RE.test(baseUrl)) continue
+    const models = Array.isArray(rec.models) ? rec.models : []
+    for (const m of models) {
+      if (typeof m !== 'object' || m === null) continue
+      const mr = m as Record<string, unknown>
+      const id = typeof mr.id === 'string' ? mr.id.trim() : ''
+      if (!id || mr.usable !== true) continue
+      const key = `${provider}|${baseUrl}|${id}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push({
+        app: app || provider,
+        appLabel: LOCAL_APP_LABELS[app] ?? LOCAL_APP_LABELS[provider] ?? 'Local AI',
+        provider,
+        baseUrl,
+        model: id
+      })
+      if (out.length >= 12) return out
+    }
+  }
+  return out
+}
+
+/** The body of POST /api/setup/configure for a detected local AI app on this Mac. */
+export function localConfigureBody(choice: Pick<LocalDetectedOption, 'provider' | 'baseUrl' | 'model'>): Record<string, string> {
+  return { provider: choice.provider, base_url: choice.baseUrl, model: choice.model }
+}
 
 /** The key check's answer. Only a 200 naming exactly one of the four is read as that; anything else (another word, an error
  *  status, a refusal, no body) is "unreachable" with what came back kept for Copy details, and never "ok". `detail` is

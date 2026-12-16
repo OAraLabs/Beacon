@@ -212,7 +212,7 @@ export function Onboarding({ entry, ctx, onLegacy, onFinished, helloTimeoutMs }:
       case 'B-ok':
         return <Connected name={selectedComputer(state)?.name ?? ''} onSayHello={() => send({ type: 'continue' })} />
       case 'A2':
-        return <ThinkHow onContinue={() => send({ type: 'continue' })} onBack={back} />
+        return <ThinkHow onContinue={() => send({ type: 'continue' })} onUseLocal={() => send({ type: 'useLocal' })} onBack={back} />
       case 'A3c-1':
         return (
           <ConnectCloud

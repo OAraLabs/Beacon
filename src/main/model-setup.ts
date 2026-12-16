@@ -3,7 +3,20 @@
 // sent, nor in any saved setting. There is no way to F1 that keeps the master token.
 import { pairThisMac, type ExecFn, type SavedLocal } from './prometheus-install'
 import type { RequestFn } from './pairing/http'
-import { CHECK_KEY_ROUTE, COMPLETE_ROUTE, CONFIGURE_ROUTE, configureBody, readKeyCheck, type CloudChoice, type KeyCheck, type ModelSetupView } from '@shared/model-setup'
+import {
+  CHECK_KEY_ROUTE,
+  COMPLETE_ROUTE,
+  CONFIGURE_ROUTE,
+  DETECT_ROUTE,
+  configureBody,
+  localConfigureBody,
+  parseLocalDetect,
+  readKeyCheck,
+  type CloudChoice,
+  type KeyCheck,
+  type LocalDetectedOption,
+  type ModelSetupView
+} from '@shared/model-setup'
 import { daemonStateFrom } from '@shared/prometheus-app'
 
 export type { ModelSetupView }
@@ -55,11 +68,30 @@ export class ModelSetup {
     return verdict
   }
 
+  /** Probe ready local AI apps (Ollama, LM Studio, llama.cpp) via setup-mode Prometheus on this Mac. */
+  async detectLocal(): Promise<LocalDetectedOption[]> {
+    const master = this.deps.masterToken()
+    if (!master) return []
+    const res = await this.deps.request({
+      method: 'GET',
+      url: `http://127.0.0.1:${this.deps.port}${DETECT_ROUTE}`,
+      headers: { authorization: `Bearer ${master}` },
+      timeoutMs: 6_000
+    })
+    return typeof res === 'object' ? parseLocalDetect(res.status, res.json) : []
+  }
+
   /** Check the key (unless check just accepted it), configure, complete, and end with the owner credential. A daemon that is
    *  configured already (Try again after the trade failed) has only the trade left: configure and complete are not sent again. One
    *  at a time: a second call waits on the first. */
   finish(choice: CloudChoice, key: string): Promise<ModelSetupView> {
     this.running ??= this.run(choice, key).finally(() => (this.running = null))
+    return this.running
+  }
+
+  /** Configure with a detected local AI app on this Mac, complete, and trade for the owner credential. */
+  finishLocal(local: LocalDetectedOption): Promise<ModelSetupView> {
+    this.running ??= this.runLocal(local).finally(() => (this.running = null))
     return this.running
   }
 
@@ -114,6 +146,25 @@ export class ModelSetup {
     this.show({ phase: 'running', step: 'save' })
     const conf = await this.deps.request({ method: 'POST', url: `${base}${CONFIGURE_ROUTE}`, headers: auth, body: JSON.stringify(configureBody(choice, key)), timeoutMs: 30_000 })
     if (typeof conf !== 'object' || conf.status !== 200 || (conf.json as { configured?: unknown } | null)?.configured !== true) return this.fail('save', 'not-started', `configure: ${typeof conf === 'object' ? `HTTP ${conf.status} ${errorOf(conf.json)}` : conf}`)
+
+    this.show({ phase: 'running', step: 'start' })
+    const done = await this.deps.request({ method: 'POST', url: `${base}${COMPLETE_ROUTE}`, headers: auth, body: '{}', timeoutMs: 30_000 })
+    if (typeof done !== 'object' || done.status !== 200) return this.fail('start', 'not-started', `complete: ${typeof done === 'object' ? `HTTP ${done.status} ${errorOf(done.json)}` : done}`)
+    return this.trade(master)
+  }
+
+  private async runLocal(local: LocalDetectedOption): Promise<ModelSetupView> {
+    const master = this.deps.masterToken()
+    if (!master) return this.fail('save', 'not-started', 'Beacon holds no setup credential for this Prometheus')
+    if ((await this.daemonState(master)) === 'configured') return this.trade(master)
+    const base = `http://127.0.0.1:${this.deps.port}`
+    const auth = { authorization: `Bearer ${master}` }
+
+    this.show({ phase: 'running', step: 'save' })
+    const conf = await this.deps.request({ method: 'POST', url: `${base}${CONFIGURE_ROUTE}`, headers: auth, body: JSON.stringify(localConfigureBody(local)), timeoutMs: 30_000 })
+    if (typeof conf !== 'object' || conf.status !== 200 || (conf.json as { configured?: unknown } | null)?.configured !== true) {
+      return this.fail('save', 'not-started', `configure: ${typeof conf === 'object' ? `HTTP ${conf.status} ${errorOf(conf.json)}` : conf}`)
+    }
 
     this.show({ phase: 'running', step: 'start' })
     const done = await this.deps.request({ method: 'POST', url: `${base}${COMPLETE_ROUTE}`, headers: auth, body: '{}', timeoutMs: 30_000 })

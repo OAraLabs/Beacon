@@ -164,7 +164,15 @@ export const COPY = {
       title: 'How should your assistant think?',
       choicesLabel: 'How your assistant thinks',
       cloud: { title: 'With a cloud AI', detail: 'Ready in about a minute and usually smarter. Your messages go to the company you pick, and they charge for use.' },
-      private: { title: 'Privately on this Mac', detail: 'Coming soon.' },
+      private: {
+        title: 'Privately on this Mac',
+        detail: 'Coming soon.',
+        detectedTag: 'Detected',
+        checking: 'Checking for local AI apps on this Mac…',
+        detailFound: 'Use {app} already running on this Mac — free and completely private.',
+        noneFound: 'No ready local AI app was found on this Mac yet. Start Ollama or LM Studio to use one here, or pick a cloud AI above.',
+        pickLabel: 'Choose which local setup to use'
+      },
       memory: 'This Mac has {memory} of memory.'
     },
     a3c1: {
