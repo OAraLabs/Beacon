@@ -80,7 +80,7 @@ export interface OnboardingState {
    *  row with an empty list. */
   typed: boolean
   /** A3c-2: whose key is being pasted. */
-  company: 'anthropic' | 'openai' | null
+  company: 'anthropic' | 'openai' | 'gemini' | null
 }
 
 /** Which search the renderer should be running on a screen: the quiet one (this Mac only) while Welcome and
@@ -119,7 +119,7 @@ export type OnboardingEvent =
   | { type: 'connected' } // a dev build's skip to the first message (CONNECTS_FROM)
   | { type: 'helloDone' } // F1 got its first reply: nothing to go back to
   // O9 (docs/ONBOARDING-v0.4.0-O9.md §3). A2's Continue is a cloud AI, the only choice in O9 (`continue`, above).
-  | { type: 'otherKey'; company: 'anthropic' | 'openai' } // A3c-1 → paste a key from that company (A3c-2)
+  | { type: 'otherKey'; company: 'anthropic' | 'openai' | 'gemini' } // A3c-1 → paste a key from that company (A3c-2)
   | { type: 'signedIn' } // A3c-or: signed in with OpenRouter and the key checked → finishing (A5)
   | { type: 'keyAccepted' } // A3c-2: the pasted key checked → finishing (A5)
   | { type: 'setUp' } // A5: configured, started, and this Mac is its owner → F1

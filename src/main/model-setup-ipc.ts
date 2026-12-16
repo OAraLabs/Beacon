@@ -40,7 +40,7 @@ export function registerModelSetupHandlers(o: { setup: ModelSetup; newSignIn: ()
     signIn = null
   })
   handleFromShell(IPC.MODEL_CHECK_KEY, async (_e, company: unknown, key: unknown): Promise<KeyStep> => {
-    if (company !== 'anthropic' && company !== 'openai') return { ok: false, card: 'shape', details: 'not a company Beacon knows' }
+    if (company !== 'anthropic' && company !== 'openai' && company !== 'gemini') return { ok: false, card: 'shape', details: 'not a company Beacon knows' }
     if (typeof key !== 'string' || !pastedKeyLooksRight(company, key)) return { ok: false, card: 'shape', details: 'not shaped like a key' }
     return accept(company, key.trim(), keyStepFrom(await o.setup.check(company, key.trim())))
   })

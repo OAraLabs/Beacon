@@ -24,7 +24,7 @@ function assert(cond: boolean, label: string, detail?: string): void {
   console.log(`[setup-links-smoke] ${cond ? 'PASS' : 'FAIL'}  ${label}${!cond && detail ? `  — ${detail}` : ''}`)
   if (!cond) failures++
 }
-const FIXED = 21 // 14 + one per SETUP_LINKS entry added since (website, macUpdate: v0.4.0; O9: anthropicKeys, anthropicBilling, openaiKeys, openaiBilling, openrouterCredits)
+const FIXED = 23 // 14 + one per SETUP_LINKS entry added since (website, macUpdate: v0.4.0; O9: anthropicKeys, anthropicBilling, openaiKeys, openaiBilling, openrouterCredits, geminiKeys, geminiBilling)
 
 /** Every `<a …>` opening tag in a source text, with what it links and whether it opens outside. */
 function anchors(text: string): { tag: string; key: string | null; external: boolean }[] {

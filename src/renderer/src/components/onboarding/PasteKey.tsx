@@ -1,35 +1,55 @@
 import { useState } from 'react'
-import { keyPrefix, type KeyStep } from '@shared/model-setup'
+import { keyPrefix, type KeyStep, type PastedKeyCompany } from '@shared/model-setup'
 import { COPY, fill } from '@shared/onboarding-strings'
 import { SETUP_LINKS } from '@shared/setup-links'
 
 interface Props {
-  company: 'anthropic' | 'openai'
+  company: PastedKeyCompany
   /** Prometheus accepted the key: on to finishing. */
   onAccepted: () => void
   onBack: () => void
 }
 
-const NAME = { anthropic: 'Anthropic', openai: 'OpenAI' } as const
+const NAME: Record<PastedKeyCompany, string> = { anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Google' }
 
 /** The company's key page, and its billing page: each written out, so every setup link is a SETUP_LINKS entry (smoke:setup-links). */
-function KeysLink({ company, label }: { company: 'anthropic' | 'openai'; label: string }): React.JSX.Element {
-  return company === 'anthropic' ? (
-    <a className="wiz-link" href={SETUP_LINKS.anthropicKeys} target="_blank" rel="noreferrer">
-      {label} ↗
-    </a>
-  ) : (
+function KeysLink({ company, label }: { company: PastedKeyCompany; label: string }): React.JSX.Element {
+  if (company === 'anthropic') {
+    return (
+      <a className="wiz-link" href={SETUP_LINKS.anthropicKeys} target="_blank" rel="noreferrer">
+        {label} ↗
+      </a>
+    )
+  }
+  if (company === 'gemini') {
+    return (
+      <a className="wiz-link" href={SETUP_LINKS.geminiKeys} target="_blank" rel="noreferrer">
+        {label} ↗
+      </a>
+    )
+  }
+  return (
     <a className="wiz-link" href={SETUP_LINKS.openaiKeys} target="_blank" rel="noreferrer">
       {label} ↗
     </a>
   )
 }
-function BillingLink({ company, label }: { company: 'anthropic' | 'openai'; label: string }): React.JSX.Element {
-  return company === 'anthropic' ? (
-    <a className="wiz-link" href={SETUP_LINKS.anthropicBilling} target="_blank" rel="noreferrer">
-      {label} ↗
-    </a>
-  ) : (
+function BillingLink({ company, label }: { company: PastedKeyCompany; label: string }): React.JSX.Element {
+  if (company === 'anthropic') {
+    return (
+      <a className="wiz-link" href={SETUP_LINKS.anthropicBilling} target="_blank" rel="noreferrer">
+        {label} ↗
+      </a>
+    )
+  }
+  if (company === 'gemini') {
+    return (
+      <a className="wiz-link" href={SETUP_LINKS.geminiBilling} target="_blank" rel="noreferrer">
+        {label} ↗
+      </a>
+    )
+  }
+  return (
     <a className="wiz-link" href={SETUP_LINKS.openaiBilling} target="_blank" rel="noreferrer">
       {label} ↗
     </a>
@@ -126,7 +146,7 @@ export function PasteKey({ company, onAccepted, onBack }: Props): React.JSX.Elem
           </button>
         </span>
       </label>
-      <p className="setup-sub onb-quiet">{fill(t.finePrint, v)}</p>
+      <p className="setup-sub onb-quiet">{fill(company === 'gemini' ? t.finePrintFree : t.finePrint, v)}</p>
       <div className="onb-nav">
         <button className="setup-test" onClick={onBack}>
           {COPY.main.common.back}

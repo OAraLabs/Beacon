@@ -172,6 +172,11 @@ export const COPY = {
       openrouter: { title: 'Sign in with OpenRouter', detail: 'One account that gives your assistant Claude, ChatGPT, Gemini and more. No key to copy.' },
       credit: 'OpenRouter needs a few dollars of credit before your assistant can answer: $5 is the smallest amount, plus a small card fee.',
       addCredit: 'Add credit on OpenRouter',
+      geminiFree: {
+        title: 'Start free with Google (Gemini)',
+        tag: 'Free · no card',
+        detail: 'Get a free key from Google AI Studio with no credit card — great for trying Prometheus out.'
+      },
       otherOptions: 'Other options',
       anthropic: 'Use a key from Anthropic (Claude)',
       openai: 'Use a key from OpenAI (ChatGPT)'
@@ -196,6 +201,7 @@ export const COPY = {
       hide: 'Hide',
       // A good key is not proof of credit (Prometheus #732): say so before the first message finds out.
       finePrint: '{company} charges you for use, so your account needs credit or a payment method before your assistant can answer. Your key stays on this Mac.',
+      finePrintFree: '{company} offers a free option with no credit card so you can try Prometheus right away. Free usage has tighter limits and {company} may use it to improve its service; switch to a paid account for private work. Your key stays on this Mac.',
       check: 'Check key',
       checking: 'Checking…',
       shape: { title: "That doesn't look like a key from {company}", body: '{company} keys start with "{prefix}". Copy the whole key and paste it again.', pasteAgain: 'Paste again' },

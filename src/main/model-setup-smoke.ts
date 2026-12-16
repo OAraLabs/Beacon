@@ -35,7 +35,7 @@ function assert(cond: boolean, label: string, detail?: string): void {
   console.log(`[model-setup-smoke] ${cond ? 'PASS' : 'FAIL'}  ${label}${!cond && detail ? `  — ${detail}` : ''}`)
   if (!cond) failures++
 }
-const EXPECTED = 32
+const EXPECTED = 33
 process.on('exit', () => {
   if (checks !== EXPECTED) {
     console.error(`[model-setup-smoke] FAIL — ran ${checks} checks, expected exactly ${EXPECTED}`)
@@ -63,6 +63,7 @@ assert(JSON.stringify(configureBody('openrouter', 'sk-or-v1-x')) === JSON.string
 const conf = wire.configure_openrouter.json
 assert(wire.configure_openrouter.status === 200 && conf.configured === true && conf.provider === 'openrouter' && conf.model === 'anthropic/claude-sonnet-5' && conf.api_key_saved === true && !wire.key_in_config_yaml && wire.key_kept_in.length === 1 && /\/\.config\/prometheus\/env$/.test(wire.key_kept_in[0]), 'recorded (#732): configure {provider: openrouter, api_key} with no model is configured on anthropic/claude-sonnet-5, a paid one; the key is kept in Prometheus\'s env file only, never its config', JSON.stringify({ conf, kept: wire.key_kept_in }))
 assert(pastedKeyLooksRight('anthropic', '  sk-ant-api03-abc  ') && !pastedKeyLooksRight('anthropic', 'sk-proj-abc') && pastedKeyLooksRight('openai', 'sk-proj-abc') && !pastedKeyLooksRight('openai', 'sk-ant-api03-abc') && !pastedKeyLooksRight('openai', '') && !pastedKeyLooksRight('anthropic', 'sk-ant-'), 'keys: an Anthropic key starts sk-ant-, an OpenAI one sk- (and is not an Anthropic one); spaces around a paste are forgiven; a prefix alone is not a key')
+assert(pastedKeyLooksRight('gemini', '  AIzaSyDemoKey12345  ') && !pastedKeyLooksRight('gemini', 'sk-proj-abc') && !pastedKeyLooksRight('gemini', 'AIza') && JSON.stringify(configureBody('gemini', 'AIzaSyDemoKey12345')) === JSON.stringify({ provider: 'gemini', api_key: 'AIzaSyDemoKey12345' }), 'keys: a Google Gemini key starts AIza (not just the prefix) and configure sends {provider: gemini, api_key}')
 // Two facts from Prometheus #732 the copy must carry: a good Anthropic or OpenAI key is "ok" even on an account with no credit (only
 // OpenRouter is checked for credit), and a busy (rate-limited) company reads "unreachable", the same as no connection.
 assert(

@@ -473,7 +473,7 @@ const api: BeaconBridge = {
   model: {
     signIn: () => ipcRenderer.invoke(IPC.MODEL_SIGNIN),
     cancelSignIn: () => ipcRenderer.invoke(IPC.MODEL_SIGNIN_CANCEL),
-    checkKey: (company: 'anthropic' | 'openai', key: string) => ipcRenderer.invoke(IPC.MODEL_CHECK_KEY, company, key),
+    checkKey: (company: 'anthropic' | 'openai' | 'gemini', key: string) => ipcRenderer.invoke(IPC.MODEL_CHECK_KEY, company, key),
     finish: () => ipcRenderer.invoke(IPC.MODEL_FINISH),
     onUpdate: (cb) => {
       const listener = (_e: Electron.IpcRendererEvent, v: import('@shared/model-setup').ModelSetupView): void => cb(v)

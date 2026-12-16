@@ -21,6 +21,9 @@ export const SETUP_LINKS = {
   anthropicBilling: 'https://console.anthropic.com/settings/billing',
   openaiKeys: 'https://platform.openai.com/api-keys',
   openaiBilling: 'https://platform.openai.com/settings/organization/billing/overview',
+  /** Google AI Studio: free no-card Gemini keys and usage/billing page. */
+  geminiKeys: 'https://aistudio.google.com/apikey',
+  geminiBilling: 'https://aistudio.google.com/usage',
   /** Where an OpenRouter account buys credit (O9). */
   openrouterCredits: 'https://openrouter.ai/settings/credits',
   /** Where a Discord application and its bot are created. */
