@@ -6,6 +6,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  EMBED_IFRAME_SANDBOX,
+  INTEGRATION_EMBED_SCHEME,
   IntegrationEntry,
   SUPPORTED_CONTRACT_VERSION,
   VIEW_TYPES,
@@ -13,13 +15,17 @@ import {
   asControls,
   asEvents,
   asVitals,
+  buildEmbedSrc,
   classifyHealth,
+  isAllowedEmbedUpstream,
   isAllowedIntegrationPath,
   isAuthFailure,
   isSupportedViewType,
+  parseIntegrationEmbedUrl,
   parseManifest,
   sanitizeIntegrations
 } from '../shared/integrations'
+import { createIntegrationEmbedHandler } from './integrations-embed-protocol'
 import { NAV_VIEWS, NAV_TREE, flattenNavTree } from '../shared/views'
 
 let checks = 0
@@ -33,7 +39,7 @@ function assert(cond: boolean, label: string): void {
   }
 }
 
-function main(): void {
+async function main(): Promise<void> {
   // Refuse to vacuously pass if the shared module lost its exports.
   if (!sanitizeIntegrations || !parseManifest || !isAllowedIntegrationPath || !VIEW_TYPES.length) {
     console.error('[integrations-smoke] shared/integrations exports missing — refusing to vacuously pass')
@@ -113,7 +119,288 @@ function main(): void {
   const shared = readFileSync(join(__dirname, '../../src/shared/integrations.ts'), 'utf8')
   assert(!/jarvis|oara/i.test(shared), 'G1 shared/integrations.ts is integration-agnostic')
 
-  const EXPECTED = 6 + 4 + (2 + VIEW_TYPES.length + 2) + 4 + 5 + 2 + 1 + 9 // F: 3->2 (count pin moved to nav-smoke); +9: manifest capabilities (B6)
+  // ── H. embed view & beacon-integration:// proxy (E1–E4 from handoff spec) ─
+  // E1: embed view type is supported
+  assert(isSupportedViewType('embed') === true, 'E1 isSupportedViewType("embed") === true')
+
+  // E2: parseManifest accepts valid embed view and rejects bad/missing endpoints
+  const goodEmbed = parseManifest({
+    contract_version: 1,
+    integration: { id: 'studio', name: 'Workspace' },
+    health_endpoint: '/health',
+    views: [{ type: 'embed', title: 'Workspace', endpoint: '/ui', embed: { chromeless: true, min_height_px: 720 } }]
+  })
+  assert(
+    goodEmbed.problem === null &&
+      goodEmbed.manifest?.views[0].type === 'embed' &&
+      goodEmbed.manifest?.views[0].embed?.chromeless === true &&
+      goodEmbed.manifest?.views[0].embed?.min_height_px === 720,
+    'E2a parseManifest accepts valid embed view with embed hints'
+  )
+  const badEmbedAbs = parseManifest({
+    contract_version: 1,
+    integration: { id: 'studio', name: 'Workspace' },
+    views: [{ type: 'embed', title: 'Workspace', endpoint: 'https://evil.test' }]
+  })
+  const badEmbedTrav = parseManifest({
+    contract_version: 1,
+    integration: { id: 'studio', name: 'Workspace' },
+    views: [{ type: 'embed', title: 'Workspace', endpoint: '/../secret' }]
+  })
+  const badEmbedEnc = parseManifest({
+    contract_version: 1,
+    integration: { id: 'studio', name: 'Workspace' },
+    views: [{ type: 'embed', title: 'Workspace', endpoint: '/%2e%2e/secret' }]
+  })
+  const badEmbedMissing = parseManifest({
+    contract_version: 1,
+    integration: { id: 'studio', name: 'Workspace' },
+    views: [{ type: 'embed', title: 'Workspace' }]
+  })
+  assert(
+    badEmbedAbs.problem?.kind === 'shape' &&
+      badEmbedTrav.problem?.kind === 'shape' &&
+      badEmbedEnc.problem?.kind === 'shape' &&
+      badEmbedMissing.problem?.kind === 'shape',
+    'E2b parseManifest rejects embed views with absolute, traversal, encoded-traversal, or missing endpoints'
+  )
+  assert(
+    buildEmbedSrc('studio', { endpoint: '/ui', embed: { chromeless: true } }) === `${INTEGRATION_EMBED_SCHEME}://studio/ui?embedded=1` &&
+      buildEmbedSrc('studio', { endpoint: '/ui?tab=1', embed: { chromeless: true } }) === `${INTEGRATION_EMBED_SCHEME}://studio/ui?tab=1&embedded=1` &&
+      buildEmbedSrc('studio', { endpoint: '/ui', embed: { chromeless: false } }) === `${INTEGRATION_EMBED_SCHEME}://studio/ui` &&
+      buildEmbedSrc('studio', { endpoint: 'https://evil.test' }) === null,
+    'E2c buildEmbedSrc formats chromeless query cleanly and rejects illegal endpoints'
+  )
+  assert(
+    isAllowedEmbedUpstream('http://127.0.0.1:8125') &&
+      isAllowedEmbedUpstream('http://localhost:8125') &&
+      isAllowedEmbedUpstream('http://[::1]:8125') &&
+      !isAllowedEmbedUpstream('http://192.168.1.50:8125') &&
+      !isAllowedEmbedUpstream('http://192.168.1.50:8125', true) &&
+      isAllowedEmbedUpstream('https://studio.example.com', true) &&
+      !isAllowedEmbedUpstream('https://studio.example.com', false) &&
+      !isAllowedEmbedUpstream('http://127.0.0.1:8125?x=1') &&
+      !isAllowedEmbedUpstream('http://127.0.0.1:8125#frag'),
+    'E2d isAllowedEmbedUpstream allows loopback by default, rejects query/hash, and requires explicit opt-in + https for remote'
+  )
+
+  // E3: real beacon-integration:// main-process proxy handler
+  {
+    const SECRET_TOKEN = 'tok-embed-secret-9999'
+    const entries: IntegrationEntry[] = [
+      { id: 'studio', name: 'Studio', baseUrl: 'http://127.0.0.1:8125', authRef: 'stored', enabled: true },
+      { id: 'off', name: 'Disabled', baseUrl: 'http://127.0.0.1:8126', authRef: 'none', enabled: false },
+      { id: 'lan', name: 'PlainLAN', baseUrl: 'http://192.168.1.50:8127', authRef: 'none', enabled: true },
+      { id: 'prefixed', name: 'Prefixed', baseUrl: 'http://127.0.0.1:8128/plugin', authRef: 'none', enabled: true }
+    ]
+    const seenCalls: Array<{ url: string; init?: RequestInit }> = []
+    const stubFetch = (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      seenCalls.push({ url, init })
+      if (url.endsWith('/redirect-evil')) {
+        return new Response(null, { status: 302, headers: { Location: 'https://evil.example/steal' } })
+      }
+      if (url.endsWith('/redirect-local')) {
+        return new Response(null, { status: 302, headers: { Location: '/ui/ready?embedded=1' } })
+      }
+      if (url.endsWith('/plugin/redirect-sub')) {
+        return new Response(null, { status: 302, headers: { Location: '/plugin/ui' } })
+      }
+      if (url.endsWith('/plugin/redirect-escape')) {
+        return new Response(null, { status: 302, headers: { Location: '/other/secret' } })
+      }
+      if (url.endsWith('/deny-frame')) {
+        return new Response('nope', {
+          status: 200,
+          headers: { 'Content-Security-Policy': "frame-ancestors 'none'" }
+        })
+      }
+      if (url.endsWith('/empty-204')) {
+        return new Response(null, { status: 204 })
+      }
+      return new Response('<html>ok</html>', {
+        status: 206,
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Encoding': 'gzip',
+          'Content-Length': '999',
+          Refresh: '0; url=https://evil.example/',
+          'Set-Cookie': 'sid=leaked; HttpOnly',
+          'Access-Control-Allow-Origin': '*',
+          'Content-Security-Policy': "frame-ancestors 'self' beacon-integration: app: http://127.0.0.1:*, script-src 'self'"
+        }
+      })
+    }) as typeof fetch
+
+    const handler = createIntegrationEmbedHandler({
+      getManager: () => ({
+        entry: (id: string) => entries.find((e) => e.id.toLowerCase() === id.toLowerCase()) ?? null
+      }),
+      tokenFor: (e) => (e.authRef === 'stored' ? SECRET_TOKEN : null),
+      fetchImpl: stubFetch
+    })
+
+    const rUnknown = await handler(new Request('beacon-integration://unknown/ui'))
+    const rDisabled = await handler(new Request('beacon-integration://off/ui'))
+    // Pass raw un-normalized request object (Node's Request constructor collapses %2e%2e before handler runs).
+    const rBadPath = await handler({
+      url: 'beacon-integration://studio/%2e%2e/secret',
+      method: 'GET',
+      headers: new Headers(),
+      body: null
+    } as unknown as Request)
+    const rQuadEnc = await handler({
+      url: 'beacon-integration://studio/%2525252e%2525252e/secret',
+      method: 'GET',
+      headers: new Headers(),
+      body: null
+    } as unknown as Request)
+    const rLan = await handler(new Request('beacon-integration://lan/ui'))
+    const rCrossPlugin = await handler(
+      new Request('beacon-integration://studio/api/projects', {
+        headers: { Origin: 'beacon-integration://other-plugin' }
+      })
+    )
+    const rNullOrigin = await handler(
+      new Request('beacon-integration://studio/api/projects', {
+        method: 'POST',
+        headers: { Origin: 'null' }
+      })
+    )
+    const rPostNoOrigin = await handler(
+      new Request('beacon-integration://studio/api/projects', { method: 'POST' })
+    )
+    const rCrossFetchMeta = await handler(
+      new Request('beacon-integration://studio/api/projects', {
+        headers: { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'no-cors', 'Sec-Fetch-Dest': 'script' }
+      })
+    )
+    const rCrossReferer = await handler(
+      new Request('beacon-integration://studio/api/projects', {
+        headers: { Referer: 'beacon-integration://other-plugin/ui' }
+      })
+    )
+    assert(
+      rUnknown.status === 404 &&
+        rDisabled.status === 404 &&
+        rBadPath.status === 403 &&
+        rQuadEnc.status === 403 &&
+        rLan.status === 403 &&
+        rCrossPlugin.status === 403 &&
+        rNullOrigin.status === 403 &&
+        rPostNoOrigin.status === 403 &&
+        rCrossFetchMeta.status === 403 &&
+        rCrossReferer.status === 403,
+      'E3a proxy refuses unknown, disabled, encoded/multi-encoded traversal, plain LAN, Origin:null, Origin-less POST, cross-site subresource, and cross-plugin Origin/Referer'
+    )
+    assert(seenCalls.length === 0, 'E3b refused requests never touch upstream fetch')
+
+    const rOk = await handler(
+      new Request('beacon-integration://studio/ui?embedded=1', {
+        headers: {
+          Cookie: 'session=attacker',
+          Authorization: 'Bearer wrong',
+          Origin: 'beacon-integration://studio',
+          Referer: 'beacon-integration://studio/ui',
+          'Sec-Fetch-Site': 'same-origin',
+          Range: 'bytes=0-1023'
+        }
+      })
+    )
+    const rInitialIframe = await handler(
+      new Request('beacon-integration://studio/ui?embedded=1', {
+        headers: {
+          'Sec-Fetch-Site': 'cross-site',
+          'Sec-Fetch-Mode': 'navigate',
+          'Sec-Fetch-Dest': 'iframe'
+        }
+      })
+    )
+    const rSameOriginPost = await handler(
+      new Request('beacon-integration://studio/api/render', {
+        method: 'POST',
+        headers: { Origin: 'beacon-integration://studio', 'Sec-Fetch-Site': 'same-origin' }
+      })
+    )
+    const sentHeaders = new Headers(seenCalls[0]?.init?.headers)
+    assert(
+      rOk.status === 206 &&
+        rInitialIframe.status === 206 &&
+        rSameOriginPost.status === 206 &&
+        seenCalls[0]?.url === 'http://127.0.0.1:8125/ui?embedded=1' &&
+        seenCalls[0]?.init?.redirect === 'manual' &&
+        sentHeaders.get('cookie') === null &&
+        sentHeaders.get('origin') === null &&
+        sentHeaders.get('referer') === null &&
+        sentHeaders.get('authorization') === `Bearer ${SECRET_TOKEN}` &&
+        sentHeaders.get('range') === 'bytes=0-1023',
+      'E3c proxy allows same-origin requests + initial iframe nav, strips Cookie/Origin/Referer/incoming Auth, injects stored Bearer token, preserves Range, and sets redirect: manual'
+    )
+    const cspOut = rOk.headers.get('content-security-policy') ?? ''
+    assert(
+      rOk.headers.get('set-cookie') === null &&
+        rOk.headers.get('refresh') === null &&
+        rOk.headers.get('content-encoding') === null &&
+        rOk.headers.get('content-length') === null &&
+        rOk.headers.get('access-control-allow-origin') === null &&
+        rOk.headers.get('x-content-type-options') === 'nosniff' &&
+        rOk.headers.get('referrer-policy') === 'no-referrer' &&
+        cspOut === "frame-ancestors 'self' beacon-integration://studio app: http://127.0.0.1:* file:, script-src 'self'",
+      'E3d proxy strips Set-Cookie/Refresh/Encoding/CORS, enforces nosniff + no-referrer, and narrows frame-ancestors per-policy without mutating sibling policies'
+    )
+
+    const rEvilRedir = await handler(new Request('beacon-integration://studio/redirect-evil'))
+    const rLocalRedir = await handler(new Request('beacon-integration://studio/redirect-local'))
+    const rPrefixedRedir = await handler(new Request('beacon-integration://prefixed/redirect-sub'))
+    const rPrefixedEscape = await handler(new Request('beacon-integration://prefixed/redirect-escape'))
+    const rDenyFrame = await handler(new Request('beacon-integration://studio/deny-frame'))
+    const rEmpty204 = await handler(new Request('beacon-integration://studio/empty-204'))
+    assert(
+      rEvilRedir.status === 502 &&
+        rLocalRedir.status === 302 &&
+        rLocalRedir.headers.get('location') === 'beacon-integration://studio/ui/ready?embedded=1' &&
+        rPrefixedRedir.status === 302 &&
+        rPrefixedRedir.headers.get('location') === 'beacon-integration://prefixed/ui' &&
+        rPrefixedEscape.status === 502 &&
+        rDenyFrame.headers.get('content-security-policy') === "frame-ancestors 'none'" &&
+        rEmpty204.status === 204,
+      'E3e cross-origin & base-path-escaping 3xx redirects are refused (502), same-origin/prefixed redirects rewrite cleanly, frame-ancestors none is preserved, and 204 null body succeeds'
+    )
+    assert(
+      parseIntegrationEmbedUrl('beacon-integration://user:pass@studio/ui') === null &&
+        parseIntegrationEmbedUrl('beacon-integration://@studio/ui') === null &&
+        parseIntegrationEmbedUrl('beacon-integration://studio:9999/ui') === null &&
+        parseIntegrationEmbedUrl('beacon-integration://studio:/ui') === null &&
+        sanitizeIntegrations([
+          { id: 'Studio', baseUrl: 'http://127.0.0.1:8125' },
+          { id: 'studio', baseUrl: 'http://127.0.0.1:8126' }
+        ]).length === 1,
+      'E3f parseIntegrationEmbedUrl rejects userinfo/ports (incl. empty @/:) and sanitizeIntegrations dedupes case-insensitively'
+    )
+  }
+
+  // E4: EmbedView iframe sandbox & CSP wiring
+  {
+    const panelSrc = readFileSync(join(__dirname, '../../src/renderer/src/components/IntegrationsPanel.tsx'), 'utf8')
+    const mainSrc = readFileSync(join(__dirname, '../../src/main/index.ts'), 'utf8')
+    assert(
+      !EMBED_IFRAME_SANDBOX.includes('allow-top-navigation') &&
+        !EMBED_IFRAME_SANDBOX.includes('allow-popups') &&
+        !EMBED_IFRAME_SANDBOX.includes('allow-popups-to-escape-sandbox') &&
+        panelSrc.includes('sandbox={EMBED_IFRAME_SANDBOX}') &&
+        panelSrc.includes('referrerPolicy="no-referrer"') &&
+        panelSrc.includes("postMessage({ type: 'beacon:theme', tokens }, targetOrigin)") &&
+        !/postMessage\([^)]*,\s*['"]\*['"]\)/.test(panelSrc),
+      'E4a EmbedView iframe enforces strict sandbox (no top-navigation/popups), no-referrer, and scoped beacon:theme targetOrigin'
+    )
+    assert(
+      mainSrc.includes('frame-src beacon-artifact: beacon-integration: blob:') &&
+        mainSrc.includes('registerIntegrationEmbedProtocol('),
+      'E4b main shell CSP admits beacon-integration: in frame-src and registers the protocol handler'
+    )
+  }
+
+  const EXPECTED = 6 + 4 + (2 + VIEW_TYPES.length + 2) + 4 + 5 + 2 + 1 + 9 + 13 // +13: embed contract + proxy + sandbox (E1-E4)
   // NB: the argument evaluates BEFORE assert() increments — compare to EXPECTED, not EXPECTED+1.
   // ── manifest capabilities (B6 Config surfacing) ───────────────────────────
   // Optional and additive: an integration that predates the field must keep its
@@ -161,9 +448,7 @@ function main(): void {
   process.exit(failures === 0 ? 0 : 1)
 }
 
-try {
-  main()
-} catch (err) {
+void main().catch((err) => {
   console.error('[integrations-smoke] CRASH', err)
   process.exit(1)
-}
+})

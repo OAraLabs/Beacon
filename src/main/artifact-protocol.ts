@@ -7,6 +7,7 @@ import {
   imageMimeFromBytes,
   parseArtifactRenderUrl
 } from '@shared/artifacts'
+import { INTEGRATION_EMBED_SCHEME_SPEC } from './integrations-embed-protocol'
 import { buildArtifactHtmlCsp, injectArtifactRuntime } from '@shared/artifact-runtime'
 
 // beacon-artifact:// — the surface that renders an agent-built page or SVG in chat.
@@ -30,10 +31,12 @@ interface ArtifactSource {
   fetchMedia(sourcePath: string): Promise<{ bytes: Buffer; contentType: string }>
 }
 
-/** Must run BEFORE app.whenReady() — Chromium refuses privileged-scheme registration after it. */
+/** Must run BEFORE app.whenReady() — Chromium refuses privileged-scheme registration after it,
+ *  and Electron expects a single registerSchemesAsPrivileged call covering every privileged scheme. */
 export function registerArtifactRenderScheme(): void {
   protocol.registerSchemesAsPrivileged([
-    { scheme: ARTIFACT_RENDER_SCHEME, privileges: { standard: true, secure: true } }
+    { scheme: ARTIFACT_RENDER_SCHEME, privileges: { standard: true, secure: true } },
+    INTEGRATION_EMBED_SCHEME_SPEC
   ])
 }
 
@@ -52,6 +55,13 @@ export function registerArtifactRenderProtocol(deps: {
   getAllowExternalCdn?: () => boolean
 }): void {
   protocol.handle(ARTIFACT_RENDER_SCHEME, async (request) => {
+    // Embedded integration iframes share defaultSession; never let them probe daemon artifacts/media.
+    const origin = (request.headers.get('origin') ?? '').trim().toLowerCase()
+    const referer = (request.headers.get('referer') ?? '').trim().toLowerCase()
+    const embedPrefix = `${INTEGRATION_EMBED_SCHEME_SPEC.scheme}://`
+    if (origin.startsWith(embedPrefix) || referer.startsWith(embedPrefix)) {
+      return refuse(403, 'embedded integration may not read artifacts')
+    }
     const parsed = parseArtifactRenderUrl(request.url)
     if (!parsed) return refuse(400, 'malformed artifact render URL')
     const conn = deps.getConnection()

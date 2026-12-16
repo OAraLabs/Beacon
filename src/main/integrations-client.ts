@@ -68,6 +68,13 @@ export class IntegrationsManager {
     return this.entries
   }
 
+  /** Lookup an entry by id (case-insensitive to match Chromium's lowercased scheme hostnames). */
+  entry(id: string): IntegrationEntry | null {
+    const needle = id.trim().toLowerCase()
+    if (!needle) return null
+    return this.entries.find((e) => e.id.toLowerCase() === needle) ?? null
+  }
+
   client(id: string): IntegrationClient | null {
     return this.clients.get(id) ?? null
   }

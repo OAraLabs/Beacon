@@ -9,6 +9,12 @@
 
 export const SUPPORTED_CONTRACT_VERSION = 1
 
+/** Custom privileged Electron scheme that proxies embedded plugin views through main. */
+export const INTEGRATION_EMBED_SCHEME = 'beacon-integration'
+
+/** Strict iframe sandbox for embedded integration UIs: no top-navigation, no popups, no Beacon IPC. */
+export const EMBED_IFRAME_SANDBOX = 'allow-scripts allow-forms allow-downloads allow-same-origin'
+
 // ── Registry ────────────────────────────────────────────────────────────
 
 /** One config-file-declared integration. Tokens NEVER live here (authRef only). */
@@ -56,9 +62,10 @@ export function sanitizeIntegrations(raw: unknown): IntegrationEntry[] {
     const o = r as Record<string, unknown>
     const id = typeof o.id === 'string' ? o.id.trim() : ''
     const baseUrl = typeof o.baseUrl === 'string' ? o.baseUrl.trim().replace(/\/+$/, '') : ''
-    if (!id || !/^[a-z0-9][a-z0-9_-]*$/i.test(id) || seen.has(id)) continue
+    const idKey = id.toLowerCase()
+    if (!id || !/^[a-z0-9][a-z0-9_-]*$/i.test(id) || seen.has(idKey)) continue
     if (!/^https?:\/\//.test(baseUrl)) continue
-    seen.add(id)
+    seen.add(idKey)
     out.push({
       id,
       name: typeof o.name === 'string' && o.name.trim() ? o.name.trim() : id,
@@ -72,15 +79,109 @@ export function sanitizeIntegrations(raw: unknown): IntegrationEntry[] {
 }
 
 /** Sibling of isAllowedDaemonPath: integration paths are relative to the
- *  entry's own baseUrl — leading slash, no traversal, no smuggled schemes. */
+ *  entry's own baseUrl — leading slash, no traversal (raw or percent-encoded),
+ *  no scheme-relative prefix, no smuggled schemes, no backslashes or control chars. */
 export function isAllowedIntegrationPath(path: string): boolean {
-  return path.startsWith('/') && !path.includes('..') && !path.includes('://')
+  if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//')) return false
+  if (path.includes('..') || path.includes('://') || path.includes('\\')) return false
+  if (/[\x00-\x1f\x7f]/.test(path)) return false
+  const pathOnly = path.split(/[?#]/, 1)[0]
+  let cur = pathOnly
+  for (let i = 0; i < 3; i++) {
+    let next: string
+    try {
+      next = decodeURIComponent(cur)
+    } catch {
+      return false
+    }
+    if (
+      next.includes('..') ||
+      next.includes('\\') ||
+      next.startsWith('//') ||
+      /[\x00-\x1f\x7f]/.test(next)
+    ) {
+      return false
+    }
+    if (next === cur) break
+    cur = next
+  }
+  try {
+    if (decodeURIComponent(cur) !== cur) return false
+  } catch {
+    return false
+  }
+  return true
+}
+
+/** Parse and validate a `beacon-integration://<id>/<path>` proxy request URL. */
+export function parseIntegrationEmbedUrl(rawUrl: string): {
+  integrationId: string
+  pathname: string
+  search: string
+  relPath: string
+} | null {
+  if (typeof rawUrl !== 'string' || /[\x00-\x1f\x7f\\]/.test(rawUrl)) return null
+  // Validate the raw path before WHATWG `new URL()` collapses dot segments like `/%2e%2e/`.
+  const prefix = `${INTEGRATION_EMBED_SCHEME}://`
+  if (!rawUrl.toLowerCase().startsWith(prefix)) return null
+  const afterScheme = rawUrl.slice(prefix.length)
+  const delimIdx = afterScheme.search(/[/?#]/)
+  const rawAuthority = delimIdx === -1 ? afterScheme : afterScheme.slice(0, delimIdx)
+  if (!rawAuthority || rawAuthority.includes('@') || rawAuthority.includes(':')) return null
+  const rawTail =
+    delimIdx === -1
+      ? '/'
+      : afterScheme[delimIdx] === '/'
+        ? afterScheme.slice(delimIdx).split('#', 1)[0]
+        : `/${afterScheme.slice(delimIdx).split('#', 1)[0]}`
+  if (!isAllowedIntegrationPath(rawTail)) return null
+
+  let u: URL
+  try {
+    u = new URL(rawUrl)
+  } catch {
+    return null
+  }
+  if (u.protocol !== `${INTEGRATION_EMBED_SCHEME}:`) return null
+  if (u.username || u.password || u.port) return null
+  const integrationId = u.hostname
+  if (!integrationId || !/^[a-z0-9][a-z0-9_-]*$/i.test(integrationId)) return null
+  const pathname = u.pathname || '/'
+  if (!isAllowedIntegrationPath(pathname)) return null
+  const relPath = `${pathname}${u.search}`
+  if (!isAllowedIntegrationPath(relPath)) return null
+  return { integrationId, pathname, search: u.search, relPath }
+}
+
+/** Whether an integration entry's upstream baseUrl is safe for the embed proxy:
+ *  loopback (127.0.0.1 / localhost / ::1) over http(s), or https:// only when
+ *  explicitly opted into remote embedding via `options.allowRemoteEmbed === true`. */
+export function isAllowedEmbedUpstream(baseUrl: string, allowRemote = false): boolean {
+  let u: URL
+  try {
+    u = new URL(baseUrl)
+  } catch {
+    return false
+  }
+  if (u.username || u.password || u.search || u.hash) return false
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return false
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  const loopback = host === '127.0.0.1' || host === 'localhost' || host === '::1'
+  if (loopback) return true
+  return allowRemote && u.protocol === 'https:'
 }
 
 // ── Manifest (contract §2) ──────────────────────────────────────────────
 
-export type ViewType = 'vitals' | 'browser' | 'controls' | 'events'
-export const VIEW_TYPES: readonly ViewType[] = ['vitals', 'browser', 'controls', 'events']
+export type ViewType = 'vitals' | 'browser' | 'controls' | 'events' | 'embed'
+export const VIEW_TYPES: readonly ViewType[] = ['vitals', 'browser', 'controls', 'events', 'embed']
+
+export interface ManifestEmbedHints {
+  /** Default true — appends ?embedded=1 so the embedded app hides standalone header chrome. */
+  chromeless?: boolean
+  /** Optional minimum height in px (clamped to 240..2400). */
+  min_height_px?: number
+}
 
 export interface ManifestView {
   type: string // kept raw so unsupported types can be SHOWN as unsupported
@@ -91,6 +192,19 @@ export interface ManifestView {
   transport?: 'ws' | 'poll'
   ws_path?: string
   poll_endpoint?: string
+  /** Optional embed hints (only used when type === 'embed'). */
+  embed?: ManifestEmbedHints
+}
+
+/** Build the sandboxed iframe src for an `embed` view, or null if invalid. */
+export function buildEmbedSrc(integrationId: string, view: Pick<ManifestView, 'endpoint' | 'embed'>): string | null {
+  const id = integrationId.trim()
+  if (!id || !/^[a-z0-9][a-z0-9_-]*$/i.test(id)) return null
+  const ep = typeof view.endpoint === 'string' ? view.endpoint.trim() : ''
+  if (!ep || !isAllowedIntegrationPath(ep)) return null
+  const chromeless = view.embed?.chromeless !== false
+  const sep = ep.includes('?') ? '&' : '?'
+  return `${INTEGRATION_EMBED_SCHEME}://${encodeURIComponent(id)}${ep}${chromeless ? `${sep}embedded=1` : ''}`
 }
 
 /** What an integration says it can DO, as opposed to what it can show.
@@ -157,6 +271,23 @@ export function parseManifest(raw: unknown): { manifest: IntegrationManifest | n
       const p = (v as unknown as Record<string, unknown>)[key]
       if (typeof p === 'string' && !isAllowedIntegrationPath(p))
         return { manifest: null, problem: { kind: 'shape', detail: `view "${v.title}" has illegal path in ${key}` } }
+    }
+    if (v.type === 'embed') {
+      if (typeof v.endpoint !== 'string' || !isAllowedIntegrationPath(v.endpoint)) {
+        return { manifest: null, problem: { kind: 'shape', detail: `embed view "${v.title}" requires a valid relative endpoint` } }
+      }
+      const rawEmbed = (v as unknown as Record<string, unknown>).embed
+      let cleanEmbed: ManifestEmbedHints | undefined
+      if (rawEmbed && typeof rawEmbed === 'object' && !Array.isArray(rawEmbed)) {
+        const er = rawEmbed as Record<string, unknown>
+        cleanEmbed = {}
+        if (typeof er.chromeless === 'boolean') cleanEmbed.chromeless = er.chromeless
+        if (typeof er.min_height_px === 'number' && Number.isFinite(er.min_height_px)) {
+          cleanEmbed.min_height_px = Math.max(240, Math.min(2400, Math.round(er.min_height_px)))
+        }
+      }
+      cleanViews.push({ ...v, ...(cleanEmbed ? { embed: cleanEmbed } : {}) })
+      continue
     }
     cleanViews.push(v)
   }

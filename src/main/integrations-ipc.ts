@@ -69,9 +69,13 @@ export function registerIntegrationsHandlers(deps: IntegrationsIpcDeps): {
   // renderer (hasToken-only rule, same as the daemon credential). Also flips
   // the entry's authRef so the registry file reflects reality.
   handleFromShell(IPC.INTEGRATIONS_SET_TOKEN, async (_e, integrationId: string, token: string): Promise<void> => {
-    deps.setToken(String(integrationId), String(token ?? ''))
+    const id = String(integrationId ?? '').trim()
+    if (!/^[a-z0-9][a-z0-9_-]*$/i.test(id)) throw new Error('illegal integration id')
+    deps.setToken(id, String(token ?? ''))
     const entries = loadIntegrations(deps.registryFile()).map((en) =>
-      en.id === integrationId ? { ...en, authRef: (token ?? '').trim() ? ('stored' as const) : ('none' as const) } : en
+      en.id.toLowerCase() === id.toLowerCase()
+        ? { ...en, authRef: (token ?? '').trim() ? ('stored' as const) : ('none' as const) }
+        : en
     )
     saveIntegrations(deps.registryFile(), entries)
     rebuild()
