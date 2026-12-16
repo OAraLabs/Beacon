@@ -28,7 +28,7 @@ import {
   restoreAfterFailedSend,
   storedCaptureTarget
 } from '@shared/quick-capture'
-import { BEACON_GATEWAY } from '@shared/session-sources'
+import { BEACON_GATEWAY, LASSO_GATEWAY } from '@shared/session-sources'
 import { sendUploads, stagedScreenshot, stageFiles, UploadError, type PendingFile } from '../attachments-io'
 import { Icon } from './Icon'
 
@@ -416,9 +416,12 @@ export function QuickCapture() {
       }
 
       let sessionId = targetRef.current
-      if (sessionId === CAPTURE_NEW_TARGET) {
-        // Declares its gateway, as the main window's New chat does (@shared/session-sources).
-        const res = (await b.daemon.write('/api/sessions', { gateway: BEACON_GATEWAY }, 'POST').catch(() => null)) as { session_id?: string } | null
+      if (fromLasso || sessionId === CAPTURE_NEW_TARGET) {
+        // Screen Lasso mints its own `lasso:<uuid>` session (LA badge + Lasso filter chip in the
+        // sidebar) instead of piling into the undeclared `desktop:quick` bucket; regular Quick
+        // Capture keeps `beacon:<uuid>` when starting a new conversation (@shared/session-sources).
+        const gateway = fromLasso ? LASSO_GATEWAY : BEACON_GATEWAY
+        const res = (await b.daemon.write('/api/sessions', { gateway }, 'POST').catch(() => null)) as { session_id?: string } | null
         if (!res?.session_id) {
           // Nothing was cleared: the text and the files are still here to send again.
           const msg = 'Could not start a new conversation. Open Beacon to see whether it is connected, then try again.'
@@ -443,8 +446,10 @@ export function QuickCapture() {
       setFiles([])
       setPicker(null)
       stagedFromLassoRef.current = false
-      if (!fromLasso) setLassoDest(null)
-      void b.settings.set(CAPTURE_TARGET_KEY, sessionId).catch(() => undefined)
+      if (!fromLasso) {
+        setLassoDest(null)
+        void b.settings.set(CAPTURE_TARGET_KEY, sessionId).catch(() => undefined)
+      }
       try {
         if (staged.length > 0) await sendUploads((req) => b.chat.upload(req), sessionId, staged, text)
         else {
@@ -562,8 +567,10 @@ export function QuickCapture() {
         }
       }
       let sessionId = targetRef.current
-      if (sessionId === CAPTURE_NEW_TARGET) {
-        const res = (await b.daemon.write('/api/sessions', { gateway: BEACON_GATEWAY }, 'POST').catch(() => null)) as {
+      const actFromLasso = stagedFromLassoRef.current || Boolean(actRegion)
+      if (actFromLasso || sessionId === CAPTURE_NEW_TARGET) {
+        const gateway = actFromLasso ? LASSO_GATEWAY : BEACON_GATEWAY
+        const res = (await b.daemon.write('/api/sessions', { gateway }, 'POST').catch(() => null)) as {
           session_id?: string
         } | null
         if (!res?.session_id) {
@@ -575,7 +582,9 @@ export function QuickCapture() {
         setStarted(sessionId)
         setTarget(sessionId)
       }
-      void b.settings.set(CAPTURE_TARGET_KEY, sessionId).catch(() => undefined)
+      if (!actFromLasso) {
+        void b.settings.set(CAPTURE_TARGET_KEY, sessionId).catch(() => undefined)
+      }
       // Upload the cropped box screenshot as visual context before starting the gated computer-use task.
       if (files.length > 0) {
         const caption = buildActContextCaption(actRegion, actForm.goal, actSkill)

@@ -175,6 +175,8 @@ interface Props {
 
 const GATEWAY_BADGE: Record<string, string> = {
   beacon: 'BN',
+  lasso: 'LA',
+  bot: 'BO',
   telegram: 'TG',
   desktop: 'DT',
   slack: 'SL',
