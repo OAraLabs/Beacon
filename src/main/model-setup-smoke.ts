@@ -17,7 +17,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
-import { CHECK_KEY_ROUTE, CREDENTIAL_KIND_KEY, configureBody, pastedKeyLooksRight, readKeyCheck, resumeAtTrade } from '@shared/model-setup'
+import { CHECK_KEY_ROUTE, CREDENTIAL_KIND_KEY, DETECT_ROUTE, configureBody, localConfigureBody, parseLocalDetect, pastedKeyLooksRight, readKeyCheck, resumeAtTrade } from '@shared/model-setup'
 import { initialOnboardingState, onboardingEntry, onboardingReduce, PENDING_SCREENS, type OnboardingEvent, type OnboardingState, type ScreenId } from '@shared/onboarding'
 import { PAIR_SECRET_IN_HOME } from '@shared/prometheus-app'
 import { COPY } from '@shared/onboarding-strings'
@@ -35,7 +35,7 @@ function assert(cond: boolean, label: string, detail?: string): void {
   console.log(`[model-setup-smoke] ${cond ? 'PASS' : 'FAIL'}  ${label}${!cond && detail ? `  — ${detail}` : ''}`)
   if (!cond) failures++
 }
-const EXPECTED = 33
+const EXPECTED = 37
 process.on('exit', () => {
   if (checks !== EXPECTED) {
     console.error(`[model-setup-smoke] FAIL — ran ${checks} checks, expected exactly ${EXPECTED}`)
@@ -169,6 +169,35 @@ function world(o: Opts = {}): World {
     w.log.push(`${r.method} ${path} ${bearer(r) === MASTER ? 'master' : bearer(r) === OWNER ? 'owner' : 'none'}${r.body ? ` ${r.body}` : ''}`)
     if (!r.url.startsWith(`http://127.0.0.1:${PORT}/`)) return 'unreachable'
     if (path === CHECK_KEY_ROUTE && r.method === 'POST') return bearer(r) === MASTER ? { status: 200, json: o.check === 'bad_key' ? K.fake_anthropic.json : { result: o.check ?? 'ok', ...(o.check ? {} : { status: 200, detail: 'the provider accepted the key' }) }, retryAfter: null } : { status: K.no_token.status, json: K.no_token.json, retryAfter: null }
+    if (path === DETECT_ROUTE && r.method === 'GET') {
+      return bearer(r) === MASTER && state === 'setup'
+        ? {
+            status: 200,
+            json: {
+              local: {
+                found: [
+                  {
+                    app: 'ollama',
+                    provider: 'ollama',
+                    base_url: 'http://localhost:11434',
+                    models: [
+                      { id: 'qwen2.5:7b-instruct', usable: true, problem: null },
+                      { id: 'tiny-embed', usable: false, problem: 'no_chat' }
+                    ]
+                  },
+                  {
+                    app: 'lm_studio',
+                    provider: 'lm_studio',
+                    base_url: 'http://192.168.1.50:1234',
+                    models: [{ id: 'lan-model', usable: true, problem: null }]
+                  }
+                ]
+              }
+            },
+            retryAfter: null
+          }
+        : { status: 401, json: null, retryAfter: null }
+    }
     if (path === '/api/setup/configure') return bearer(r) === MASTER && state === 'setup' ? { status: 200, json: wire.configure_openrouter.json, retryAfter: null } : { status: 401, json: null, retryAfter: null }
     if (path === '/api/setup/complete') {
       if (bearer(r) !== MASTER) return { status: 401, json: null, retryAfter: null }
@@ -295,6 +324,62 @@ async function main(): Promise<void> {
     ev2.phase === 'failed' && ev2.failure?.kind === 'not-started' && idx(early, 'GET /api/status master') === -1 && idx(early, 'exec --pair') === -1 && idx(early, 'POST /api/setup/configure') === -1 && early.saved.length === 0 && early.stored === MASTER && early.settings[CREDENTIAL_KIND_KEY] !== 'owner',
     'resume: a daemon still in setup mode has nothing to trade: it says so at once (no minute of waiting for it to come up configured), without a secret written, a configure sent or anything kept',
     JSON.stringify(ev2)
+  )
+
+  // ── 4. local AI auto-detection on A2 (Ollama / LM Studio) ──
+  const parsedLocal = parseLocalDetect(200, {
+    local: {
+      found: [
+        {
+          app: 'ollama',
+          provider: 'ollama',
+          base_url: 'http://localhost:11434',
+          models: [
+            { id: 'qwen2.5:7b-instruct', usable: true },
+            { id: 'nomic-embed', usable: false }
+          ]
+        },
+        {
+          app: 'lm_studio',
+          provider: 'lm_studio',
+          base_url: 'http://10.0.0.5:1234',
+          models: [{ id: 'not-loopback', usable: true }]
+        }
+      ]
+    }
+  })
+  assert(
+    parsedLocal.length === 1 &&
+      parsedLocal[0].appLabel === 'Ollama' &&
+      parsedLocal[0].model === 'qwen2.5:7b-instruct' &&
+      parseLocalDetect(500, { local: { found: [] } }).length === 0,
+    'local detect: keeps only usable loopback options and ignores non-usable models and non-loopback URLs',
+    JSON.stringify(parsedLocal)
+  )
+  assert(
+    JSON.stringify(localConfigureBody(parsedLocal[0])) ===
+      JSON.stringify({ provider: 'ollama', base_url: 'http://localhost:11434', model: 'qwen2.5:7b-instruct' }),
+    'local configure body carries provider, base_url and model with no api_key'
+  )
+  const localA5 = run(atA2, ev({ type: 'useLocal' }))
+  assert(
+    is(localA5, 'A5') && run(localA5, { type: 'back' }).screen === 'A5' && run(a3, ev({ type: 'useLocal' })) === a3,
+    'machine: useLocal moves A2 straight to A5 (with no Back) and is ignored on other screens'
+  )
+  const localWorld = world()
+  const detected = await localWorld.setup.detectLocal()
+  const lv = await localWorld.setup.finishLocal(detected[0])
+  const lOrder = ['GET /api/setup/detect master', 'POST /api/setup/configure master', 'POST /api/setup/complete master', 'GET /api/status master', 'GET /api/hello none', 'exec --pair', 'POST /api/pair/local none', 'save', 'activate', 'GET /api/status owner'].map((n) => idx(localWorld, n))
+  assert(
+    detected.length === 1 &&
+      lv.phase === 'done' &&
+      idx(localWorld, 'POST /api/setup/check-key') === -1 &&
+      lOrder.every((i, k) => i >= 0 && (k === 0 || i > lOrder[k - 1])) &&
+      localWorld.stored === OWNER &&
+      localWorld.settings[CREDENTIAL_KIND_KEY] === 'owner' &&
+      !JSON.stringify(localWorld.views).includes(MASTER),
+    'local end: detect → configure (no check-key) → complete → owner trade completes with owner credential and never leaks master token',
+    JSON.stringify({ detected, lv, log: localWorld.log.map((l) => l.slice(0, 50)) })
   )
 }
 

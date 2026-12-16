@@ -184,7 +184,7 @@ const REGISTRATIONS: Record<string, { helper: number; raw: number }> = {
   'src/main/owner-promotion-ipc.ts': { helper: 1, raw: 0 },
   'src/main/chat-projects-ipc.ts': { helper: 3, raw: 0 },
   'src/main/pair-pin-ipc.ts': { helper: 1, raw: 0 },
-  'src/main/model-setup-ipc.ts': { helper: 4, raw: 0 },
+  'src/main/model-setup-ipc.ts': { helper: 6, raw: 0 },
   'src/main/screenshot-ipc.ts': { helper: 3, raw: 0 },
   'src/main/voice.ts': { helper: 8, raw: 0 },
   'src/main/vad-client.ts': { helper: 4, raw: 0 },

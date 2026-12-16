@@ -474,6 +474,9 @@ const api: BeaconBridge = {
     signIn: () => ipcRenderer.invoke(IPC.MODEL_SIGNIN),
     cancelSignIn: () => ipcRenderer.invoke(IPC.MODEL_SIGNIN_CANCEL),
     checkKey: (company: 'anthropic' | 'openai' | 'gemini', key: string) => ipcRenderer.invoke(IPC.MODEL_CHECK_KEY, company, key),
+    detectLocal: (): Promise<{ options: import('@shared/model-setup').LocalDetectedOption[] }> => ipcRenderer.invoke(IPC.MODEL_DETECT_LOCAL),
+    selectLocal: (choice: { provider: string; baseUrl: string; model: string }): Promise<{ ok: boolean }> =>
+      ipcRenderer.invoke(IPC.MODEL_SELECT_LOCAL, choice),
     finish: () => ipcRenderer.invoke(IPC.MODEL_FINISH),
     onUpdate: (cb) => {
       const listener = (_e: Electron.IpcRendererEvent, v: import('@shared/model-setup').ModelSetupView): void => cb(v)

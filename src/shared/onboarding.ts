@@ -120,6 +120,7 @@ export type OnboardingEvent =
   | { type: 'helloDone' } // F1 got its first reply: nothing to go back to
   // O9 (docs/ONBOARDING-v0.4.0-O9.md §3). A2's Continue is a cloud AI, the only choice in O9 (`continue`, above).
   | { type: 'otherKey'; company: 'anthropic' | 'openai' | 'gemini' } // A3c-1 → paste a key from that company (A3c-2)
+  | { type: 'useLocal' } // A2: a ready local AI app detected on this Mac was chosen → finishing (A5)
   | { type: 'signedIn' } // A3c-or: signed in with OpenRouter and the key checked → finishing (A5)
   | { type: 'keyAccepted' } // A3c-2: the pasted key checked → finishing (A5)
   | { type: 'setUp' } // A5: configured, started, and this Mac is its owner → F1
@@ -328,10 +329,13 @@ export function onboardingReduce(s: OnboardingState, e: OnboardingEvent): Onboar
       return s.screen === 'F1' ? { ...s, history: [], done: true } : s
     case 'otherKey':
       return s.screen === 'A3c-1' ? { ...push(s, 'A3c-2'), company: e.company } : s
+    case 'useLocal':
     case 'signedIn':
     case 'keyAccepted':
       // Finishing runs with nothing behind it: the choice is being saved, and once it is the setup credential is traded away.
-      return (e.type === 'signedIn' && s.screen === 'A3c-or') || (e.type === 'keyAccepted' && s.screen === 'A3c-2') ? { ...s, screen: 'A5', history: [] } : s
+      return (e.type === 'useLocal' && s.screen === 'A2') || (e.type === 'signedIn' && s.screen === 'A3c-or') || (e.type === 'keyAccepted' && s.screen === 'A3c-2')
+        ? { ...s, screen: 'A5', history: [] }
+        : s
     case 'setUp':
       // Configured, started, and the owner credential kept: the master token is gone, and there is nothing to go back to.
       return s.screen === 'A5' ? { ...s, screen: 'F1', history: [] } : s
