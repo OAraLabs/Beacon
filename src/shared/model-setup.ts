@@ -7,7 +7,8 @@
 export const CHECK_KEY_ROUTE = '/api/setup/check-key'
 export const CONFIGURE_ROUTE = '/api/setup/configure'
 export const COMPLETE_ROUTE = '/api/setup/complete'
-export type CloudChoice = 'openrouter' | 'anthropic' | 'openai'
+export type PastedKeyCompany = 'anthropic' | 'openai' | 'gemini'
+export type CloudChoice = 'openrouter' | PastedKeyCompany
 export type KeyCheck = 'ok' | 'bad_key' | 'no_credit' | 'unreachable'
 const RESULTS: readonly string[] = ['ok', 'bad_key', 'no_credit', 'unreachable']
 
@@ -31,16 +32,17 @@ export function configureBody(choice: CloudChoice, key: string): Record<string, 
   return { provider: choice, api_key: key }
 }
 
-const PREFIX: Record<'anthropic' | 'openai', string> = { anthropic: 'sk-ant-', openai: 'sk-' }
-/** A pasted key that has the company's shape (trimmed): Anthropic's start sk-ant-, OpenAI's sk- and are not Anthropic's, and a
- *  prefix alone is not a key. */
-export function pastedKeyLooksRight(company: 'anthropic' | 'openai', key: string): boolean {
+const PREFIX: Record<PastedKeyCompany, string> = { anthropic: 'sk-ant-', openai: 'sk-', gemini: 'AIza' }
+/** A pasted key that has the company's shape (trimmed): Anthropic's start sk-ant-, OpenAI's sk- and are not Anthropic's,
+ *  Google Gemini's start AIza, and a prefix alone is not a key. */
+export function pastedKeyLooksRight(company: PastedKeyCompany, key: string): boolean {
   const k = key.trim()
   if (!/^[\x21-\x7e]{8,512}$/.test(k)) return false
   if (company === 'anthropic') return k.startsWith(PREFIX.anthropic) && k.length > PREFIX.anthropic.length
+  if (company === 'gemini') return k.startsWith(PREFIX.gemini) && k.length > PREFIX.gemini.length
   return k.startsWith(PREFIX.openai) && !k.startsWith(PREFIX.anthropic) && k.length > PREFIX.openai.length
 }
-export function keyPrefix(company: 'anthropic' | 'openai'): string {
+export function keyPrefix(company: PastedKeyCompany): string {
   return PREFIX[company]
 }
 

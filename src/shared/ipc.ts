@@ -1448,7 +1448,7 @@ export interface BeaconBridge {
   model: {
     signIn(): Promise<import('./model-setup').KeyStep>
     cancelSignIn(): Promise<void>
-    checkKey(company: 'anthropic' | 'openai', key: string): Promise<import('./model-setup').KeyStep>
+    checkKey(company: 'anthropic' | 'openai' | 'gemini', key: string): Promise<import('./model-setup').KeyStep>
     finish(): Promise<import('./model-setup').ModelSetupView>
     onUpdate(cb: (v: import('./model-setup').ModelSetupView) => void): () => void
   }
