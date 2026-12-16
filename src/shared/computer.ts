@@ -700,3 +700,50 @@ export function computerLogRows(
 export function hasPendingApproval(rows: readonly ComputerLogRow[]): boolean {
   return rows.some((r) => r.pendingApprovalId !== null)
 }
+
+/** Max interval between two Escape presses to trigger the computer-use emergency stop. */
+export const DOUBLE_ESC_WINDOW_MS = 450
+
+export interface RunningComputerTask {
+  sessionId: string
+  taskId: string
+  app: string
+  firstAt: number
+}
+
+/**
+ * Every desktop task currently live (no `ended` frame yet and not already answered by a `stop_ack`),
+ * ordered newest-first. Used by the global double-Escape emergency stop in MainView.
+ */
+export function runningComputerTasks(state: ComputerState): RunningComputerTask[] {
+  const out: RunningComputerTask[] = []
+  for (const [sessionId, sess] of Object.entries(state.sessions)) {
+    for (const task of Object.values(sess.tasks)) {
+      if (task.ended !== null) continue
+      if (task.stopAck !== null) continue
+      out.push({
+        sessionId,
+        taskId: task.taskId,
+        app: task.started?.app ?? '',
+        firstAt: task.firstAt
+      })
+    }
+  }
+  out.sort((a, b) => b.firstAt - a.firstAt)
+  return out
+}
+
+/**
+ * Pure double-Escape detector. Triggers when two Escape presses arrive within `windowMs`
+ * and immediately resets `nextLastEscapeMs` to 0 so a third rapid press does not double-fire.
+ */
+export function detectDoubleEscape(
+  lastEscapeMs: number,
+  nowMs: number,
+  windowMs: number = DOUBLE_ESC_WINDOW_MS
+): { triggered: boolean; nextLastEscapeMs: number } {
+  if (lastEscapeMs > 0 && nowMs >= lastEscapeMs && nowMs - lastEscapeMs <= windowMs) {
+    return { triggered: true, nextLastEscapeMs: 0 }
+  }
+  return { triggered: false, nextLastEscapeMs: nowMs }
+}

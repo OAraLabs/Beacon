@@ -22,6 +22,7 @@ import {
   isUsableAnnotation,
   normalizeBoxEndpoints
 } from '@shared/lasso-annotations'
+import { parseLassoVoiceCommand } from '@shared/lasso-voice-commands'
 import {
   DEFAULT_LASSO_ACCELERATOR,
   DEFAULT_LASSO_ASK_PROMPT,
@@ -360,6 +361,112 @@ check(
     hudSrc.includes('data-testid="tray-hud-record-btn"') &&
     hudSrc.includes('data-testid="tray-hud-act-btn"'),
   'TrayHud renders circular icon hero launchers for Screen Lasso, Record Skill, and Box-to-Act'
+)
+
+// 11. Local ~1 ms Screen Lasso voice command & Micro-Soul intent grammar
+const voicePresets = [
+  ...def.presets,
+  {
+    id: 'custom-rebuttal',
+    label: 'Sales Rebuttal',
+    kind: 'prompt' as const,
+    prompt: 'Push gently for a 15-minute call.',
+    autoSend: true,
+    pinned: false,
+    builtin: false
+  },
+  {
+    id: 'custom-cpp',
+    label: 'C++',
+    kind: 'prompt' as const,
+    prompt: 'Review modern C++ idioms.',
+    autoSend: true,
+    pinned: false,
+    builtin: false
+  }
+]
+check(parseLassoVoiceCommand('   ', voicePresets) === null, 'parseLassoVoiceCommand returns null for empty input')
+check(parseLassoVoiceCommand('Hey, please copy screenshot', voicePresets)?.kind === 'copy', 'voice grammar routes "copy screenshot" locally to Copy')
+check(parseLassoVoiceCommand('Go ahead and record skill', voicePresets)?.kind === 'record', 'voice grammar routes "record skill" locally to Record')
+check(parseLassoVoiceCommand('never mind', voicePresets)?.kind === 'cancel', 'voice grammar routes "never mind" locally to Cancel')
+
+const replyOnly = parseLassoVoiceCommand('reply', voicePresets)
+check(
+  replyOnly?.kind === 'preset' && replyOnly.presetId === 'reply' && replyOnly.note === '',
+  'voice grammar routes bare "reply" to Reply with empty note'
+)
+
+const replyIntent = parseLassoVoiceCommand(
+  "Give me a response back telling José I'll meet at the café later this week",
+  voicePresets
+)
+check(
+  replyIntent?.kind === 'preset' &&
+    replyIntent.presetId === 'reply' &&
+    replyIntent.note.includes('José') &&
+    replyIntent.note.includes('café'),
+  'voice grammar routes "Give me a response back ..." to Reply while preserving diacritics'
+)
+
+const extractIntent = parseLassoVoiceCommand('Can you OCR this as JSON?', voicePresets)
+check(
+  extractIntent?.kind === 'preset' && extractIntent.presetId === 'extract' && extractIntent.note.includes('as JSON'),
+  'voice grammar routes "OCR this as JSON?" to the Extract card with trailing instructions'
+)
+
+const actIntent = parseLassoVoiceCommand('Automate this: click Save and close', voicePresets)
+check(
+  actIntent?.kind === 'act' && actIntent.goal === 'click Save and close',
+  'voice grammar routes "Automate this: ..." to Box-to-Act (never autoSend)'
+)
+
+const actAsIntent = parseLassoVoiceCommand('Act as a copy editor and tighten this', voicePresets)
+check(actAsIntent?.kind === 'ask', 'voice grammar does not misroute "Act as ..." persona prompts to Box-to-Act')
+
+const actuallyIntent = parseLassoVoiceCommand('actually what is this?', voicePresets)
+check(actuallyIntent?.kind === 'ask', 'voice grammar does not misroute "actually ..." to Box-to-Act')
+
+const copyInSentence = parseLassoVoiceCommand('I need to copy this formula to row 5', voicePresets)
+check(copyInSentence?.kind === 'ask', 'voice grammar does not trigger Copy on long sentences containing "copy"')
+
+const customIntent = parseLassoVoiceCommand('Use Sales Rebuttal: suggest Tuesday at 2pm', voicePresets)
+check(
+  customIntent?.kind === 'preset' &&
+    customIntent.presetId === 'custom-rebuttal' &&
+    customIntent.note === 'suggest Tuesday at 2pm',
+  'voice grammar matches custom Micro-Soul card by spoken label prefix'
+)
+
+const cppMatch = parseLassoVoiceCommand('C++ explain this template error', voicePresets)
+check(
+  cppMatch?.kind === 'preset' && cppMatch.presetId === 'custom-cpp' && cppMatch.note === 'explain this template error',
+  'voice grammar matches symbol-ending custom preset labels like "C++"'
+)
+const cppNoFalseMatch = parseLassoVoiceCommand('C++foo what is this?', voicePresets)
+check(cppNoFalseMatch?.kind === 'ask', 'voice grammar rejects symbol-ending preset prefix without a delimiter')
+
+const obfuscatedCopy = parseLassoVoiceCommand('Co\u200bpy\x00 screenshot', voicePresets)
+check(obfuscatedCopy?.kind === 'copy', 'voice grammar normalizes Unicode Cf and Cc control characters')
+
+const explainJpMath = parseLassoVoiceCommand('Explain 2² = 4 and がんばって', voicePresets)
+check(
+  explainJpMath?.kind === 'preset' &&
+    explainJpMath.presetId === 'explain' &&
+    explainJpMath.note === '2² = 4 and がんばって',
+  'voice grammar routes "Explain ..." to Explain preset while preserving math superscripts and Japanese dakuten'
+)
+
+const askJpMath = parseLassoVoiceCommand('What does 2² = 4 and がんばって mean?', voicePresets)
+check(
+  askJpMath?.kind === 'ask' && askJpMath.note === 'What does 2² = 4 and がんばって mean?',
+  'voice grammar preserves math superscripts and Japanese dakuten in Ask fallback notes'
+)
+
+check(
+  overlaySrc.includes('parseLassoVoiceCommand(') &&
+    overlaySrc.includes("voiceIntent.kind === 'act'") &&
+    overlaySrc.includes("mode: 'act'"),
+  'LassoOverlay wires parseLassoVoiceCommand and keeps Act handoffs non-autoSend'
 )
 
 console.log('lasso-smoke: PASS')
