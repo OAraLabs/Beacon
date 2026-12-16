@@ -4,6 +4,10 @@ Beacon's releases, newest first. Installers for each published version are on th
 [Releases](https://github.com/OAraLabs/beacon/releases) page, which is also the update feed: Beacon 0.3.0 and
 later update themselves.
 
+## 0.6.6 (2026-12-16)
+
+- **Browse Extensions lists only published extensions.**
+
 ## 0.6.5 (2026-12-16)
 
 Beacon 0.6.5 makes the first run easier (a free Google Gemini option, local AI apps found on their own, starter routines and a "3 things to try first" strip), lets an owner-paired Beacon manage remote HTTPS connectors, gives integrations an embedded view, folds Screen Lasso into Beacon's one menu-bar icon, and adds a double-Esc stop for desktop tasks.

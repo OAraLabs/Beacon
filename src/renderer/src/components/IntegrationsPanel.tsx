@@ -438,11 +438,11 @@ interface CatalogExtension {
   name: string
   category: string
   summary: string
-  defaultBaseUrl: string
-  installCommand: string
+  defaultBaseUrl?: string
+  installCommand?: string
 }
 
-const EXTENSIONS_CATALOG: readonly CatalogExtension[] = rawExtensionsCatalog
+const EXTENSIONS_CATALOG: readonly CatalogExtension[] = rawExtensionsCatalog as readonly CatalogExtension[]
 
 // ── Panel ───────────────────────────────────────────────────────────────
 
@@ -550,6 +550,7 @@ export function IntegrationsPanel({ onOpenConnectors }: { onOpenConnectors?: () 
   }
 
   const copyInstallCmd = (item: CatalogExtension): void => {
+    if (!item.installCommand) return
     void navigator.clipboard?.writeText(item.installCommand).then(
       () => {
         setCopiedId(item.id)
@@ -609,121 +610,142 @@ export function IntegrationsPanel({ onOpenConnectors }: { onOpenConnectors?: () 
                     Local-first apps that plug into Beacon through the generic control-surface contract.
                   </div>
                 </div>
-                <div style={tabRow} role="group" aria-label="Extension categories">
-                  {drawerCategories.map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      style={tabBtn(drawerCategory === cat)}
-                      onClick={() => {
-                        setDrawerCategory(cat)
-                        setConnectId(null)
-                        setConnectToken('')
-                        setConnectErr('')
-                      }}
-                    >
-                      {cat}
-                    </button>
-                  ))}
-                </div>
+                {drawerCategories.length > 1 ? (
+                  <div style={tabRow} role="group" aria-label="Extension categories">
+                    {drawerCategories.map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        style={tabBtn(drawerCategory === cat)}
+                        onClick={() => {
+                          setDrawerCategory(cat)
+                          setConnectId(null)
+                          setConnectToken('')
+                          setConnectErr('')
+                        }}
+                      >
+                        {cat}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(270px, 1fr))', gap: 10 }}>
-                {visibleCatalog.map((item) => {
-                  const installed = (statuses ?? []).some((s) => s.entry.id.toLowerCase() === item.id.toLowerCase())
-                  const connecting = connectId === item.id
-                  return (
-                    <div
-                      key={item.id}
-                      data-testid={`extension-catalog-${item.id}`}
-                      style={{
-                        border: `1px solid ${connecting ? 'var(--c-arc)' : 'var(--c-line)'}`,
-                        borderRadius: 8,
-                        background: 'var(--c-raise)',
-                        padding: '10px 12px',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 6
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-text)' }}>{item.name}</span>
-                        <span style={countBadge}>{item.category}</span>
-                        <span style={{ flex: 1 }} />
-                        <span
-                          style={{
-                            ...mono,
-                            fontSize: 10,
-                            color: installed ? 'var(--c-ok-text)' : 'var(--c-text-dim)'
-                          }}
-                        >
-                          {installed ? 'Installed' : 'Available'}
-                        </span>
-                      </div>
-                      <div style={{ ...dim, fontSize: 11.5, lineHeight: 1.4 }}>{item.summary}</div>
-                      {connecting ? (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 2 }}>
-                          <input
-                            value={connectUrl}
-                            onChange={(e) => setConnectUrl(e.target.value)}
-                            placeholder={item.defaultBaseUrl}
-                            aria-label={`${item.name} loopback URL`}
-                            style={{ ...mono, background: 'var(--c-inset)', border: '1px solid var(--c-line)', borderRadius: 6, padding: '4px 8px', color: 'var(--c-text)' }}
-                          />
-                          <input
-                            type="password"
-                            value={connectToken}
-                            onChange={(e) => setConnectToken(e.target.value)}
-                            placeholder="Bearer token (optional)"
-                            autoComplete="new-password"
-                            aria-label={`${item.name} bearer token`}
-                            style={{ ...mono, background: 'var(--c-inset)', border: '1px solid var(--c-line)', borderRadius: 6, padding: '4px 8px', color: 'var(--c-text)' }}
-                          />
-                          {connectErr ? <div style={{ color: 'var(--c-err-text)', fontSize: 11 }}>{connectErr}</div> : null}
-                          <div style={{ display: 'flex', gap: 6 }}>
-                            <button
-                              type="button"
-                              style={btn(connectBusy, true)}
-                              disabled={connectBusy}
-                              onClick={() => void connectFromCatalog(item)}
-                            >
-                              {connectBusy ? 'Connecting…' : 'Save & Connect'}
-                            </button>
-                            <button
-                              type="button"
-                              style={btn()}
-                              onClick={() => {
-                                setConnectId(null)
-                                setConnectToken('')
-                                setConnectErr('')
-                              }}
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 'auto', paddingTop: 4 }}>
-                          <button
-                            type="button"
-                            style={{ ...btn(), borderColor: 'var(--c-arc)' }}
-                            onClick={() => {
-                              setConnectId(item.id)
-                              setConnectUrl(item.defaultBaseUrl)
-                              setConnectToken('')
-                              setConnectErr('')
+              {visibleCatalog.length === 0 ? (
+                <div style={{ ...dim, fontSize: 12, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8, padding: '4px 0' }} data-testid="extensions-catalog-empty">
+                  <span>
+                    No published companion extensions are listed yet. To connect a local integration you already run, add its
+                    loopback address to Beacon&apos;s integrations file.
+                  </span>
+                  <button type="button" style={btn()} onClick={() => void b.integrations.reveal().catch(() => undefined)}>
+                    Show the file
+                  </button>
+                </div>
+              ) : (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(270px, 1fr))', gap: 10 }}>
+                  {visibleCatalog.map((item) => {
+                    const installed = (statuses ?? []).some((s) => s.entry.id.toLowerCase() === item.id.toLowerCase())
+                    const connecting = connectId === item.id
+                    const hasConnect = Boolean(item.defaultBaseUrl)
+                    const hasInstall = Boolean(item.installCommand)
+                    const statusLabel = installed ? 'Installed' : hasConnect || hasInstall ? 'Available' : 'Coming soon'
+                    return (
+                      <div
+                        key={item.id}
+                        data-testid={`extension-catalog-${item.id}`}
+                        style={{
+                          border: `1px solid ${connecting ? 'var(--c-arc)' : 'var(--c-line)'}`,
+                          borderRadius: 8,
+                          background: 'var(--c-raise)',
+                          padding: '10px 12px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 6
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-text)' }}>{item.name}</span>
+                          <span style={countBadge}>{item.category}</span>
+                          <span style={{ flex: 1 }} />
+                          <span
+                            style={{
+                              ...mono,
+                              fontSize: 10,
+                              color: installed ? 'var(--c-ok-text)' : 'var(--c-text-dim)'
                             }}
                           >
-                            {installed ? 'Reconnect' : 'Connect Existing'}
-                          </button>
-                          <button type="button" style={btn()} onClick={() => copyInstallCmd(item)}>
-                            {copiedId === item.id ? 'Copied' : 'Copy Install Command'}
-                          </button>
+                            {statusLabel}
+                          </span>
                         </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
+                        <div style={{ ...dim, fontSize: 11.5, lineHeight: 1.4 }}>{item.summary}</div>
+                        {connecting ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 2 }}>
+                            <input
+                              value={connectUrl}
+                              onChange={(e) => setConnectUrl(e.target.value)}
+                              placeholder={item.defaultBaseUrl ?? 'http://127.0.0.1:8080'}
+                              aria-label={`${item.name} loopback URL`}
+                              style={{ ...mono, background: 'var(--c-inset)', border: '1px solid var(--c-line)', borderRadius: 6, padding: '4px 8px', color: 'var(--c-text)' }}
+                            />
+                            <input
+                              type="password"
+                              value={connectToken}
+                              onChange={(e) => setConnectToken(e.target.value)}
+                              placeholder="Bearer token (optional)"
+                              autoComplete="new-password"
+                              aria-label={`${item.name} bearer token`}
+                              style={{ ...mono, background: 'var(--c-inset)', border: '1px solid var(--c-line)', borderRadius: 6, padding: '4px 8px', color: 'var(--c-text)' }}
+                            />
+                            {connectErr ? <div style={{ color: 'var(--c-err-text)', fontSize: 11 }}>{connectErr}</div> : null}
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              <button
+                                type="button"
+                                style={btn(connectBusy, true)}
+                                disabled={connectBusy}
+                                onClick={() => void connectFromCatalog(item)}
+                              >
+                                {connectBusy ? 'Connecting…' : 'Save & Connect'}
+                              </button>
+                              <button
+                                type="button"
+                                style={btn()}
+                                onClick={() => {
+                                  setConnectId(null)
+                                  setConnectToken('')
+                                  setConnectErr('')
+                                }}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : hasConnect || hasInstall ? (
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 'auto', paddingTop: 4 }}>
+                            {hasConnect ? (
+                              <button
+                                type="button"
+                                style={{ ...btn(), borderColor: 'var(--c-arc)' }}
+                                onClick={() => {
+                                  setConnectId(item.id)
+                                  setConnectUrl(item.defaultBaseUrl ?? '')
+                                  setConnectToken('')
+                                  setConnectErr('')
+                                }}
+                              >
+                                {installed ? 'Reconnect' : 'Connect Existing'}
+                              </button>
+                            ) : null}
+                            {hasInstall ? (
+                              <button type="button" style={btn()} onClick={() => copyInstallCmd(item)}>
+                                {copiedId === item.id ? 'Copied' : 'Copy Install Command'}
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
             </div>
           </div>
         ) : null}

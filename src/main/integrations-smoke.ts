@@ -400,7 +400,135 @@ async function main(): Promise<void> {
     )
   }
 
-  const EXPECTED = 6 + 4 + (2 + VIEW_TYPES.length + 2) + 4 + 5 + 2 + 1 + 9 + 13 // +13: embed contract + proxy + sandbox (E1-E4)
+  // E5: Browse Extensions catalog only offers install commands for published packages and verified CLI commands
+  {
+    const PUBLISHED_INSTALL_PACKAGES = new Set<string>(['oara-prometheus'])
+    const VERIFIED_OARA_SUBCOMMANDS = new Set<string>([
+      'setup',
+      'token',
+      'pair',
+      'acp',
+      'doctor',
+      'retention',
+      'install-service',
+      'gepa',
+      'scrub',
+      'memory-repair',
+      'tailscale',
+      'daemon',
+      'identity',
+      'vault',
+      'migrate',
+      'code',
+      'ingest',
+      'bakeoff',
+      'export',
+      'config'
+    ])
+
+    const normalizePkg = (raw: string): string =>
+      raw
+        .replace(/^['"]|['"]$/g, '')
+        .replace(/\[[^\]]*\]$/, '')
+        .replace(/([=<>!~]=?|@).*$/, '')
+        .trim()
+        .toLowerCase()
+        .replace(/_/g, '-')
+
+    const validateCatalogInstallCommand = (cmd: string): string | null => {
+      const trimmed = cmd.trim()
+      if (!trimmed) return 'empty installCommand'
+      const segments = trimmed.split(/\s*(?:&&|\|\||;|\|)\s*/).filter(Boolean)
+      if (segments.length === 0) return 'empty installCommand'
+
+      for (const seg of segments) {
+        const tokens = seg.match(/'[^']*'|"[^"]*"|\S+/g) ?? []
+        const first = tokens[0]
+        if (!first) return 'empty segment'
+        const bin = first.toLowerCase()
+
+        if (bin === 'pip' || bin === 'pip3' || bin === 'pipx' || bin === 'brew' || bin === 'npm' || bin === 'npx') {
+          let idx = 1
+          if (bin !== 'npx') {
+            if (tokens[idx]?.toLowerCase() !== 'install') return `unsupported ${bin} subcommand: ${tokens[idx] ?? ''}`
+            idx += 1
+          }
+          const pkgs: string[] = []
+          for (; idx < tokens.length; idx += 1) {
+            const t = tokens[idx]
+            if (!t || t.startsWith('-')) continue
+            pkgs.push(normalizePkg(t))
+          }
+          if (pkgs.length === 0) return `no package name in: ${seg}`
+          for (const pkg of pkgs) {
+            if (!PUBLISHED_INSTALL_PACKAGES.has(pkg)) return `unpublished package: ${pkg}`
+          }
+          continue
+        }
+
+        if (bin === 'uv') {
+          const sub1 = tokens[1]?.toLowerCase()
+          const sub2 = tokens[2]?.toLowerCase()
+          if ((sub1 !== 'pip' && sub1 !== 'tool') || sub2 !== 'install') return `unsupported uv command: ${seg}`
+          const pkgs: string[] = []
+          for (let idx = 3; idx < tokens.length; idx += 1) {
+            const t = tokens[idx]
+            if (!t || t.startsWith('-')) continue
+            pkgs.push(normalizePkg(t))
+          }
+          if (pkgs.length === 0) return `no package name in: ${seg}`
+          for (const pkg of pkgs) {
+            if (!PUBLISHED_INSTALL_PACKAGES.has(pkg)) return `unpublished package: ${pkg}`
+          }
+          continue
+        }
+
+        if (bin === 'oara' || bin === 'prometheus') {
+          const sub = tokens[1]?.toLowerCase() ?? ''
+          if (!VERIFIED_OARA_SUBCOMMANDS.has(sub)) return `unverified ${bin} subcommand: ${sub}`
+          continue
+        }
+
+        return `unverified command binary: ${bin}`
+      }
+      return null
+    }
+
+    const catalogRaw = JSON.parse(
+      readFileSync(join(__dirname, '../../src/renderer/src/extensions-catalog.json'), 'utf8')
+    ) as unknown
+    const catalogBad: string[] = []
+    if (!Array.isArray(catalogRaw)) {
+      catalogBad.push('extensions-catalog.json must be an array')
+    } else {
+      for (const item of catalogRaw) {
+        if (!item || typeof item !== 'object') {
+          catalogBad.push('invalid catalog item')
+          continue
+        }
+        const entry = item as Record<string, unknown>
+        if (typeof entry.installCommand === 'string' && entry.installCommand.trim()) {
+          const err = validateCatalogInstallCommand(entry.installCommand)
+          if (err) catalogBad.push(`${String(entry.id ?? '?')}: ${err}`)
+        }
+      }
+    }
+    assert(
+      catalogBad.length === 0,
+      `E5a every extensions-catalog.json installCommand targets only published packages and verified CLI commands (${catalogBad.join('; ') || 'ok'})`
+    )
+    assert(
+      validateCatalogInstallCommand("pip install 'oara-prometheus[voice]'") === null &&
+        validateCatalogInstallCommand('oara daemon') === null &&
+        validateCatalogInstallCommand('pipx install oara-studio && oara-studio serve') !== null &&
+        validateCatalogInstallCommand('pipx install oara-gym && oara-gym serve') !== null &&
+        validateCatalogInstallCommand('oara voice serve') !== null &&
+        validateCatalogInstallCommand('pip install not-in-allowlist') !== null,
+      'E5b catalog installCommand validator accepts published packages/commands and rejects unpublished or unverified ones'
+    )
+  }
+
+  const EXPECTED = 6 + 4 + (2 + VIEW_TYPES.length + 2) + 4 + 5 + 2 + 1 + 9 + 13 + 2 // +13: E1-E4, +2: E5 catalog allowlist
   // NB: the argument evaluates BEFORE assert() increments — compare to EXPECTED, not EXPECTED+1.
   // ── manifest capabilities (B6 Config surfacing) ───────────────────────────
   // Optional and additive: an integration that predates the field must keep its
