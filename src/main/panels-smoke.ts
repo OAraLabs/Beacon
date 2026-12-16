@@ -24,6 +24,7 @@ import {
 import { RestClient } from './connection/rest'
 import { resolveView, NAV_VIEWS, DEFAULT_VIEW } from '@shared/views'
 import { isAllowedDaemonPath, fmtUptime, tokenPct, CONFIG_TABS, asList, joinFilePath, parentFilePath, breadcrumbs, fmtBytes, mergeSkillPins, cronFormReady, cronJobStatus, groupStoriesByStatus, nextStoryPosition, storyBlockedLine, STORY_COLUMNS, httpStatusFromError, isAuthError, nextToken, connectionTestLabel, type StoryDTO, successPct, ratePct, rateColor } from '@shared/daemon-api'
+import { ROUTINE_TEMPLATES, humanizeCron, isRoutineTemplateInstalled } from '@shared/routines'
 import { previewNotice } from '@shared/artifacts'
 import { isMarkdownPreview, previewTitle, stripPreviewTruncation } from '@shared/preview'
 import { resolveFileIcon, resolveServiceIcon } from '@shared/service-icons'
@@ -495,6 +496,23 @@ console.log('\n[smoke] === 12. write bridge ===')
   assert(cronJobStatus({ name: 'a', schedule: '* * * * *', command: 'x', last_status: 'failed' }).ok === false, 'cronJobStatus: failed → not ok')
   assert(cronJobStatus({ name: 'a', schedule: '* * * * *', command: 'x', last_status: 'success' }).label === 'ok', 'cronJobStatus: success → ok')
   assert(cronJobStatus({ name: 'a', schedule: '* * * * *', command: 'x' }).label === 'scheduled', 'cronJobStatus: never-run → scheduled')
+  assert(
+    ROUTINE_TEMPLATES.length >= 4 &&
+      new Set(ROUTINE_TEMPLATES.map((t) => t.name)).size === ROUTINE_TEMPLATES.length &&
+      ROUTINE_TEMPLATES.every(
+        (t) =>
+          cronFormReady(t) &&
+          /^python3 -m prometheus(\.jobs\.[a-z_]+| [a-z-]+)$/.test(t.command) &&
+          humanizeCron(t.schedule) === t.cadence
+      ),
+    'ROUTINE_TEMPLATES: unique names, valid 5-field schedules matching cadence, and real runnable Prometheus CLI commands'
+  )
+  assert(
+    isRoutineTemplateInstalled(ROUTINE_TEMPLATES[0], [{ name: ROUTINE_TEMPLATES[0].name, command: 'other' }]) &&
+      isRoutineTemplateInstalled(ROUTINE_TEMPLATES[0], [{ name: 'custom-snap', command: ROUTINE_TEMPLATES[0].command }]) &&
+      !isRoutineTemplateInstalled(ROUTINE_TEMPLATES[0], [{ name: 'other', command: 'python3 -m prometheus doctor' }]),
+    'isRoutineTemplateInstalled matches by name or exact command'
+  )
 
   // ── 16. kanban board helpers (pure) ─────────────────────────────────────────
   console.log('\n[smoke] === 16. kanban helpers ===')

@@ -1,6 +1,6 @@
 import { SoulTab } from './SoulTab'
 import { configTabInMode, configTabVisible } from '@shared/ui-mode'
-import { ROUTINE_TEMPLATES, humanizeCron } from '@shared/routines'
+import { ROUTINE_TEMPLATES, humanizeCron, isRoutineTemplateInstalled, type RoutineTemplate } from '@shared/routines'
 import { useUiMode } from '../ui-mode-store'
 import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import {
@@ -410,6 +410,7 @@ function CronTab({ data }: { data: unknown }) {
   const [command, setCommand] = useState('')
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [addingId, setAddingId] = useState<string | null>(null)
 
   const reload = useCallback((): void => {
     const b = window.beacon
@@ -435,6 +436,21 @@ function CronTab({ data }: { data: unknown }) {
       setErr(cleanErr(e))
     } finally {
       setBusy(false)
+    }
+  }
+
+  const addTemplate = async (tpl: RoutineTemplate): Promise<void> => {
+    const b = window.beacon
+    if (!b || busy || addingId !== null) return
+    setAddingId(tpl.id)
+    setErr(null)
+    try {
+      await b.daemon.write('/api/cron', { name: tpl.name, schedule: tpl.schedule, command: tpl.command }, 'POST')
+      reload()
+    } catch (e) {
+      setErr(cleanErr(e))
+    } finally {
+      setAddingId(null)
     }
   }
 
@@ -468,38 +484,57 @@ function CronTab({ data }: { data: unknown }) {
   return (
     <div>
       <div className="routine-templates" aria-label="Starter routines">
-        {ROUTINE_TEMPLATES.map((tpl) => (
-          <button
-            key={tpl.id}
-            type="button"
-            className="routine-template-card"
-            onClick={() => {
-              setName(tpl.name)
-              setSchedule(tpl.schedule)
-              setCommand(tpl.command)
-              setErr(null)
-            }}
-            title={`Fill form with ${tpl.label} (${tpl.schedule})`}
-          >
-            <div className="routine-template-head">
-              <span className="routine-template-name">{tpl.label}</span>
-              <span className="routine-template-cadence">{tpl.cadence}</span>
+        {ROUTINE_TEMPLATES.map((tpl) => {
+          const installed = isRoutineTemplateInstalled(tpl, jobs)
+          const addDisabled = installed || busy || addingId !== null
+          return (
+            <div key={tpl.id} className="routine-template-card" data-testid={`routine-template-${tpl.id}`}>
+              <div className="routine-template-head">
+                <span className="routine-template-name">{tpl.label}</span>
+                <span className="routine-template-cadence">{tpl.cadence}</span>
+              </div>
+              <div className="routine-template-desc">{tpl.summary}</div>
+              {tpl.requires ? <div style={{ fontSize: 11, color: 'var(--c-text-faint)' }}>{tpl.requires}</div> : null}
+              <div style={{ fontFamily: MONO, fontSize: 11, color: 'var(--c-text-faint)', wordBreak: 'break-all' }}>{tpl.command}</div>
+              <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                <button
+                  type="button"
+                  style={addBtn(addDisabled)}
+                  disabled={addDisabled}
+                  onClick={() => void addTemplate(tpl)}
+                  title={installed ? `${tpl.label} is already scheduled` : `Schedule ${tpl.label} (${tpl.schedule})`}
+                >
+                  {addingId === tpl.id ? 'Adding…' : installed ? 'Added' : '+ Add'}
+                </button>
+                <button
+                  type="button"
+                  style={cronAction}
+                  onClick={() => {
+                    setName(tpl.name)
+                    setSchedule(tpl.schedule)
+                    setCommand(tpl.command)
+                    setErr(null)
+                  }}
+                  title={`Fill form with ${tpl.label} (${tpl.schedule})`}
+                >
+                  Customize
+                </button>
+              </div>
             </div>
-            <div className="routine-template-desc">{tpl.summary}</div>
-          </button>
-        ))}
+          )
+        })}
       </div>
       <div style={cronForm}>
         <input style={cronInput(130)} placeholder="routine-name" value={name} onChange={(e) => setName(e.target.value)} />
-        <input style={cronInput(140)} placeholder="30 7 * * *" value={schedule} onChange={(e) => setSchedule(e.target.value)} />
-        <input style={{ ...cronInput(120), flex: 1, minWidth: 160 }} placeholder="what Prometheus should do" value={command} onChange={(e) => setCommand(e.target.value)} />
+        <input style={cronInput(140)} placeholder="0 8 * * *" value={schedule} onChange={(e) => setSchedule(e.target.value)} />
+        <input style={{ ...cronInput(120), flex: 1, minWidth: 160 }} placeholder="shell command (e.g. python3 -m prometheus doctor)" value={command} onChange={(e) => setCommand(e.target.value)} />
         <button style={addBtn(!ready || busy)} disabled={!ready || busy} onClick={add} title="Create routine">
           Add routine
         </button>
       </div>
       {err ? <div style={{ color: 'var(--c-err)', fontSize: 12, marginBottom: 8 }}>{err}</div> : null}
       {jobs.length === 0 ? (
-        <div style={muted}>No routines scheduled yet — pick a starter template above or enter a schedule.</div>
+        <div style={muted}>No routines scheduled yet — click + Add on a starter above or enter a custom command.</div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {jobs.map((j) => {

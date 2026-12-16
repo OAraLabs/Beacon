@@ -1,5 +1,9 @@
 // Routines — human-friendly starter templates and schedule wording over Prometheus's /api/cron.
 // Pure (no React, no Electron) so renderer panels and headless smokes share one source of truth.
+//
+// IMPORTANT: Prometheus /api/cron executes `command` in a shell vetted by SecurityGate at system
+// trust (not natural-language prompts — scheduled LLM prompts live on Bots). Every starter command
+// below is a real built-in Prometheus CLI job that passes SecurityGate out of the box.
 
 export interface RoutineTemplate {
   id: string
@@ -13,48 +17,68 @@ export interface RoutineTemplate {
   schedule: string
   /** One-sentence explanation of what the routine does. */
   summary: string
-  /** Starter prompt/command sent when the routine fires. */
+  /** Built-in Prometheus CLI command executed when the routine fires. */
   command: string
+  /** Optional prerequisite shown honestly on the card (e.g. Telegram config). */
+  requires?: string
 }
 
 export const ROUTINE_TEMPLATES: readonly RoutineTemplate[] = [
   {
-    id: 'morning-brief',
-    name: 'morning-brief',
-    label: 'Morning Brief',
-    cadence: 'Daily · 07:30',
-    schedule: '30 7 * * *',
-    summary: 'Summarize overnight runs, pending approvals, and priorities for the day.',
-    command: 'Prepare a concise morning brief: overnight runs, anything waiting on me, and top priorities for today.'
+    id: 'db-snapshot',
+    name: 'db-snapshot',
+    label: 'Nightly DB Snapshot',
+    cadence: 'Daily · 03:00',
+    schedule: '0 3 * * *',
+    summary: 'Takes point-in-time consistent SQLite snapshots of your chats and memory under ~/.prometheus/db-snapshots.',
+    command: 'python3 -m prometheus.jobs.db_snapshot'
   },
   {
-    id: 'repo-watchdog',
-    name: 'repo-watchdog',
-    label: 'Repo Watchdog',
-    cadence: 'Every 4 hours',
-    schedule: '0 */4 * * *',
-    summary: 'Check active repos for dirty worktrees, failing checks, or stalled branches.',
-    command: 'Check active workspace repositories for uncommitted changes, failing checks, or stalled branches and report only anomalies.'
+    id: 'daily-briefing',
+    name: 'daily-briefing',
+    label: 'Daily Morning Briefing',
+    cadence: 'Daily · 08:00',
+    schedule: '0 8 * * *',
+    summary: 'Fetches world and market headlines, summarizes them with your primary model, and sends the briefing to Telegram.',
+    command: 'python3 -m prometheus.jobs.daily_briefing',
+    requires: 'Requires Telegram configured in prometheus.yaml.'
   },
   {
-    id: 'evening-wrap',
-    name: 'evening-wrap',
-    label: 'Evening Wind-Down',
-    cadence: 'Daily · 21:00',
-    schedule: '0 21 * * *',
-    summary: 'Distill what shipped today and note open threads for tomorrow.',
-    command: 'Summarize what was accomplished today across recent sessions and list any open follow-ups for tomorrow.'
+    id: 'weekly-doctor',
+    name: 'weekly-doctor',
+    label: 'Weekly Health Check',
+    cadence: 'Mon · 09:00',
+    schedule: '0 9 * * 1',
+    summary: 'Runs Prometheus diagnostics across config, model connectivity, web server, and data directories.',
+    command: 'python3 -m prometheus doctor'
   },
   {
-    id: 'weekly-review',
-    name: 'weekly-review',
-    label: 'Weekly Review',
-    cadence: 'Sundays · 18:00',
-    schedule: '0 18 * * 0',
-    summary: 'Roll up the week’s milestones, spend, and stale tasks.',
-    command: 'Compile a weekly review covering major milestones, recurring issues, and stale board tasks.'
+    id: 'memory-check',
+    name: 'memory-check',
+    label: 'Weekly Memory Audit',
+    cadence: 'Sun · 09:30',
+    schedule: '30 9 * * 0',
+    summary: 'Dry-run report of stale memory facts and wiki pages without modifying anything.',
+    command: 'python3 -m prometheus memory-repair'
+  },
+  {
+    id: 'retention-preview',
+    name: 'retention-preview',
+    label: 'Weekly Retention Preview',
+    cadence: 'Sun · 10:00',
+    schedule: '0 10 * * 0',
+    summary: 'Dry-run preview of old forgotten chats and logs eligible for cleanup without deleting anything.',
+    command: 'python3 -m prometheus retention'
   }
 ]
+
+/** True when a starter routine is already configured on Prometheus (by name or exact command). */
+export function isRoutineTemplateInstalled(
+  tpl: Pick<RoutineTemplate, 'name' | 'command'>,
+  jobs: readonly { name: string; command: string }[]
+): boolean {
+  return jobs.some((j) => j.name === tpl.name || j.command.trim() === tpl.command)
+}
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
