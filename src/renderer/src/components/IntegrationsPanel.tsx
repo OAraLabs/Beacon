@@ -7,7 +7,19 @@ import type {
   ManifestView,
   VitalsPayload
 } from '@shared/integrations'
-import { asBrowser, asControls, asEvents, asVitals, isAuthFailure, isSupportedViewType } from '@shared/integrations'
+import {
+  EMBED_IFRAME_SANDBOX,
+  INTEGRATION_EMBED_SCHEME,
+  asBrowser,
+  asControls,
+  asEvents,
+  asVitals,
+  buildEmbedSrc,
+  isAllowedEmbedUpstream,
+  isAuthFailure,
+  isSupportedViewType
+} from '@shared/integrations'
+import rawExtensionsCatalog from '../extensions-catalog.json'
 import { HomePanel } from './HomePanel'
 import { homeEntryVisible } from '@shared/home-devices'
 import { refreshHomeCapability, useHomeCapability } from '../home-capability-store'
@@ -70,7 +82,15 @@ const tabBtn = (active: boolean): CSSProperties => ({
   background: active ? 'var(--c-arc-soft)' : 'var(--c-inset)', color: 'var(--c-text)'
 })
 // Disabled is a visible state (see DevicesPanel btn): one flag drives prop + style.
-const btn = (disabled = false): CSSProperties => ({ padding: '5px 12px', borderRadius: 6, cursor: disabled ? 'not-allowed' : 'pointer', fontSize: 12, border: '1px solid var(--c-line)', background: 'var(--c-inset)', color: disabled ? 'var(--c-text-faint)' : 'var(--c-text)' })
+const btn = (disabled = false, accent = false): CSSProperties => ({
+  padding: '5px 12px',
+  borderRadius: 6,
+  cursor: disabled ? 'not-allowed' : 'pointer',
+  fontSize: 12,
+  border: `1px solid ${accent ? 'var(--c-arc)' : 'var(--c-line)'}`,
+  background: 'var(--c-inset)',
+  color: disabled ? 'var(--c-text-faint)' : 'var(--c-text)'
+})
 
 /** The DOT's colour — a glyph, so the raw fill values are right. */
 function healthColor(h: IntegrationStatus['health']): string {
@@ -350,6 +370,80 @@ function EventsView({ id, view }: { id: string; view: ManifestView }) {
   )
 }
 
+// ── Embedded workspace renderer (contract `type: "embed"`) ──────────────
+// Renders inside a sandboxed iframe served by main's `beacon-integration://<id>/...`
+// reverse proxy: main owns upstream URLs and keychain tokens; the iframe has its own
+// per-integration origin and zero access to `window.beacon`.
+
+function EmbedView({ id, view }: { id: string; view: ManifestView }) {
+  const iframeRef = useRef<HTMLIFrameElement | null>(null)
+  const src = buildEmbedSrc(id, view)
+  const targetOrigin = `${INTEGRATION_EMBED_SCHEME}://${encodeURIComponent(id.toLowerCase())}`
+
+  const syncTheme = useCallback(() => {
+    const cs = getComputedStyle(document.documentElement)
+    const tokens = {
+      bg: cs.getPropertyValue('--c-base').trim(),
+      raise: cs.getPropertyValue('--c-raise').trim(),
+      line: cs.getPropertyValue('--c-line').trim(),
+      ink: cs.getPropertyValue('--c-text').trim(),
+      muted: cs.getPropertyValue('--c-text-dim').trim(),
+      accent: cs.getPropertyValue('--c-arc').trim()
+    }
+    iframeRef.current?.contentWindow?.postMessage({ type: 'beacon:theme', tokens }, targetOrigin)
+  }, [targetOrigin])
+
+  // Re-sync theme tokens live whenever Beacon's active skin changes.
+  useEffect(() => {
+    const obs = new MutationObserver(() => syncTheme())
+    obs.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'data-theme', 'data-skin', 'style']
+    })
+    return () => obs.disconnect()
+  }, [syncTheme])
+
+  if (!src) {
+    return (
+      <div style={{ ...card, color: 'var(--c-err)' }}>
+        embed view “{view.title}” has an invalid endpoint and cannot be rendered.
+      </div>
+    )
+  }
+
+  return (
+    <iframe
+      ref={iframeRef}
+      data-testid={`integration-embed-${id}`}
+      title={view.title}
+      src={src}
+      onLoad={syncTheme}
+      sandbox={EMBED_IFRAME_SANDBOX}
+      allow="autoplay"
+      referrerPolicy="no-referrer"
+      style={{
+        width: '100%',
+        flex: 1,
+        minHeight: view.embed?.min_height_px ?? 640,
+        border: '1px solid var(--c-line)',
+        borderRadius: 10,
+        background: 'var(--c-base)'
+      }}
+    />
+  )
+}
+
+interface CatalogExtension {
+  id: string
+  name: string
+  category: string
+  summary: string
+  defaultBaseUrl: string
+  installCommand: string
+}
+
+const EXTENSIONS_CATALOG: readonly CatalogExtension[] = rawExtensionsCatalog
+
 // ── Panel ───────────────────────────────────────────────────────────────
 
 export function IntegrationsPanel({ onOpenConnectors }: { onOpenConnectors?: () => void } = {}) {
@@ -396,6 +490,75 @@ export function IntegrationsPanel({ onOpenConnectors }: { onOpenConnectors?: () 
   const views = sel?.manifest?.views ?? []
   const active = views[tab]
   const [onlyProblems, setOnlyProblems] = useState(false)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [drawerCategory, setDrawerCategory] = useState<string>('All')
+  const [connectId, setConnectId] = useState<string | null>(null)
+  const [connectUrl, setConnectUrl] = useState('')
+  const [connectToken, setConnectToken] = useState('')
+  const [connectErr, setConnectErr] = useState('')
+  const [connectBusy, setConnectBusy] = useState(false)
+  const [copiedId, setCopiedId] = useState<string | null>(null)
+
+  const drawerCategories = ['All', ...Array.from(new Set(EXTENSIONS_CATALOG.map((item) => item.category)))]
+  const visibleCatalog =
+    drawerCategory === 'All'
+      ? EXTENSIONS_CATALOG
+      : EXTENSIONS_CATALOG.filter((item) => item.category === drawerCategory)
+
+  const connectFromCatalog = async (item: CatalogExtension): Promise<void> => {
+    if (connectBusy) return
+    const trimmedUrl = connectUrl.trim().replace(/\/+$/, '')
+    if (!isAllowedEmbedUpstream(trimmedUrl, false)) {
+      setConnectErr('Use a loopback http:// or https:// address (127.0.0.1, localhost, or [::1]).')
+      return
+    }
+    const token = connectToken.trim()
+    setConnectToken('')
+    setConnectBusy(true)
+    setConnectErr('')
+    try {
+      const existing = (statuses ?? []).map((s) => s.entry)
+      const prev = existing.find((e) => e.id.toLowerCase() === item.id.toLowerCase())
+      const nextEntry: IntegrationEntry = {
+        id: prev?.id ?? item.id,
+        name: item.name,
+        baseUrl: trimmedUrl,
+        authRef: token ? 'stored' : 'none',
+        enabled: true,
+        ...(prev?.options ? { options: prev.options } : {})
+      }
+      const nextList = prev
+        ? existing.map((e) => (e.id.toLowerCase() === item.id.toLowerCase() ? nextEntry : e))
+        : [...existing, nextEntry]
+      await b.integrations.save(nextList)
+      if (token) {
+        await b.integrations.setToken(nextEntry.id, token)
+      } else if (prev?.authRef === 'stored') {
+        await b.integrations.setToken(nextEntry.id, '')
+      }
+      const fresh = await b.integrations.status()
+      setStatuses(fresh)
+      setSelected(nextEntry.id)
+      setTab(0)
+      setConnectId(null)
+      setDrawerOpen(false)
+    } catch (e) {
+      setConnectErr(String(e).slice(0, 180))
+    } finally {
+      setConnectBusy(false)
+    }
+  }
+
+  const copyInstallCmd = (item: CatalogExtension): void => {
+    void navigator.clipboard?.writeText(item.installCommand).then(
+      () => {
+        setCopiedId(item.id)
+        setTimeout(() => setCopiedId((cur) => (cur === item.id ? null : cur)), 2000)
+      },
+      () => undefined
+    )
+  }
+
   // R12: exceptions first. The list is sorted, the summary counts, the filter hides the healthy.
   const rankHealth = (h: IntegrationStatus['health']): number => (h.state === 'ok' ? 3 : h.state === 'disabled' ? 2 : h.state === 'degraded' ? 1 : 0)
   const ordered = [...(statuses ?? [])].sort((a, z) => rankHealth(a.health) - rankHealth(z.health))
@@ -407,6 +570,23 @@ export function IntegrationsPanel({ onOpenConnectors }: { onOpenConnectors?: () 
       <div style={head}>
         <span style={dim}>Other apps' status and controls</span>
         <span style={{ flex: 1 }} />
+        <button
+          style={{
+            ...btn(),
+            borderColor: drawerOpen ? 'var(--c-arc)' : 'var(--c-line)',
+            background: drawerOpen ? 'var(--c-arc-soft)' : 'var(--c-inset)'
+          }}
+          onClick={() => {
+            setDrawerOpen((v) => !v)
+            setConnectId(null)
+            setConnectToken('')
+            setConnectErr('')
+          }}
+          aria-expanded={drawerOpen}
+          data-testid="browse-extensions-btn"
+        >
+          {drawerOpen ? 'Close Extensions' : 'Browse Extensions'}
+        </button>
         {onOpenConnectors ? (
           <button
             style={{ ...btn(), display: 'inline-flex', alignItems: 'center', gap: 6 }}
@@ -419,6 +599,134 @@ export function IntegrationsPanel({ onOpenConnectors }: { onOpenConnectors?: () 
         ) : null}
       </div>
       <div style={{ ...body, flexDirection: 'column', overflowY: 'auto' }}>
+        {drawerOpen ? (
+          <div style={{ padding: '12px 14px 0', flexShrink: 0 }} data-testid="extensions-drawer">
+            <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ flex: 1, minWidth: 180 }}>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-text)' }}>Companion Extensions</div>
+                  <div style={{ ...dim, fontSize: 11.5 }}>
+                    Local-first apps that plug into Beacon through the generic control-surface contract.
+                  </div>
+                </div>
+                <div style={tabRow} role="group" aria-label="Extension categories">
+                  {drawerCategories.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      style={tabBtn(drawerCategory === cat)}
+                      onClick={() => {
+                        setDrawerCategory(cat)
+                        setConnectId(null)
+                        setConnectToken('')
+                        setConnectErr('')
+                      }}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(270px, 1fr))', gap: 10 }}>
+                {visibleCatalog.map((item) => {
+                  const installed = (statuses ?? []).some((s) => s.entry.id.toLowerCase() === item.id.toLowerCase())
+                  const connecting = connectId === item.id
+                  return (
+                    <div
+                      key={item.id}
+                      data-testid={`extension-catalog-${item.id}`}
+                      style={{
+                        border: `1px solid ${connecting ? 'var(--c-arc)' : 'var(--c-line)'}`,
+                        borderRadius: 8,
+                        background: 'var(--c-raise)',
+                        padding: '10px 12px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-text)' }}>{item.name}</span>
+                        <span style={countBadge}>{item.category}</span>
+                        <span style={{ flex: 1 }} />
+                        <span
+                          style={{
+                            ...mono,
+                            fontSize: 10,
+                            color: installed ? 'var(--c-ok-text)' : 'var(--c-text-dim)'
+                          }}
+                        >
+                          {installed ? 'Installed' : 'Available'}
+                        </span>
+                      </div>
+                      <div style={{ ...dim, fontSize: 11.5, lineHeight: 1.4 }}>{item.summary}</div>
+                      {connecting ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 2 }}>
+                          <input
+                            value={connectUrl}
+                            onChange={(e) => setConnectUrl(e.target.value)}
+                            placeholder={item.defaultBaseUrl}
+                            aria-label={`${item.name} loopback URL`}
+                            style={{ ...mono, background: 'var(--c-inset)', border: '1px solid var(--c-line)', borderRadius: 6, padding: '4px 8px', color: 'var(--c-text)' }}
+                          />
+                          <input
+                            type="password"
+                            value={connectToken}
+                            onChange={(e) => setConnectToken(e.target.value)}
+                            placeholder="Bearer token (optional)"
+                            autoComplete="new-password"
+                            aria-label={`${item.name} bearer token`}
+                            style={{ ...mono, background: 'var(--c-inset)', border: '1px solid var(--c-line)', borderRadius: 6, padding: '4px 8px', color: 'var(--c-text)' }}
+                          />
+                          {connectErr ? <div style={{ color: 'var(--c-err-text)', fontSize: 11 }}>{connectErr}</div> : null}
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <button
+                              type="button"
+                              style={btn(connectBusy, true)}
+                              disabled={connectBusy}
+                              onClick={() => void connectFromCatalog(item)}
+                            >
+                              {connectBusy ? 'Connecting…' : 'Save & Connect'}
+                            </button>
+                            <button
+                              type="button"
+                              style={btn()}
+                              onClick={() => {
+                                setConnectId(null)
+                                setConnectToken('')
+                                setConnectErr('')
+                              }}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 'auto', paddingTop: 4 }}>
+                          <button
+                            type="button"
+                            style={{ ...btn(), borderColor: 'var(--c-arc)' }}
+                            onClick={() => {
+                              setConnectId(item.id)
+                              setConnectUrl(item.defaultBaseUrl)
+                              setConnectToken('')
+                              setConnectErr('')
+                            }}
+                          >
+                            {installed ? 'Reconnect' : 'Connect Existing'}
+                          </button>
+                          <button type="button" style={btn()} onClick={() => copyInstallCmd(item)}>
+                            {copiedId === item.id ? 'Copied' : 'Copy Install Command'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
+        ) : null}
         <div style={{ padding: '12px 14px 0', display: 'flex', flexDirection: 'column', gap: 8, flexShrink: 0 }}>
           {/* Beacon's own voice through Prometheus — not an integration entry (the contract below
               renders OTHER apps from their manifests). Above the connector list: it is the voice
@@ -444,9 +752,14 @@ export function IntegrationsPanel({ onOpenConnectors }: { onOpenConnectors?: () 
                 No integrations yet. An integration puts another app&apos;s status and controls on this page. To add one, add it to
                 Beacon&apos;s integrations file.
               </span>
-              <button style={btn()} onClick={() => void b.integrations.reveal().catch(() => undefined)}>
-                Show the file
-              </button>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button style={{ ...btn(), borderColor: 'var(--c-arc)' }} onClick={() => setDrawerOpen(true)}>
+                  Browse Extensions
+                </button>
+                <button style={btn()} onClick={() => void b.integrations.reveal().catch(() => undefined)}>
+                  Show the file
+                </button>
+              </div>
             </div>
           ) : null}
           {/* R14: the connector picker is a list within the page — one 32px row each, name ·
@@ -555,6 +868,7 @@ export function IntegrationsPanel({ onOpenConnectors }: { onOpenConnectors?: () 
                 active.type === 'vitals' ? <VitalsView id={sel.entry.id} view={active} onlyProblems={onlyProblems} /> :
                 active.type === 'browser' ? <BrowserView id={sel.entry.id} view={active} /> :
                 active.type === 'controls' ? <ControlsView id={sel.entry.id} view={active} /> :
+                active.type === 'embed' ? <EmbedView id={sel.entry.id} view={active} /> :
                 <EventsView id={sel.entry.id} view={active} />
               ) : active ? (
                 <div style={{ ...card, color: 'var(--c-warn)' }}>

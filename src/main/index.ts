@@ -110,6 +110,7 @@ import { homedir, tmpdir } from 'os'
 import { pairingPollMs } from '@shared/join-owner'
 import { PairingWatcher } from './pairing/watcher'
 import { registerIntegrationsHandlers } from './integrations-ipc'
+import { registerIntegrationEmbedProtocol } from './integrations-embed-protocol'
 import { registerVoiceHandlers } from './voice'
 import { registerHandsFreeHandlers } from './vad-client'
 import { grabSource, registerScreenshotHandlers } from './screenshot-ipc'
@@ -2403,9 +2404,9 @@ app.whenReady().then(() => {
           'Content-Security-Policy': [
             // frame-src/img-src admit beacon-artifact: for the rendered-artifact pane. Adding an
             // explicit frame-src also STOPS 'self' frames existing implicitly via default-src —
-            // the only frame this app may host is a sandboxed artifact render.
-            // frame-src blob: is the STAGED-pdf preview (a not-yet-sent file, Chromium's viewer).
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: beacon-artifact:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-src beacon-artifact: blob:"
+            // the only frames this app may host are sandboxed artifact renders, sandboxed
+            // integration embeds (beacon-integration:), and staged PDF previews (blob:).
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: beacon-artifact:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-src beacon-artifact: beacon-integration: blob:"
           ]
         }
       })
@@ -2537,11 +2538,18 @@ app.whenReady().then(() => {
   // future keyed safeStorage blob — never the plaintext registry JSON).
   const integrationTokenStore = (id: string): CredentialStore =>
     new CredentialStore(join(app.getPath('userData'), `integration-${id}.bin`), electronSafeStorageCipher())
-  registerIntegrationsHandlers({
+  const integrationTokenFor = (entry: { id: string; authRef: 'none' | 'stored' }): string | null =>
+    entry.authRef === 'stored' ? integrationTokenStore(entry.id).getToken() : null
+  const integrations = registerIntegrationsHandlers({
     registryFile: () => join(app.getPath('userData'), 'integrations.json'),
-    tokenFor: (entry) => (entry.authRef === 'stored' ? integrationTokenStore(entry.id).getToken() : null),
+    tokenFor: integrationTokenFor,
     setToken: (id, token) => integrationTokenStore(id).setToken(token),
     reveal: (path) => shell.showItemInFolder(path)
+  })
+  // beacon-integration://<id>/<path> — main-process reverse proxy for `type: "embed"` views.
+  registerIntegrationEmbedProtocol({
+    getManager: integrations.getManager,
+    tokenFor: integrationTokenFor
   })
   // Every Prometheus Beacon keeps (docs/MULTI-PROMETHEUS.md §5), with no key in it, and switching to one (§4): its own folder, key
   // and pins, brought up; the app remounts (CACHE_FOLDER_CHANGED). The list in the sidebar is PR 4's; these are what it will call.
