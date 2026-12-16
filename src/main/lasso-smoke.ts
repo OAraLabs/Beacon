@@ -448,10 +448,18 @@ check(cppNoFalseMatch?.kind === 'ask', 'voice grammar rejects symbol-ending pres
 const obfuscatedCopy = parseLassoVoiceCommand('Co\u200bpy\x00 screenshot', voicePresets)
 check(obfuscatedCopy?.kind === 'copy', 'voice grammar normalizes Unicode Cf and Cc control characters')
 
-const jpMathIntent = parseLassoVoiceCommand('Explain 2² = 4 and がんばって', voicePresets)
+const explainJpMath = parseLassoVoiceCommand('Explain 2² = 4 and がんばって', voicePresets)
 check(
-  jpMathIntent?.kind === 'ask' && jpMathIntent.note === 'Explain 2² = 4 and がんばって',
-  'voice grammar preserves math superscripts and Japanese dakuten in Ask notes'
+  explainJpMath?.kind === 'preset' &&
+    explainJpMath.presetId === 'explain' &&
+    explainJpMath.note === '2² = 4 and がんばって',
+  'voice grammar routes "Explain ..." to Explain preset while preserving math superscripts and Japanese dakuten'
+)
+
+const askJpMath = parseLassoVoiceCommand('What does 2² = 4 and がんばって mean?', voicePresets)
+check(
+  askJpMath?.kind === 'ask' && askJpMath.note === 'What does 2² = 4 and がんばって mean?',
+  'voice grammar preserves math superscripts and Japanese dakuten in Ask fallback notes'
 )
 
 check(
