@@ -382,6 +382,22 @@ export function holdsMainKey(devices: unknown): boolean | null {
  *             offered, and a refusal is put in the same plain words.
  */
 export type KeyKnowledge = 'asking' | 'main' | 'device' | 'unknown'
+export type McpWriteScope = 'all' | 'remote_https' | 'none'
+
+/** The daemon's own statement of what writes this Beacon's key may perform (Prometheus 0.10.3+).
+ *  Absent (`null`) on older daemons, where Beacon falls back to `keyKnowledge`. */
+export function parseMcpWriteScope(raw: unknown): McpWriteScope | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const scope = (raw as { write_scope?: unknown }).write_scope
+  if (scope === 'all' || scope === 'remote_https' || scope === 'none') return scope
+  return null
+}
+
+/** True iff an installed server is a remote HTTPS URL server (not a local stdio process or plain HTTP). */
+export function isRemoteHttpsServer(s: Pick<McpServer, 'transport' | 'url'>): boolean {
+  return s.transport !== 'stdio' && typeof s.url === 'string' && /^https:\/\//i.test(s.url.trim())
+}
+
 export function keyKnowledge(answer: { state: 'pending' } | { state: 'failed' } | { state: 'answered'; devices: unknown }): KeyKnowledge {
   if (answer.state === 'pending') return 'asking'
   if (answer.state === 'failed') return 'unknown'
@@ -413,9 +429,11 @@ export function writeFailure(message: string, body?: unknown): { kind: WriteFail
   // Electron wraps a rejected handler's error; the words start after its prefix.
   const m = scrubWriteError((message ?? '').replace(/^Error invoking remote method '[^']*': (?:Error: )?/, ''), body)
   const status = /^HTTP (\d{3})\b/.exec(m)?.[1]
-  if (status === '401') {
+  if (status === '401' || status === '403') {
     if (/global token/i.test(m)) return { kind: 'main-key', words: `${MAIN_KEY_NOTE.title}. ${MAIN_KEY_NOTE.how}` }
-    return { kind: 'key-refused', words: "Prometheus did not accept this Beacon's key. Check the connection in Settings → Connection, then try again." }
+    if (status === '401') {
+      return { kind: 'key-refused', words: "Prometheus did not accept this Beacon's key. Check the connection in Settings → Connection, then try again." }
+    }
   }
   if (!status && /fetch failed|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ETIMEDOUT|timeout|timed out|aborted|network/i.test(m)) {
     return { kind: 'no-answer', words: 'Prometheus did not answer in time. It may still be connecting to the server: check the list here before trying again.' }

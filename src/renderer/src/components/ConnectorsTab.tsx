@@ -3,12 +3,14 @@ import {
   addServerProblem,
   DEFAULT_TOKEN_HEADER,
   healthLabel,
+  isRemoteHttpsServer,
   keyKnowledge,
   MAIN_KEY_NOTE,
   oauthIssuerHostLabel,
   offersWrites,
   MCP_SERVERS_PATH,
   parseMcpServers,
+  parseMcpWriteScope,
   toggleTool,
   toolAllowed,
   urlServerBody,
@@ -586,7 +588,8 @@ function PresetSetupSheet({
   reload,
   onNotice,
   oauthOwner,
-  onOAuthClaim
+  onOAuthClaim,
+  allowLocal = true
 }: {
   preset: ConnectorPreset
   onClose: () => void
@@ -594,6 +597,7 @@ function PresetSetupSheet({
   onNotice: (words: string) => void
   oauthOwner: string | null
   onOAuthClaim: (owner: string | null) => void
+  allowLocal?: boolean
 }) {
   const ownerKey = `preset:${preset.id}`
   const [draft, setDraft] = useState<PresetDraft>(() => initialPresetDraft(preset))
@@ -666,7 +670,11 @@ function PresetSetupSheet({
 
   const submitToken = async (): Promise<void> => {
     if (busy || oauthStage !== 'idle') return
-    const problem = presetProblem(preset, draft)
+    const problem =
+      presetProblem(preset, draft) ||
+      (!allowLocal && !/^https:\/\//i.test((preset.urlEditable ? draft.url : preset.url).trim())
+        ? 'Owner devices can add https:// remote servers; plain http:// servers require the main key.'
+        : '')
     if (problem) {
       setNote(problem)
       return
@@ -702,7 +710,11 @@ function PresetSetupSheet({
 
   const startOAuth = async (): Promise<void> => {
     if (busy || oauthStage !== 'idle') return
-    const problem = presetOAuthProblem(preset, draft)
+    const problem =
+      presetOAuthProblem(preset, draft) ||
+      (!allowLocal && !/^https:\/\//i.test((preset.urlEditable ? draft.url : preset.url).trim())
+        ? 'Owner devices can add https:// remote servers; plain http:// servers require the main key.'
+        : '')
     if (problem) {
       setNote(problem)
       return
@@ -1091,7 +1103,15 @@ type AddKind = 'url' | 'command'
 /** Add a custom server: one at an address (with the token it signs in with), or a command that runs on
  *  the Prometheus computer. The token is held only in this form's state, sent once in the POST,
  *  and dropped when the POST answers (@shared/connectors, "WHERE THE TOKEN GOES"). */
-function AddServerForm({ reload, onNotice }: { reload: () => void; onNotice: (words: string) => void }) {
+function AddServerForm({
+  reload,
+  onNotice,
+  allowLocal = true
+}: {
+  reload: () => void
+  onNotice: (words: string) => void
+  allowLocal?: boolean
+}) {
   const [openForm, setOpenForm] = useState(false)
   const [kind, setKind] = useState<AddKind>('url')
   const [name, setName] = useState('')
@@ -1110,8 +1130,12 @@ function AddServerForm({ reload, onNotice }: { reload: () => void; onNotice: (wo
   }
   const submit = async (): Promise<void> => {
     if (busy) return
+    const effectiveKind: AddKind = allowLocal ? kind : 'url'
     const form = { name, url, transport, token, headerName: otherHeader ? headerName : DEFAULT_TOKEN_HEADER }
-    const problem = kind === 'url' ? urlServerProblem(form) : addServerProblem({ name, transport: 'stdio', command })
+    const problem =
+      effectiveKind === 'url'
+        ? urlServerProblem(form) || (!allowLocal && !/^https:\/\//i.test(url.trim()) ? 'Owner devices can add https:// remote servers; plain http:// servers require the main key.' : '')
+        : addServerProblem({ name, transport: 'stdio', command })
     if (problem) {
       setNote(problem)
       return
@@ -1119,8 +1143,8 @@ function AddServerForm({ reload, onNotice }: { reload: () => void; onNotice: (wo
     setBusy(true)
     setNote('Adding… Prometheus connects to the server before it answers, which can take a little while.')
     const parts = command.trim().split(/\s+/)
-    const body = kind === 'url' ? urlServerBody(form) : { name: name.trim(), command: parts[0], args: parts.slice(1) }
-    const hadToken = kind === 'url' && !!token.trim()
+    const body = effectiveKind === 'url' ? urlServerBody(form) : { name: name.trim(), command: parts[0], args: parts.slice(1) }
+    const hadToken = effectiveKind === 'url' && !!token.trim()
     try {
       const r = (await window.beacon?.daemon.write(MCP_SERVERS_PATH, body, 'POST')) as { error?: string; applies?: string } | null
       setToken('')
@@ -1161,31 +1185,37 @@ function AddServerForm({ reload, onNotice }: { reload: () => void; onNotice: (wo
   const hint: CSSProperties = { fontSize: 11, color: 'var(--c-text-dim)', lineHeight: 1.4 }
   return (
     <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
-      <div style={{ display: 'flex', gap: 6 }} role="group" aria-label="Where the server is">
-        <button
-          style={pick('url')}
-          aria-pressed={kind === 'url'}
-          onClick={() => {
-            setKind('url')
-            setNote('')
-          }}
-        >
-          At an address
-        </button>
-        <button
-          style={pick('command')}
-          aria-pressed={kind === 'command'}
-          onClick={() => {
-            setKind('command')
-            setToken('')
-            setNote('')
-          }}
-        >
-          A command on the Prometheus computer
-        </button>
-      </div>
+      {allowLocal ? (
+        <div style={{ display: 'flex', gap: 6 }} role="group" aria-label="Where the server is">
+          <button
+            style={pick('url')}
+            aria-pressed={kind === 'url'}
+            onClick={() => {
+              setKind('url')
+              setNote('')
+            }}
+          >
+            At an address
+          </button>
+          <button
+            style={pick('command')}
+            aria-pressed={kind === 'command'}
+            onClick={() => {
+              setKind('command')
+              setToken('')
+              setNote('')
+            }}
+          >
+            A command on the Prometheus computer
+          </button>
+        </div>
+      ) : (
+        <div style={hint}>
+          Add a remote <span style={{ fontFamily: MONO }}>https://</span> MCP server. Local command servers require the main key (Settings → Connection → Advanced).
+        </div>
+      )}
       <input style={{ ...input, width: 200 }} placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} aria-label="Server name" />
-      {kind === 'command' ? (
+      {allowLocal && kind === 'command' ? (
         <input
           style={input}
           placeholder="Command (runs on the Prometheus computer, e.g. uvx mcp-server-time)"
@@ -1301,8 +1331,11 @@ export function ConnectorsTab({ initial, reload }: { initial: unknown; reload: (
     )
 
   const servers = parseMcpServers(initial)
+  const wireWriteScope = parseMcpWriteScope(initial)
   const onNote = (id: string, n: string): void => setNotes((prev) => ({ ...prev, [id]: n }))
-  const canWrite = offersWrites(key)
+  const canWriteAll = wireWriteScope !== null ? wireWriteScope === 'all' : offersWrites(key)
+  const canWrite = wireWriteScope !== null ? wireWriteScope === 'all' || wireWriteScope === 'remote_https' : offersWrites(key)
+  const showMainKeyBanner = wireWriteScope === null && key === 'device'
   const filteredCatalog = filterConnectorCatalog(query, category)
   const showInstalled = scope === 'all' || scope === 'installed'
   const showGallery = scope === 'all' || scope === 'gallery'
@@ -1343,7 +1376,7 @@ export function ConnectorsTab({ initial, reload }: { initial: unknown; reload: (
         </div>
       ) : null}
 
-      {key === 'device' ? (
+      {showMainKeyBanner ? (
         <div style={{ ...card, marginBottom: 12 }} role="note" aria-label={MAIN_KEY_NOTE.title}>
           <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-text)', marginBottom: 4 }}>{MAIN_KEY_NOTE.title}</div>
           <div style={{ fontSize: 12, color: 'var(--c-text-dim)', lineHeight: 1.5 }}>{MAIN_KEY_NOTE.body}</div>
@@ -1359,6 +1392,15 @@ export function ConnectorsTab({ initial, reload }: { initial: unknown; reload: (
         </div>
       ) : null}
 
+      {wireWriteScope === 'none' ? (
+        <div style={{ ...card, marginBottom: 12 }} role="note">
+          <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-text)', marginBottom: 4 }}>Connector changes are disabled on this Prometheus</div>
+          <div style={{ fontSize: 12, color: 'var(--c-text-dim)', lineHeight: 1.5 }}>
+            <span style={{ fontFamily: MONO }}>mcp.rest_management</span> is set to <span style={{ fontFamily: MONO }}>false</span> in <span style={{ fontFamily: MONO }}>prometheus.yaml</span>.
+          </div>
+        </div>
+      ) : null}
+
       {/* ── Installed MCP servers ───────────────────────────────────────────── */}
       {showInstalled ? (
         <section style={{ marginBottom: showGallery ? 20 : 8 }}>
@@ -1367,7 +1409,7 @@ export function ConnectorsTab({ initial, reload }: { initial: unknown; reload: (
               Installed connectors · {servers.length}
             </div>
             {canWrite ? (
-              <AddServerForm reload={reload} onNotice={publishNotice} />
+              <AddServerForm reload={reload} onNotice={publishNotice} allowLocal={canWriteAll} />
             ) : null}
           </div>
           {servers.length === 0 ? (
@@ -1382,7 +1424,7 @@ export function ConnectorsTab({ initial, reload }: { initial: unknown; reload: (
               onNote={onNote}
               note={notes[s.id]}
               reload={reload}
-              canWrite={canWrite}
+              canWrite={canWriteAll || (canWrite && isRemoteHttpsServer(s))}
               onNotice={publishNotice}
               oauthOwner={oauthOwner}
               onOAuthClaim={setOauthOwner}
@@ -1432,6 +1474,7 @@ export function ConnectorsTab({ initial, reload }: { initial: unknown; reload: (
               onNotice={publishNotice}
               oauthOwner={oauthOwner}
               onOAuthClaim={setOauthOwner}
+              allowLocal={canWriteAll}
             />
           ) : null}
 
@@ -1539,7 +1582,7 @@ export function ConnectorsTab({ initial, reload }: { initial: unknown; reload: (
                             >
                               {active ? 'Close' : '+'}
                             </button>
-                          ) : key === 'device' ? (
+                          ) : showMainKeyBanner ? (
                             <button
                               style={{ ...btn(), color: 'var(--c-text-dim)' }}
                               onClick={() => window.dispatchEvent(new CustomEvent('beacon:open-settings', { detail: { section: 'connection' } }))}

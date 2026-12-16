@@ -18,11 +18,13 @@ import {
   type McpToolInfo,
   DEFAULT_TOKEN_HEADER,
   isLoopbackHost,
+  isRemoteHttpsServer,
   MAIN_KEY_NOTE,
   holdsMainKey,
   keyKnowledge,
   offersWrites,
   parseMcpOAuth,
+  parseMcpWriteScope,
   scrubSecret,
   scrubWriteError,
   tokenHeaderValue,
@@ -205,6 +207,17 @@ console.log('[smoke] === 4c. who may change the list, and what a failed write is
   const mainKey = writeFailure(`${WRAP}HTTP 401: POST /api/mcp/servers — {"error":"defining an MCP server starts a process on this host; that requires the global token, not a device token"}`)
   assert(mainKey.kind === 'main-key' && mainKey.words.startsWith(MAIN_KEY_NOTE.title) && mainKey.words.includes('Settings → Connection → Advanced'), "Prometheus's own 401 for these routes is the main-key note, with where to enter it")
   assert(!/global token|device token|HTTP 401|remote method/.test(mainKey.words), "in Beacon's words: no status, no IPC wrapper, not the daemon's phrasing")
+  const ownerLocal403 = writeFailure(`${WRAP}HTTP 403: POST /api/mcp/servers — {"error":"defining a local or plain-HTTP MCP server starts a process or sends plaintext traffic on this host; that requires the global token, not a device token"}`)
+  assert(ownerLocal403.kind === 'main-key' && ownerLocal403.words.startsWith(MAIN_KEY_NOTE.title), 'an owner-device 403 for a local/plain-HTTP server also maps to the main-key note')
+
+  // write_scope wire parsing + remote-HTTPS classification (Prometheus 0.10.3+)
+  assert(parseMcpWriteScope({ write_scope: 'all', servers: [] }) === 'all', 'write_scope: all parses')
+  assert(parseMcpWriteScope({ write_scope: 'remote_https', servers: [] }) === 'remote_https', 'write_scope: remote_https parses')
+  assert(parseMcpWriteScope({ write_scope: 'none', servers: [] }) === 'none', 'write_scope: none parses')
+  assert(parseMcpWriteScope({ servers: [] }) === null && parseMcpWriteScope({ write_scope: 'bogus' }) === null && parseMcpWriteScope(null) === null, 'absent or unknown write_scope falls back to null (legacy daemon path)')
+  assert(isRemoteHttpsServer({ transport: 'http', url: 'https://mcp.notion.com/mcp' }) === true, 'https:// remote server is classified as remote HTTPS')
+  assert(isRemoteHttpsServer({ transport: 'http', url: 'http://127.0.0.1:8123/mcp' }) === false, 'plain http:// server is NOT classified as remote HTTPS')
+  assert(isRemoteHttpsServer({ transport: 'stdio' }) === false, 'stdio server is NOT classified as remote HTTPS')
   const revoked = writeFailure(`${WRAP}HTTP 401: POST /api/mcp/servers — {"error":"unauthorized — set Authorization: Bearer <token>"}`)
   assert(revoked.kind === 'key-refused' && !revoked.words.includes('main key'), 'any other 401 is this Beacon\'s key being refused, not "use the main key"')
   const quoted = writeFailure(`${WRAP}HTTP 400: POST /api/mcp/servers — {"error":"the server answered HTTP 401 to the handshake"}`)
@@ -228,7 +241,14 @@ console.log('[smoke] === 4d. the call sites use these rules ===')
 {
   const view = readFileSync(join(process.cwd(), 'src/renderer/src/components/ConnectorsTab.tsx'), 'utf8')
   assert(!/settings\.set\(/.test(view) && !/localStorage|sessionStorage/.test(view) && !/console\.(log|warn|error|info)\(/.test(view), 'the tab writes nothing to settings or browser storage, and logs nothing')
-  assert(/const canWrite = offersWrites\(key\)/.test(view) && /\{canWrite \? \(\s*<AddServerForm/.test(view) && /canWrite=\{canWrite\}/.test(view), 'the form and the cards are offered by offersWrites, from keyKnowledge')
+  assert(
+    /const wireWriteScope = parseMcpWriteScope\(initial\)/.test(view) &&
+      /const canWriteAll = wireWriteScope !== null \? wireWriteScope === 'all' : offersWrites\(key\)/.test(view) &&
+      /const canWrite = wireWriteScope !== null \? wireWriteScope === 'all' \|\| wireWriteScope === 'remote_https' : offersWrites\(key\)/.test(view) &&
+      /\{canWrite \? \(\s*<AddServerForm[^>]*allowLocal=\{canWriteAll\}/.test(view) &&
+      /canWrite=\{canWriteAll \|\| \(canWrite && isRemoteHttpsServer\(s\)\)\}/.test(view),
+    'the form and cards honor wire write_scope (unlocking remote https:// for owner devices) and fall back to offersWrites(key) on older daemons'
+  )
   assert(/keyKnowledge\(\{ state: 'answered', devices: d \}\)/.test(view) && /keyKnowledge\(\{ state: 'failed' \}\)/.test(view), 'which is fed the real answer, and a failed read as a failed read')
   assert((view.match(/writeFailure\(/g) ?? []).length >= 3 && !/e\.message\.slice/.test(view), 'every failure is shown through writeFailure, with the body that was sent')
   assert(/if \(f\.kind === 'no-answer'\) \{[\s\S]{0,400}reload\(\)/.test(view), 'no answer reloads the list instead of asking for the token again')
