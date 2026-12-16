@@ -30,7 +30,7 @@ passes with it.
 ## How changes are reviewed and merged
 
 - **Checks:** Automated CI checks and `npm run verify` (typecheck, lints, build, and all smoke tests) must pass before merge.
-- **Independent review:** Every pull request requires at least one independent review from a reviewer who did not author the change. Changes touching security-sensitive areas — **pairing, credentials, approvals, pause/resume, links, or networking** — require **two independent reviews**.
+- **Independent review:** Every pull request requires at least one independent review from a reviewer who did not author the change. Changes touching security-sensitive areas — **pairing, credentials, approvals, pause/resume, links, networking, or privacy settings (what may be sent to hosted models)** — require **two independent reviews**.
 - **Merging:** Approved pull requests are **squash-merged** into `main` on the maintainer's go. Direct pushes to `main` are not used.
 - **Security reports:** Report vulnerabilities privately through [SECURITY.md](SECURITY.md) only — never in a public issue or pull request.
 - **AI assistance:** AI coding assistants are used in this repository. Contributors, whether human or AI-assisted, remain responsible for understanding, testing, and verifying every change they submit.
