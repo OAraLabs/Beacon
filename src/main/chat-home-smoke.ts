@@ -16,7 +16,16 @@
  * FAIL-LOUD: every check increments `checks`; at the end `checks === FIXED` or the run FAILS (a
  * skipped section can't false-pass). A thrown error exits non-zero.
  */
-import { resolveLaunchTarget, isHome, beginFromHome, HOME, LAST_SESSION_KEY } from '@shared/chat-home'
+import {
+  resolveLaunchTarget,
+  isHome,
+  beginFromHome,
+  HOME,
+  LAST_SESSION_KEY,
+  FIRST_RUN_STRIP_DISMISSED_KEY,
+  FIRST_RUN_TRY_ITEMS,
+  showFirstRunStrip
+} from '@shared/chat-home'
 
 let failures = 0
 let checks = 0
@@ -36,7 +45,7 @@ if (
   process.exit(1)
 }
 
-const FIXED = 22
+const FIXED = 28
 
 async function main(): Promise<void> {
   // ── 1. launch-restore resolution ── [6]
@@ -119,6 +128,27 @@ async function main(): Promise<void> {
   assert(stagedText === 'first message', 'submit: first message is trimmed before staging')
   assert(seq.join(',') === 'create,open,stage', 'submit: order is mint → focus → stage (newChat THEN send-into-it)')
   assert(openId === null, 'submit: success path is independent of the earlier failure path (no cross-talk)')
+
+  // ── 4. first-run "3 things to try first" strip ── [6]
+  assert(
+    FIRST_RUN_TRY_ITEMS.length === 3 &&
+      FIRST_RUN_TRY_ITEMS[0].kind === 'prompt' &&
+      FIRST_RUN_TRY_ITEMS[1].kind === 'config' &&
+      FIRST_RUN_TRY_ITEMS[1].tab === 'connectors' &&
+      FIRST_RUN_TRY_ITEMS[2].kind === 'config' &&
+      FIRST_RUN_TRY_ITEMS[2].tab === 'cron' &&
+      FIRST_RUN_STRIP_DISMISSED_KEY.length > 0,
+    'first-run strip: exactly 3 items (workspace prompt, Connectors, Routines) with a persisted dismiss key'
+  )
+  assert(!showFirstRunStrip({ dismissedRaw: null, loaded: false, sessionCount: 0, limited: false }), 'first-run strip: hidden until settings finish loading (never flashes)')
+  assert(showFirstRunStrip({ dismissedRaw: null, loaded: true, sessionCount: 0, limited: false }), 'first-run strip: visible for a fresh owner with 0 sessions')
+  assert(showFirstRunStrip({ dismissedRaw: null, loaded: true, sessionCount: 2, limited: false }), 'first-run strip: visible while early (<= 2 sessions)')
+  assert(!showFirstRunStrip({ dismissedRaw: '1', loaded: true, sessionCount: 0, limited: false }), 'first-run strip: stays hidden once dismissed')
+  assert(
+    !showFirstRunStrip({ dismissedRaw: null, loaded: true, sessionCount: 3, limited: false }) &&
+      !showFirstRunStrip({ dismissedRaw: null, loaded: true, sessionCount: 0, limited: true }),
+    'first-run strip: hidden once returning (> 2 sessions) or on limited/approved devices'
+  )
 
   // ── fail-loud count guard ──
   if (checks !== FIXED) {

@@ -5450,6 +5450,93 @@ body.is-resizing-panel {
   border-style: dashed;
   color: var(--ink4);
 }
+/* Dismissible "3 things to try first" strip on ChatHome for fresh users (<= 2 chats). */
+.first-run-strip {
+  width: 100%;
+  max-width: var(--measure, 720px);
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  background: var(--node);
+  text-align: left;
+}
+.first-run-strip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.first-run-strip-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink3);
+}
+.first-run-strip-dismiss {
+  border: none;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: var(--ink3);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.first-run-strip-dismiss:hover {
+  color: var(--ink2);
+  background: var(--line2);
+}
+.first-run-strip-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 640px) {
+  .first-run-strip-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.first-run-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 11px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.first-run-card:hover {
+  border-color: var(--accent);
+}
+.first-run-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.first-run-card-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink2);
+}
+.first-run-card-detail {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink3);
+}
+.first-run-card-cta {
+  margin-top: auto;
+  padding-top: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--sang-text);
+}
 
 /* ── Onboarding v0.4.0 (docs/ONBOARDING-v0.4.0.md): Welcome, the question, the tour, the empty home ──
    One card, one decision. Built from the setup card's own pieces (.setup-card, .setup-connect,

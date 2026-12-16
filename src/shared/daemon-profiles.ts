@@ -14,7 +14,7 @@ import { GYM_CONTROL_ADDRESS_KEY } from './gym-control'
 import { TODAY_SEEN_KEY } from './today'
 import { CREDENTIAL_KIND_KEY } from './model-setup'
 import { DRAFT_PREFIX } from './drafts'
-import { LAST_SESSION_KEY } from './chat-home'
+import { FIRST_RUN_STRIP_DISMISSED_KEY, LAST_SESSION_KEY } from './chat-home'
 import { NOTIFY_PREFS_KEY } from './notification-prefs'
 import { FIRST_FLIGHT_DISMISSED_KEY, FIRST_FLIGHT_DONE_KEY, FIRST_FLIGHT_OFFERED_KEY } from './setup-wizard'
 import { ONBOARDING_BROWSING_KEY, ONBOARDING_KNOWN_KEY, ONBOARDING_LAN_ASKED_KEY } from './onboarding'
@@ -86,6 +86,7 @@ export const BEACON_SETTING_KEYS: readonly string[] = [
   FIRST_FLIGHT_OFFERED_KEY,
   FIRST_FLIGHT_DONE_KEY,
   FIRST_FLIGHT_DISMISSED_KEY,
+  FIRST_RUN_STRIP_DISMISSED_KEY,
   ONBOARDING_BROWSING_KEY,
   ONBOARDING_KNOWN_KEY,
   ONBOARDING_LAN_ASKED_KEY,

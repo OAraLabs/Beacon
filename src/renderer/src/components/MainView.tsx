@@ -2371,6 +2371,11 @@ export function MainView() {
                   onDictationConsumed={() => setDictated(null)}
                   voiceNotice={voiceNotice}
                   onManagePrompts={(draft) => setPromptsDialog({ draft })}
+                  sessionCount={sessions.length}
+                  onOpenConfigTab={(tab) => {
+                    setConfigTab(tab)
+                    setView('config')
+                  }}
                 />
               ) : focused && activePopped ? (
                 <div className="popped-placeholder" role="status">
