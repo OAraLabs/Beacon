@@ -4,6 +4,37 @@ Beacon's releases, newest first. Installers for each published version are on th
 [Releases](https://github.com/OAraLabs/beacon/releases) page, which is also the update feed: Beacon 0.3.0 and
 later update themselves.
 
+## 0.6.5 (2026-12-16)
+
+Beacon 0.6.5 makes the first run easier (a free Google Gemini option, local AI apps found on their own, starter routines and a "3 things to try first" strip), lets an owner-paired Beacon manage remote HTTPS connectors, gives integrations an embedded view, folds Screen Lasso into Beacon's one menu-bar icon, and adds a double-Esc stop for desktop tasks.
+
+> **Prometheus version note:** managing remote HTTPS connectors from an owner-paired Beacon (`#150`) needs **Prometheus 0.10.3 or later**. Everything else works with Prometheus 0.10.2.
+
+### First run
+- **Start free with Google (Gemini) (`#149`).** The "Connect a cloud AI" screen offers a free Google AI Studio key with no credit card, alongside OpenRouter. The card and the key screen say that free usage has tighter limits and that Google may use it to improve its service.
+- **Local AI apps found on their own (`#152`).** "Privately on this Mac" is no longer "Coming soon": when Ollama, LM Studio or llama.cpp is already running with a usable model, onboarding offers it and sets Prometheus up with it.
+- **Starter routines that run (`#153`).** The routine templates were English prompts that the cron runner could not execute; they are now built-in Prometheus jobs, each added with one click.
+- **3 things to try first (`#154`).** New users see a dismissible strip on the chat home pointing at tools on their workspace, Connectors and Routines.
+- **Free starter hint in Config → Models (`#140`).** One line names the providers with free, no-card keys and notes their tighter limits and logging.
+
+### Connectors and integrations
+- **Owner devices manage remote HTTPS connectors (`#150`, needs Prometheus 0.10.3).** A Beacon paired as an owner can add, change, remove and sign in to connectors at public `https://` addresses. Local commands and private addresses still need the main key.
+- **Railway preset and quicker presets (`#138`).** Adds Railway's remote MCP server, one-click preset setup and a shortcut to the device-key settings.
+- **Official brand logos (`#137`)** for 21 more gallery presets, on larger tiles.
+- **Embedded integration views (`#156`).** An integration can show its own page inside Beacon through `beacon-integration://`, which Beacon's main process proxies to the integration's local address and adds its key there; the page never sees the key, and requests from one integration's page to another's are refused. Remote embeds stay off. Workspace → Integrations also gets a Browse Extensions drawer.
+
+### Screen Lasso and computer use
+- **One menu-bar icon (`#142`, `#143`).** Beacon and Screen Lasso share a single Armilla icon; the Lasso bar puts Copy and Record first, adds one-click Ask and takes spoken context.
+- **Lasso sessions get their own label (`#148`):** an `LA` badge and a Lasso filter in the sidebar.
+- **Double-Esc stops a desktop task (`#151`),** and Lasso voice commands resolve locally from a small grammar.
+- **Hosted captures stay off by default (`#145`, `#147`).** #145 briefly turned on sending Lasso captures to hosted models by default; #147 restored the default to off. Its other fixes (auto-copy, text drafts, the window pill) stay.
+
+### Workspace and look
+- **Codex Forge look for Coding and Workspace (`#136`, `#139`),** with Cards/List views for Artifacts; also fixes Bots → Create a bot, where a chosen starter unchecked itself.
+- **Artifact thumbnails and export (`#141`):** previews on gallery cards and one-click PNG, PDF or source export.
+- **OAra monogram beside the Beacon header (`#146`).**
+- **Docs (`#144`, `#155`):** a README walkthrough and a review-and-merge policy with a pull request checklist.
+
 ## 0.6.4 (2026-12-13)
 
 Beacon 0.6.4 expands the **MCP Connector Gallery** to 32 presets (including 6 official **Google Workspace** remote MCP servers with pre-registered Desktop OAuth client-app sign-in), adds custom cloud model version management in **Config → Models**, brings **Gym Promote / Roll back** and the **Codex Forge** visual upgrade, improves native **Linux Wayland / Omarchy** support, and fixes bottom scroll clipping in **Workspace → Integrations**.
