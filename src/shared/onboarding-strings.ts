@@ -175,7 +175,7 @@ export const COPY = {
       geminiFree: {
         title: 'Start free with Google (Gemini)',
         tag: 'Free · no card',
-        detail: 'Get a free key from Google AI Studio with no credit card — great for trying Prometheus out.'
+        detail: 'Get a free key from Google AI Studio with no credit card — great for trying Prometheus out. Google may use free-tier usage to improve its service.'
       },
       otherOptions: 'Other options',
       anthropic: 'Use a key from Anthropic (Claude)',
