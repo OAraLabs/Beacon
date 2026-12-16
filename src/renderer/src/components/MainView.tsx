@@ -86,6 +86,7 @@ import { IntegrationsPanel } from './IntegrationsPanel'
 import { BoardPanel } from './BoardPanel'
 import { SkillsPanel } from './SkillsPanel'
 import { GatewayStoreProvider } from '../gateway-store'
+import { ComputerEmergencyStop } from './ComputerEmergencyStop'
 import { PreviewProvider, usePreview } from '../preview-store'
 import { PreviewPane } from './PreviewPane'
 import { ComposeRelay } from '../browser/ComposeRelay'
@@ -2700,6 +2701,7 @@ export function MainView() {
         />
       ) : null}
       {promptsDialog ? <SavedPromptsDialog draft={promptsDialog.draft} onUse={insertSavedPrompt} onClose={() => setPromptsDialog(null)} /> : null}
+      <ComputerEmergencyStop onNotify={raiseToast} />
       <ToastStack toasts={toasts} onDismiss={(id) => setToasts((prev) => dismissToast(prev, id))} />
       {/* Hands-free, made visible. The Voice segment always started the mic and the VAD; what it
           never did was SHOW you that, so pressing it looked like nothing happened. */}

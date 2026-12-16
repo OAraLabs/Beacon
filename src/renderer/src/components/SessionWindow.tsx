@@ -5,6 +5,7 @@ import { pinBody } from '@shared/session-pins'
 import { ChatShell } from './ChatShell'
 import { ErrorBoundary } from './ErrorBoundary'
 import { GatewayStoreProvider } from '../gateway-store'
+import { ComputerEmergencyStop } from './ComputerEmergencyStop'
 import { PreviewProvider } from '../preview-store'
 import { loadAndApplyTheme } from '../theme/apply-theme'
 
@@ -95,6 +96,7 @@ export function SessionWindow({ sessionId }: { sessionId: string }) {
 
   return (
     <GatewayStoreProvider>
+      <ComputerEmergencyStop />
       <PreviewProvider>
         <div className="session-window" data-session-window={sessionId}>
           {closing ? (

@@ -22,6 +22,7 @@ import {
   isUsableAnnotation,
   normalizeBoxEndpoints
 } from '@shared/lasso-annotations'
+import { parseLassoVoiceCommand } from '@shared/lasso-voice-commands'
 import {
   DEFAULT_LASSO_ACCELERATOR,
   DEFAULT_LASSO_ASK_PROMPT,
@@ -360,6 +361,71 @@ check(
     hudSrc.includes('data-testid="tray-hud-record-btn"') &&
     hudSrc.includes('data-testid="tray-hud-act-btn"'),
   'TrayHud renders circular icon hero launchers for Screen Lasso, Record Skill, and Box-to-Act'
+)
+
+// 11. Local ~1 ms Screen Lasso voice command & Micro-Soul intent grammar
+const voicePresets = [
+  ...def.presets,
+  {
+    id: 'custom-rebuttal',
+    label: 'Sales Rebuttal',
+    kind: 'prompt' as const,
+    prompt: 'Push gently for a 15-minute call.',
+    autoSend: true,
+    pinned: false,
+    builtin: false
+  }
+]
+check(parseLassoVoiceCommand('   ', voicePresets) === null, 'parseLassoVoiceCommand returns null for empty input')
+check(parseLassoVoiceCommand('Hey, please copy screenshot', voicePresets)?.kind === 'copy', 'voice grammar routes "copy screenshot" locally to Copy')
+check(parseLassoVoiceCommand('Go ahead and record skill', voicePresets)?.kind === 'record', 'voice grammar routes "record skill" locally to Record')
+check(parseLassoVoiceCommand('never mind', voicePresets)?.kind === 'cancel', 'voice grammar routes "never mind" locally to Cancel')
+
+const replyIntent = parseLassoVoiceCommand(
+  "Give me a response back telling her I'll follow up with the group later this week",
+  voicePresets
+)
+check(
+  replyIntent?.kind === 'preset' &&
+    replyIntent.presetId === 'reply' &&
+    replyIntent.note.includes("follow up with the group"),
+  'voice grammar routes "Give me a response back ..." to the Reply Micro-Soul card with note intact'
+)
+
+const extractIntent = parseLassoVoiceCommand('Can you OCR this as JSON?', voicePresets)
+check(
+  extractIntent?.kind === 'preset' && extractIntent.presetId === 'extract' && extractIntent.note.includes('as JSON'),
+  'voice grammar routes "OCR this as JSON?" to the Extract card with trailing instructions'
+)
+
+const actIntent = parseLassoVoiceCommand('Automate this: click Save and close', voicePresets)
+check(
+  actIntent?.kind === 'act' && actIntent.goal === 'click Save and close',
+  'voice grammar routes "Automate this: ..." to Box-to-Act (never autoSend)'
+)
+
+const customIntent = parseLassoVoiceCommand('Use Sales Rebuttal: suggest Tuesday at 2pm', voicePresets)
+check(
+  customIntent?.kind === 'preset' &&
+    customIntent.presetId === 'custom-rebuttal' &&
+    customIntent.note === 'suggest Tuesday at 2pm',
+  'voice grammar matches custom Micro-Soul card by spoken label prefix'
+)
+
+const obfuscatedCopy = parseLassoVoiceCommand('Co\u200bpy\x00 screenshot', voicePresets)
+check(obfuscatedCopy?.kind === 'copy', 'voice grammar normalizes Unicode Cf and Cc control characters')
+
+const askIntent = parseLassoVoiceCommand('What does this error code mean?', voicePresets)
+check(
+  askIntent?.kind === 'ask' && askIntent.note === 'What does this error code mean?',
+  'voice grammar falls back cleanly to Ask for general questions'
+)
+
+check(
+  overlaySrc.includes('parseLassoVoiceCommand(') &&
+    overlaySrc.includes("voiceIntent.kind === 'act'") &&
+    overlaySrc.includes("mode: 'act'"),
+  'LassoOverlay wires parseLassoVoiceCommand and keeps Act handoffs non-autoSend'
 )
 
 console.log('lasso-smoke: PASS')

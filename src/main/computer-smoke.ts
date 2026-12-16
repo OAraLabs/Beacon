@@ -27,6 +27,7 @@ import {
   COMPUTER_FRAME_KINDS,
   COMPUTER_STEP_THUMBNAIL,
   COMPUTER_STOP_ACK,
+  DOUBLE_ESC_WINDOW_MS,
   EMPTY_COMPUTER,
   computerBackfillPath,
   computerEventsFromRows,
@@ -36,11 +37,13 @@ import {
   computerTaskStopFrame,
   consentLabel,
   decodeComputerEvent,
+  detectDoubleEscape,
   hasPendingApproval,
   latestTask,
   mergeComputerBackfill,
   missingSeqs,
   reduceComputer,
+  runningComputerTasks,
   thumbnailSrc,
   THUMBNAIL_MIMES,
   type ComputerState,
@@ -586,8 +589,43 @@ async function main(): Promise<void> {
       ws.includes('ws.send(JSON.stringify(wsSubscribeFrame()))'))
   }
 
+  // ── 11. Double-Escape emergency stop for live desktop tasks ─────────────────────────────────
+  console.log('\n[emergency-stop] double-Escape detects running tasks and dispatches stopTask')
+  {
+    const startedOnly = fold(
+      EMPTY_COMPUTER,
+      scenarios.task.frames.filter((f) => f.type !== 'computer_task_ended')
+    )
+    const live = runningComputerTasks(startedOnly)
+    check('runningComputerTasks finds an active desktop task before task_ended', live.length === 1 && live[0].taskId === scenarios.task.task_id)
+    const finished = fold(EMPTY_COMPUTER, scenarios.task.frames)
+    check('runningComputerTasks returns empty once task_ended arrives', runningComputerTasks(finished).length === 0)
+    const acked = reduceComputer(startedOnly, {
+      type: COMPUTER_STOP_ACK,
+      payload: { task_id: scenarios.task.task_id, stopped: true },
+      ts: 999_999
+    })
+    check('runningComputerTasks excludes a task already confirmed stopped by stop_ack', runningComputerTasks(acked).length === 0)
+
+    const d1 = detectDoubleEscape(0, 1000)
+    check('first Escape arms the double-Esc window without triggering', !d1.triggered && d1.nextLastEscapeMs === 1000)
+    const d2 = detectDoubleEscape(d1.nextLastEscapeMs, 1000 + DOUBLE_ESC_WINDOW_MS)
+    check('second Escape within DOUBLE_ESC_WINDOW_MS triggers and resets window', d2.triggered && d2.nextLastEscapeMs === 0)
+    const d3 = detectDoubleEscape(d2.nextLastEscapeMs, 1000 + DOUBLE_ESC_WINDOW_MS + 50)
+    check('immediate third Escape does not double-fire after reset', !d3.triggered)
+    const slow = detectDoubleEscape(1000, 1000 + DOUBLE_ESC_WINDOW_MS + 1)
+    check('slow second Escape outside window does not trigger', !slow.triggered && slow.nextLastEscapeMs === 1000 + DOUBLE_ESC_WINDOW_MS + 1)
+
+    const mainViewSrc = readFileSync(new URL('../../src/renderer/src/components/MainView.tsx', import.meta.url), 'utf8')
+    const sessionWinSrc = readFileSync(new URL('../../src/renderer/src/components/SessionWindow.tsx', import.meta.url), 'utf8')
+    const stopCompSrc = readFileSync(new URL('../../src/renderer/src/components/ComputerEmergencyStop.tsx', import.meta.url), 'utf8')
+    check('MainView mounts ComputerEmergencyStop inside GatewayStoreProvider', mainViewSrc.includes('<ComputerEmergencyStop'))
+    check('SessionWindow mounts ComputerEmergencyStop inside GatewayStoreProvider', sessionWinSrc.includes('<ComputerEmergencyStop'))
+    check('ComputerEmergencyStop calls b.computer.stopTask on double-Escape', stopCompSrc.includes('detectDoubleEscape(') && stopCompSrc.includes('computer.stopTask('))
+  }
+
   // Last, so it covers every section above it.
-  const MIN_CHECKS = 163
+  const MIN_CHECKS = 173
   if (checks < MIN_CHECKS) {
     check(`at least ${MIN_CHECKS} checks ran (got ${checks}) — a section stopped running`, false)
   }

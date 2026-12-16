@@ -48,6 +48,7 @@ import {
   type LassoAnnotationTool
 } from '@shared/lasso-annotations'
 import { SKILL_RECORD_COUNTDOWN_START, SKILL_RECORD_COUNTDOWN_STEP_MS } from '@shared/skill-record'
+import { parseLassoVoiceCommand } from '@shared/lasso-voice-commands'
 import { float32ToPcm16At16k, pcm16ToBase64 } from '@shared/voice'
 import { ipcErrorMessage } from '@shared/voice-gate'
 import { renderAnnotatedSelectionPng } from '../lasso-canvas'
@@ -854,11 +855,42 @@ export function LassoOverlay() {
     [frame, voiceContext, commitHandoff]
   )
 
+  const voiceIntent = useMemo(
+    () => parseLassoVoiceCommand(voiceContext, frame?.prefs.presets ?? []),
+    [voiceContext, frame]
+  )
+
   const sendVoiceContext = useCallback((): void => {
-    const extra = voiceContext.trim()
+    if (!frame || !voiceIntent) return
+    if (voiceIntent.kind === 'copy') {
+      void commitCopy()
+      return
+    }
+    if (voiceIntent.kind === 'record') {
+      beginRecordCountdown()
+      return
+    }
+    if (voiceIntent.kind === 'cancel') {
+      cancel()
+      return
+    }
+    if (voiceIntent.kind === 'act') {
+      void commitHandoff(voiceIntent.goal, false, 'Act', { mode: 'act', delivery: 'quick-capture' })
+      return
+    }
+    if (voiceIntent.kind === 'preset') {
+      const preset = frame.prefs.presets.find((p) => p.id === voiceIntent.presetId)
+      if (preset) {
+        const compiled = compilePresetPrompt(preset, voiceIntent.note)
+        const delivery = resolveCardDelivery(preset, frame.prefs)
+        void commitHandoff(compiled, preset.autoSend, preset.label, { delivery })
+        return
+      }
+    }
+    const extra = voiceIntent.kind === 'ask' ? voiceIntent.note : voiceContext.trim()
     if (!extra) return
     void commitHandoff(compileAskPrompt(extra), true, 'Ask', { delivery: 'quick-capture-copy' })
-  }, [voiceContext, commitHandoff])
+  }, [frame, voiceIntent, voiceContext, commitCopy, beginRecordCountdown, cancel, commitHandoff])
 
   // Global keyboard shortcuts inside the overlay: Esc cancels, ⌘Z undoes annotation, Enter sends voice note (or copies PNG), ⌘C copies, Arrow keys nudge box.
   useEffect(() => {
@@ -1502,10 +1534,14 @@ export function LassoOverlay() {
                 style={chipBtn(true, busy)}
                 disabled={busy}
                 onClick={sendVoiceContext}
-                title="Send screenshot + spoken instruction now (Enter) — streams reply and auto-copies to clipboard"
+                title={
+                  voiceIntent && voiceIntent.kind !== 'ask'
+                    ? `Matched "${voiceIntent.label}" locally (Enter) — or click any card below to override`
+                    : 'Send screenshot + spoken instruction now (Enter) — streams reply and auto-copies to clipboard'
+                }
                 data-testid="lasso-voice-send-btn"
               >
-                Send ↵
+                {voiceIntent && voiceIntent.kind !== 'ask' ? `${voiceIntent.label} ↵` : 'Send ↵'}
               </button>
               <button
                 style={chipBtn(false, busy)}
