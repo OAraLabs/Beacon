@@ -14,6 +14,56 @@ export const HOME: ChatTarget = null
  *  Versioned so the persisted shape can evolve. */
 export const LAST_SESSION_KEY = 'session:last:v1'
 
+/** Settings-store key remembering that the user dismissed the "3 things to try first" strip on ChatHome. */
+export const FIRST_RUN_STRIP_DISMISSED_KEY = 'chathome:first-run-dismissed:v1'
+
+export type FirstRunTryItem =
+  | { id: string; title: string; detail: string; cta: string; kind: 'prompt'; prompt: string }
+  | { id: string; title: string; detail: string; cta: string; kind: 'config'; tab: 'connectors' | 'cron' }
+
+/** Three concrete first-run actions shown on ChatHome for new users until dismissed or past 2 chats. */
+export const FIRST_RUN_TRY_ITEMS: readonly FirstRunTryItem[] = [
+  {
+    id: 'try-task',
+    title: 'Ask it to inspect your workspace',
+    detail: 'See Prometheus use real tools on your machine — pre-fills the box for you to edit or send.',
+    cta: 'Fill prompt',
+    kind: 'prompt',
+    prompt: "Look at what's in my workspace and suggest three useful things we can tackle today."
+  },
+  {
+    id: 'connect-app',
+    title: 'Connect an app',
+    detail: 'Add Notion, Linear, GitHub, or Gmail from the Connector Gallery.',
+    cta: 'Open Connectors',
+    kind: 'config',
+    tab: 'connectors'
+  },
+  {
+    id: 'add-routine',
+    title: 'Schedule a routine',
+    detail: 'Turn on nightly database snapshots, weekly health checks, or a daily briefing.',
+    cta: 'Open Routines',
+    kind: 'config',
+    tab: 'cron'
+  }
+] as const
+
+/** Whether ChatHome should show the dismissible "3 things to try first" strip.
+ *  Never flashes before settings load, never returns after dismissal, never nags returning users
+ *  (> 2 existing chats), and stays hidden on limited/approved devices that cannot open Config. Pure. */
+export function showFirstRunStrip(input: {
+  dismissedRaw: string | null | undefined
+  loaded: boolean
+  sessionCount: number
+  limited: boolean
+}): boolean {
+  if (!input.loaded) return false
+  if (input.dismissedRaw === '1') return false
+  if (input.limited) return false
+  return input.sessionCount <= 2
+}
+
 /** Launch resolution: restore the persisted last session IFF it still exists in the live list;
  *  otherwise Home. Covers first-run (no persisted id), no-session, and a stale/forgotten id. Pure. */
 export function resolveLaunchTarget(

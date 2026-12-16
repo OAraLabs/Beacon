@@ -11,6 +11,7 @@ import { useDeviceRole } from './OwnerOnlyNote'
 import { useInstances } from '../instances-store'
 import { composerPlaceholder } from '@shared/instance-rows'
 import { insertPrompt, starters } from '@shared/saved-prompts'
+import { FIRST_RUN_STRIP_DISMISSED_KEY, FIRST_RUN_TRY_ITEMS, showFirstRunStrip } from '@shared/chat-home'
 import { HOME_TARGET } from '@shared/os-entry'
 import { useSavedPrompts, useSavedPromptsStatus } from '../saved-prompts-store'
 
@@ -50,7 +51,9 @@ export function ChatHome({
   voiceNotice = '',
   onManagePrompts,
   fileInsert = null,
-  onFileInsertConsumed
+  onFileInsertConsumed,
+  sessionCount,
+  onOpenConfigTab
 }: {
   onSubmit: (start: HomeStart) => void
   dockPane?: PanelPane | null
@@ -77,6 +80,10 @@ export function ChatHome({
    *  Staged, never sent. Same nonce contract as `insert`. */
   fileInsert?: { files: PendingFile[]; n: number; target: string } | null
   onFileInsertConsumed?: () => void
+  /** Total conversations on this Prometheus — used to show the first-run starter strip only while new. */
+  sessionCount?: number
+  /** Opens a specific Config tab (e.g. Connectors or Routines) from the first-run starter strip. */
+  onOpenConfigTab?: (tab: 'connectors' | 'cron') => void
 }) {
   const [draft, setDraft] = useState('')
   const instances = useInstances()
@@ -103,6 +110,33 @@ export function ChatHome({
   const deviceRole = useDeviceRole()
   const limited = deviceRole === 'limited'
   const roleHeard = deviceRole !== undefined // until main has said, the read waits
+  const [stripState, setStripState] = useState<{ loaded: boolean; dismissed: string | null }>({ loaded: false, dismissed: null })
+  useEffect(() => {
+    const b = window.beacon
+    if (!b) return
+    let alive = true
+    void b.settings
+      .get(FIRST_RUN_STRIP_DISMISSED_KEY)
+      .then((raw) => alive && setStripState({ loaded: true, dismissed: typeof raw === 'string' ? raw : null }))
+      .catch(() => alive && setStripState({ loaded: true, dismissed: null }))
+    return () => {
+      alive = false
+    }
+  }, [])
+  const firstRunVisible =
+    roleHeard &&
+    typeof sessionCount === 'number' &&
+    typeof onOpenConfigTab === 'function' &&
+    showFirstRunStrip({
+      dismissedRaw: stripState.dismissed,
+      loaded: stripState.loaded,
+      sessionCount,
+      limited
+    })
+  const dismissFirstRunStrip = (): void => {
+    setStripState({ loaded: true, dismissed: '1' })
+    void window.beacon?.settings.set(FIRST_RUN_STRIP_DISMISSED_KEY, '1').catch(() => undefined)
+  }
   useEffect(() => {
     const b = window.beacon
     if (!b || limited || !roleHeard) return
@@ -349,6 +383,44 @@ export function ChatHome({
               {draft.trim() ? 'Save as a prompt…' : promptList.length > 6 ? `All ${promptList.length} prompts…` : 'Edit prompts…'}
             </button>
           </div>
+        ) : null}
+        {firstRunVisible ? (
+          <section className="first-run-strip" aria-label="Three things to try first" data-testid="first-run-strip">
+            <div className="first-run-strip-head">
+              <span className="first-run-strip-title">3 things to try first</span>
+              <button
+                type="button"
+                className="first-run-strip-dismiss"
+                onClick={dismissFirstRunStrip}
+                aria-label="Dismiss starter guide"
+                title="Dismiss (won't show again)"
+              >
+                Dismiss
+              </button>
+            </div>
+            <div className="first-run-strip-grid">
+              {FIRST_RUN_TRY_ITEMS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="first-run-card"
+                  data-testid={`first-run-${item.id}`}
+                  onClick={() => {
+                    if (item.kind === 'prompt') {
+                      setDraft((d) => insertPrompt(d, item.prompt))
+                      setTimeout(() => ref.current?.focus(), 0)
+                    } else {
+                      onOpenConfigTab?.(item.tab)
+                    }
+                  }}
+                >
+                  <span className="first-run-card-title">{item.title}</span>
+                  <span className="first-run-card-detail">{item.detail}</span>
+                  <span className="first-run-card-cta">{item.cta} →</span>
+                </button>
+              ))}
+            </div>
+          </section>
         ) : null}
         {voiceOn ? <p className="chat-home-sub">Voice mode is on — speak, or type below.</p> : null}
       </div>
