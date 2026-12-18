@@ -8,24 +8,24 @@ import type {
   VitalsPayload
 } from '@shared/integrations'
 import {
-  EMBED_IFRAME_SANDBOX,
-  INTEGRATION_EMBED_SCHEME,
   asBrowser,
   asControls,
   asEvents,
   asVitals,
-  buildEmbedSrc,
   isAllowedEmbedUpstream,
   isAuthFailure,
-  isSupportedViewType
+  isSupportedViewType,
+  promotedEmbedWorkspaces
 } from '@shared/integrations'
 import rawExtensionsCatalog from '../extensions-catalog.json'
 import { HomePanel } from './HomePanel'
 import { homeEntryVisible } from '@shared/home-devices'
 import { refreshHomeCapability, useHomeCapability } from '../home-capability-store'
+import { publishIntegrationStatuses } from '../integrations-embed-store'
 import { useDeviceRole } from './OwnerOnlyNote'
 import { VoiceSection } from './VoiceSection'
 import { ServiceBadge } from './ServiceBadge'
+import { EmbedFrame } from './EmbedWorkspaceView'
 
 // Integrations — the GENERIC control-surface tab (contract v0.1). Every view
 // here renders purely from manifest + wire schemas; there is deliberately no
@@ -370,69 +370,6 @@ function EventsView({ id, view }: { id: string; view: ManifestView }) {
   )
 }
 
-// ── Embedded workspace renderer (contract `type: "embed"`) ──────────────
-// Renders inside a sandboxed iframe served by main's `beacon-integration://<id>/...`
-// reverse proxy: main owns upstream URLs and keychain tokens; the iframe has its own
-// per-integration origin and zero access to `window.beacon`.
-
-function EmbedView({ id, view }: { id: string; view: ManifestView }) {
-  const iframeRef = useRef<HTMLIFrameElement | null>(null)
-  const src = buildEmbedSrc(id, view)
-  const targetOrigin = `${INTEGRATION_EMBED_SCHEME}://${encodeURIComponent(id.toLowerCase())}`
-
-  const syncTheme = useCallback(() => {
-    const cs = getComputedStyle(document.documentElement)
-    const tokens = {
-      bg: cs.getPropertyValue('--c-base').trim(),
-      raise: cs.getPropertyValue('--c-raise').trim(),
-      line: cs.getPropertyValue('--c-line').trim(),
-      ink: cs.getPropertyValue('--c-text').trim(),
-      muted: cs.getPropertyValue('--c-text-dim').trim(),
-      accent: cs.getPropertyValue('--c-arc').trim()
-    }
-    iframeRef.current?.contentWindow?.postMessage({ type: 'beacon:theme', tokens }, targetOrigin)
-  }, [targetOrigin])
-
-  // Re-sync theme tokens live whenever Beacon's active skin changes.
-  useEffect(() => {
-    const obs = new MutationObserver(() => syncTheme())
-    obs.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['class', 'data-theme', 'data-skin', 'style']
-    })
-    return () => obs.disconnect()
-  }, [syncTheme])
-
-  if (!src) {
-    return (
-      <div style={{ ...card, color: 'var(--c-err)' }}>
-        embed view “{view.title}” has an invalid endpoint and cannot be rendered.
-      </div>
-    )
-  }
-
-  return (
-    <iframe
-      ref={iframeRef}
-      data-testid={`integration-embed-${id}`}
-      title={view.title}
-      src={src}
-      onLoad={syncTheme}
-      sandbox={EMBED_IFRAME_SANDBOX}
-      allow="autoplay"
-      referrerPolicy="no-referrer"
-      style={{
-        width: '100%',
-        flex: 1,
-        minHeight: view.embed?.min_height_px ?? 640,
-        border: '1px solid var(--c-line)',
-        borderRadius: 10,
-        background: 'var(--c-base)'
-      }}
-    />
-  )
-}
-
 interface CatalogExtension {
   id: string
   name: string
@@ -446,8 +383,15 @@ const EXTENSIONS_CATALOG: readonly CatalogExtension[] = rawExtensionsCatalog as 
 
 // ── Panel ───────────────────────────────────────────────────────────────
 
-export function IntegrationsPanel({ onOpenConnectors }: { onOpenConnectors?: () => void } = {}) {
+export function IntegrationsPanel({
+  onOpenConnectors,
+  onOpenEmbed
+}: {
+  onOpenConnectors?: () => void
+  onOpenEmbed?: (id: string) => void
+} = {}) {
   const [statuses, setStatuses] = useState<IntegrationStatus[] | null>(null)
+  const [capabilitiesExpanded, setCapabilitiesExpanded] = useState(false)
   // Home is the owner's: an approved (limited) device sees no Home row, and nothing of Home is asked of the daemon. Until
   // the role is known the row waits rather than flashing; a Beacon that cannot tell shows it, as everywhere else.
   const role = useDeviceRole()
@@ -461,30 +405,37 @@ export function IntegrationsPanel({ onOpenConnectors }: { onOpenConnectors?: () 
   // is open; the value never round-trips back from main (write-only).
   const [tokenFor, setTokenFor] = useState<string | null>(null)
   const [tokenValue, setTokenValue] = useState('')
+  const applyStatuses = useCallback((s: IntegrationStatus[]): void => {
+    setStatuses(s)
+    publishIntegrationStatuses(s)
+  }, [])
   const saveToken = useCallback((id: string): void => {
     void b.integrations.setToken(id, tokenValue).then(() => {
       setTokenFor(null)
       setTokenValue('')
-      return b.integrations.status().then(setStatuses)
+      setSelected(id)
+      setTab(0)
+      return b.integrations.status().then(applyStatuses)
     })
-  }, [tokenValue])
+  }, [tokenValue, applyStatuses])
   useEffect(() => {
     let alive = true
     const load = (): void => {
       b.integrations.status().then((s) => {
         if (!alive) return
-        setStatuses(s)
+        applyStatuses(s)
         if (!selected && s.length) setSelected(s[0].entry.id)
-      }, () => alive && setStatuses([]))
+      }, () => alive && applyStatuses([]))
     }
     load()
     const t = setInterval(load, 10_000)
     return () => { alive = false; clearInterval(t) }
-  }, [selected])
+  }, [selected, applyStatuses])
   const toggle = useCallback((entry: IntegrationEntry): void => {
     const next = (statuses ?? []).map((s) => (s.entry.id === entry.id ? { ...s.entry, enabled: !s.entry.enabled } : s.entry))
-    void b.integrations.save(next).then(() => b.integrations.status().then(setStatuses))
-  }, [statuses])
+    void b.integrations.save(next).then(() => b.integrations.status().then(applyStatuses))
+  }, [statuses, applyStatuses])
+  const promotedById = new Map(promotedEmbedWorkspaces(statuses).map((w) => [w.id, w]))
 
   const sel = statuses?.find((s) => s.entry.id === selected) ?? null
   const views = sel?.manifest?.views ?? []
@@ -537,7 +488,7 @@ export function IntegrationsPanel({ onOpenConnectors }: { onOpenConnectors?: () 
         await b.integrations.setToken(nextEntry.id, '')
       }
       const fresh = await b.integrations.status()
-      setStatuses(fresh)
+      applyStatuses(fresh)
       setSelected(nextEntry.id)
       setTab(0)
       setConnectId(null)
@@ -753,7 +704,7 @@ export function IntegrationsPanel({ onOpenConnectors }: { onOpenConnectors?: () 
           {/* Beacon's own voice through Prometheus — not an integration entry (the contract below
               renders OTHER apps from their manifests). Above the connector list: it is the voice
               the composer uses, and its health belongs where the oara entry's health shows. */}
-          <VoiceSection />
+          <VoiceSection collapsible defaultExpanded={false} />
           {statuses !== null && statuses.length > 0 ? (
             <div style={summaryBar(unhealthy > 0)} data-testid="integrations-summary">
               <span style={badge(unhealthy > 0 ? 'var(--lapis)' : 'var(--online)')} />
@@ -815,6 +766,18 @@ export function IntegrationsPanel({ onOpenConnectors }: { onOpenConnectors?: () 
                       ? s.health.degraded.map((d) => `${d.component}: ${d.reason}`).join(' · ')
                       : ''}
                 </span>
+                {onOpenEmbed && promotedById.has(s.entry.id) ? (
+                  <button
+                    style={{ ...btn(), fontSize: 11, padding: '3px 9px', borderColor: 'var(--c-arc)' }}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onOpenEmbed(s.entry.id)
+                    }}
+                    data-testid={`open-embed-${s.entry.id}`}
+                  >
+                    Open workspace →
+                  </button>
+                ) : null}
                 <button style={{ ...btn(), fontSize: 11, padding: '3px 9px' }} onClick={(e) => { e.stopPropagation(); toggle(s.entry) }}>
                   {s.entry.enabled ? 'Disconnect' : 'Connect'}
                 </button>
@@ -868,29 +831,76 @@ export function IntegrationsPanel({ onOpenConnectors }: { onOpenConnectors?: () 
                   hand-edited entry nobody can see (B6). An integration that
                   declares nothing simply gets no card. */}
               {sel.manifest.capabilities.length > 0 ? (
-                <div style={card}>
-                  <div style={cardTitle}>Capabilities</div>
-                  {sel.manifest.capabilities.map((c) => (
-                    <div key={c.id} style={{ marginBottom: 6 }}>
-                      <span style={{ fontSize: 13 }}>{c.title}</span>
-                      <span style={{ ...mono, color: 'var(--c-text-faint)', marginLeft: 8 }}>{c.id}</span>
-                      {c.detail ? <div style={dim}>{c.detail}</div> : null}
+                <div style={{ ...card, padding: '10px 14px', gap: 8 }} data-testid="integration-capabilities">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span style={{ ...cardTitle, marginBottom: 0 }}>Capabilities ({sel.manifest.capabilities.length})</span>
+                    {!capabilitiesExpanded ? (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
+                        {sel.manifest.capabilities.map((c) => (
+                          <span
+                            key={c.id}
+                            title={c.detail ? `${c.title} (${c.id}) — ${c.detail}` : `${c.title} (${c.id})`}
+                            style={{
+                              fontSize: 11,
+                              padding: '2px 8px',
+                              borderRadius: 999,
+                              background: 'var(--c-inset)',
+                              border: '1px solid var(--c-line)',
+                              color: 'var(--c-text-dim)'
+                            }}
+                          >
+                            {c.title}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <span style={{ flex: 1 }} />
+                    )}
+                    <button
+                      type="button"
+                      style={{ ...btn(), fontSize: 11, padding: '2px 8px' }}
+                      onClick={() => setCapabilitiesExpanded((v) => !v)}
+                      aria-expanded={capabilitiesExpanded}
+                      data-testid="capabilities-toggle"
+                    >
+                      {capabilitiesExpanded ? 'Hide details' : 'Details'}
+                    </button>
+                  </div>
+                  {capabilitiesExpanded ? (
+                    <div>
+                      {sel.manifest.capabilities.map((c) => (
+                        <div key={c.id} style={{ marginBottom: 6 }}>
+                          <span style={{ fontSize: 13 }}>{c.title}</span>
+                          <span style={{ ...mono, color: 'var(--c-text-faint)', marginLeft: 8 }}>{c.id}</span>
+                          {c.detail ? <div style={dim}>{c.detail}</div> : null}
+                        </div>
+                      ))}
                     </div>
-                  ))}
+                  ) : null}
                 </div>
               ) : null}
-              <div style={tabRow}>
+              <div style={{ ...tabRow, alignItems: 'center' }}>
                 {views.map((v, i) => (
                   <span key={i} style={tabBtn(i === tab)} onClick={() => setTab(i)}>
                     {v.title}{!isSupportedViewType(v.type) ? ' (unsupported)' : ''}
                   </span>
                 ))}
+                {active?.type === 'embed' && onOpenEmbed && promotedById.has(sel.entry.id) ? (
+                  <button
+                    type="button"
+                    style={{ ...btn(), marginLeft: 'auto', fontSize: 11, padding: '3px 10px', borderColor: 'var(--c-arc)' }}
+                    onClick={() => onOpenEmbed(sel.entry.id)}
+                    data-testid="embed-open-fullscreen"
+                  >
+                    Open full-screen →
+                  </button>
+                ) : null}
               </div>
               {active && isSupportedViewType(active.type) ? (
                 active.type === 'vitals' ? <VitalsView id={sel.entry.id} view={active} onlyProblems={onlyProblems} /> :
                 active.type === 'browser' ? <BrowserView id={sel.entry.id} view={active} /> :
                 active.type === 'controls' ? <ControlsView id={sel.entry.id} view={active} /> :
-                active.type === 'embed' ? <EmbedView id={sel.entry.id} view={active} /> :
+                active.type === 'embed' ? <EmbedFrame id={sel.entry.id} view={active} /> :
                 <EventsView id={sel.entry.id} view={active} />
               ) : active ? (
                 <div style={{ ...card, color: 'var(--c-warn)' }}>

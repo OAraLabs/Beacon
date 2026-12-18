@@ -83,6 +83,8 @@ import { LoopManagerPanel } from './LoopManagerPanel'
 import { HandoffsPanel } from './HandoffsPanel'
 import { BlackboardPanel } from './BlackboardPanel'
 import { IntegrationsPanel } from './IntegrationsPanel'
+import { EmbedWorkspaceSurface } from './EmbedWorkspaceView'
+import { usePromotedEmbeds } from '../integrations-embed-store'
 import { BoardPanel } from './BoardPanel'
 import { SkillsPanel } from './SkillsPanel'
 import { GatewayStoreProvider } from '../gateway-store'
@@ -787,7 +789,19 @@ export function MainView() {
   // later "Show everything" then stays where the person is instead of jumping to it.
   const uiModeRef = useRef(uiMode)
   uiModeRef.current = uiMode
-  const setView = useCallback((v: ViewId) => setChosenView(viewInMode(v, uiModeRef.current)), [])
+  const promotedEmbeds = usePromotedEmbeds()
+  const [activeEmbedId, setActiveEmbedId] = useState<string | null>(null)
+  const effectiveEmbedId = view === 'integrations' ? activeEmbedId : null
+  const activeEmbed = effectiveEmbedId ? promotedEmbeds.find((w) => w.id === effectiveEmbedId) ?? null : null
+  const setView = useCallback((v: ViewId) => {
+    setActiveEmbedId(null)
+    setChosenView(viewInMode(v, uiModeRef.current))
+  }, [])
+  const openEmbedWorkspace = useCallback((id: string) => {
+    if (!viewVisible('integrations', uiModeRef.current)) return
+    setActiveEmbedId(id)
+    setChosenView('integrations')
+  }, [])
   /** Whether a view has a pill row in THIS mode's navigation (everyday mode's groups are smaller). */
   const usesPillRow = (v: ViewId): boolean => usesPillRowIn(v, navTreeFor(uiMode))
   const shownView = useRef<ViewId | null>(null)
@@ -2100,6 +2114,16 @@ export function MainView() {
       group: 'view',
       run: () => setView(v.id)
     })),
+    // Connected, healthy extensions that advertise an embedded workspace — one keystroke away.
+    ...(viewVisible('integrations', uiMode)
+      ? promotedEmbeds.map<PaletteCommand>((w) => ({
+          id: `embed:${w.id}`,
+          label: `Open ${w.name}`,
+          hint: w.viewTitle,
+          group: 'view',
+          run: () => openEmbedWorkspace(w.id)
+        }))
+      : []),
     // Slice 8: deep-links into the native surfaces (Config tabs) — Memory/Skills/Telemetry/… are
     // one keystroke away without growing the nav rail.
     ...['connectors', 'memory', 'skills', 'telemetry', 'sentinel', 'wiki', 'cron', 'profiles'].filter((tabId) => configTabVisible(tabId, uiMode)).map<PaletteCommand>((tabId) => ({
@@ -2473,7 +2497,7 @@ export function MainView() {
           ) : (
             // R2: every other surface is its pill row (when it has a second level) over the view.
             <div className="surface">
-              {usesPillRow(view) ? <SubNav view={view} onSelect={setView} counts={{ sessions: sessions.length }} /> : null}
+              {usesPillRow(view) ? <SubNav view={view} onSelect={setView} counts={{ sessions: sessions.length }} embeddedWorkspaces={promotedEmbeds} activeEmbedId={effectiveEmbedId} onSelectEmbed={openEmbedWorkspace} /> : null}
               {/* SubNav is deliberately OUTSIDE this boundary: it is the way out of a broken view.
                   A boundary around the whole surface would take the pill row with it, leaving a
                   person staring at a dead panel with no route to any other one. */}
@@ -2620,12 +2644,25 @@ export function MainView() {
             />
           ) : view === 'wiki' ? (
             <WikiPanel />
+          ) : view === 'integrations' && effectiveEmbedId ? (
+            <ErrorBoundary
+              key={`embed:${effectiveEmbedId}`}
+              label={`the ${activeEmbed?.name ?? effectiveEmbedId} workspace`}
+              hint="The rest of Beacon still works — switch views from the pill row or rail."
+            >
+              <EmbedWorkspaceSurface
+                id={effectiveEmbedId}
+                workspace={activeEmbed}
+                onOpenIntegrations={() => setView('integrations')}
+              />
+            </ErrorBoundary>
           ) : view === 'integrations' ? (
             <IntegrationsPanel
               onOpenConnectors={() => {
                 setConfigTab('connectors')
                 setView('config')
               }}
+              onOpenEmbed={openEmbedWorkspace}
             />
           ) : view === 'config' ? (
             <ConfigPanel key={configTab ?? 'default'} initialTab={configTab ?? undefined} />

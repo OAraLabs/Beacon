@@ -9,6 +9,7 @@ import {
   EMBED_IFRAME_SANDBOX,
   INTEGRATION_EMBED_SCHEME,
   IntegrationEntry,
+  IntegrationStatus,
   SUPPORTED_CONTRACT_VERSION,
   VIEW_TYPES,
   asBrowser,
@@ -23,6 +24,7 @@ import {
   isSupportedViewType,
   parseIntegrationEmbedUrl,
   parseManifest,
+  promotedEmbedWorkspaces,
   sanitizeIntegrations
 } from '../shared/integrations'
 import { createIntegrationEmbedHandler } from './integrations-embed-protocol'
@@ -379,19 +381,22 @@ async function main(): Promise<void> {
     )
   }
 
-  // E4: EmbedView iframe sandbox & CSP wiring
+  // E4: EmbedFrame iframe sandbox & CSP wiring
   {
+    const embedSrc = readFileSync(join(__dirname, '../../src/renderer/src/components/EmbedWorkspaceView.tsx'), 'utf8')
     const panelSrc = readFileSync(join(__dirname, '../../src/renderer/src/components/IntegrationsPanel.tsx'), 'utf8')
     const mainSrc = readFileSync(join(__dirname, '../../src/main/index.ts'), 'utf8')
     assert(
       !EMBED_IFRAME_SANDBOX.includes('allow-top-navigation') &&
         !EMBED_IFRAME_SANDBOX.includes('allow-popups') &&
         !EMBED_IFRAME_SANDBOX.includes('allow-popups-to-escape-sandbox') &&
-        panelSrc.includes('sandbox={EMBED_IFRAME_SANDBOX}') &&
-        panelSrc.includes('referrerPolicy="no-referrer"') &&
-        panelSrc.includes("postMessage({ type: 'beacon:theme', tokens }, targetOrigin)") &&
-        !/postMessage\([^)]*,\s*['"]\*['"]\)/.test(panelSrc),
-      'E4a EmbedView iframe enforces strict sandbox (no top-navigation/popups), no-referrer, and scoped beacon:theme targetOrigin'
+        embedSrc.includes('sandbox={EMBED_IFRAME_SANDBOX}') &&
+        embedSrc.includes('referrerPolicy="no-referrer"') &&
+        embedSrc.includes("postMessage({ type: 'beacon:theme', tokens }, targetOrigin)") &&
+        !/postMessage\([^)]*,\s*['"]\*['"]\)/.test(embedSrc) &&
+        !/postMessage\([^)]*,\s*['"]\*['"]\)/.test(panelSrc) &&
+        panelSrc.includes('<EmbedFrame '),
+      'E4a EmbedFrame iframe enforces strict sandbox (no top-navigation/popups), no-referrer, and scoped beacon:theme targetOrigin'
     )
     assert(
       mainSrc.includes('frame-src beacon-artifact: beacon-integration: blob:') &&
@@ -528,7 +533,95 @@ async function main(): Promise<void> {
     )
   }
 
-  const EXPECTED = 6 + 4 + (2 + VIEW_TYPES.length + 2) + 4 + 5 + 2 + 1 + 9 + 13 + 2 // +13: E1-E4, +2: E5 catalog allowlist
+  // E6: Promoted embed workspaces surface in Workspace SubNav + ⌘K and Integrations stays compact
+  {
+    const mkStatus = (
+      id: string,
+      name: string,
+      opts: {
+        baseUrl?: string
+        enabled?: boolean
+        allowRemote?: boolean
+        health?: IntegrationStatus['health']
+        views?: { type: string; title: string; endpoint?: string }[]
+      } = {}
+    ): IntegrationStatus => ({
+      entry: {
+        id,
+        name,
+        baseUrl: opts.baseUrl ?? 'http://127.0.0.1:18140',
+        authRef: 'stored',
+        enabled: opts.enabled ?? true,
+        ...(opts.allowRemote ? { options: { allowRemoteEmbed: true } } : {})
+      },
+      manifest: opts.views
+        ? {
+            contract_version: 1,
+            integration: { id, name },
+            health_endpoint: '/health',
+            views: opts.views,
+            capabilities: []
+          }
+        : null,
+      problem: null,
+      health: opts.health ?? { state: 'ok', degraded: [] }
+    })
+
+    const promoted = promotedEmbedWorkspaces([
+      mkStatus('zeta', 'Zeta Deck', { views: [{ type: 'embed', title: 'Zeta Workspace', endpoint: '/ui/' }] }),
+      mkStatus('alpha', 'Alpha Canvas', {
+        health: { state: 'degraded', degraded: [{ component: 'gpu', reason: 'busy' }] },
+        views: [{ type: 'vitals', title: 'Vitals', endpoint: '/v1/vitals' }, { type: 'embed', title: 'Canvas', endpoint: '/ui' }]
+      }),
+      mkStatus('remote-ok', 'Remote Opt-In', {
+        baseUrl: 'https://app.example.com',
+        allowRemote: true,
+        views: [{ type: 'embed', title: 'Remote', endpoint: '/ui' }]
+      }),
+      mkStatus('remote-denied', 'Remote Denied', {
+        baseUrl: 'https://blocked.example.com',
+        views: [{ type: 'embed', title: 'Blocked', endpoint: '/ui' }]
+      }),
+      mkStatus('disabled', 'Disabled App', {
+        enabled: false,
+        views: [{ type: 'embed', title: 'Off', endpoint: '/ui' }]
+      }),
+      mkStatus('down', 'Unreachable App', {
+        health: { state: 'unreachable', detail: 'HTTP 401' },
+        views: [{ type: 'embed', title: 'Down', endpoint: '/ui' }]
+      }),
+      mkStatus('vitals-only', 'Vitals Only', {
+        views: [{ type: 'vitals', title: 'Vitals', endpoint: '/v1/vitals' }]
+      }),
+      mkStatus('bad-ep', 'Bad Endpoint', {
+        views: [{ type: 'embed', title: 'Bad', endpoint: 'https://evil.test' }]
+      })
+    ])
+
+    assert(
+      promoted.map((p) => p.id).join(',') === 'alpha,remote-ok,zeta' &&
+        promoted[0].healthState === 'degraded' &&
+        promoted[0].viewTitle === 'Canvas' &&
+        promoted[2].healthState === 'ok',
+      'E6a promotedEmbedWorkspaces filters to enabled ok/degraded integrations with valid allowed embed views and sorts by name'
+    )
+
+    const subNavSrc = readFileSync(join(__dirname, '../../src/renderer/src/components/SubNav.tsx'), 'utf8')
+    const mainViewSrc = readFileSync(join(__dirname, '../../src/renderer/src/components/MainView.tsx'), 'utf8')
+    const panelSrc = readFileSync(join(__dirname, '../../src/renderer/src/components/IntegrationsPanel.tsx'), 'utf8')
+    const voiceSrc = readFileSync(join(__dirname, '../../src/renderer/src/components/VoiceSection.tsx'), 'utf8')
+    assert(
+      subNavSrc.includes('subnav-embed-') &&
+        mainViewSrc.includes('<EmbedWorkspaceSurface') &&
+        mainViewSrc.includes('id: `embed:${w.id}`') &&
+        panelSrc.includes('<VoiceSection collapsible defaultExpanded={false} />') &&
+        panelSrc.includes('data-testid="capabilities-toggle"') &&
+        voiceSrc.includes('data-testid="voice-section-toggle"'),
+      'E6b promoted embed workspaces wire into Workspace SubNav, Command Palette, full-bleed surface, and compact collapsible Integrations panel'
+    )
+  }
+
+  const EXPECTED = 6 + 4 + (2 + VIEW_TYPES.length + 2) + 4 + 5 + 2 + 1 + 9 + 13 + 2 + 2 // +13: E1-E4, +2: E5 catalog allowlist, +2: E6 promoted embed surface
   // NB: the argument evaluates BEFORE assert() increments — compare to EXPECTED, not EXPECTED+1.
   // ── manifest capabilities (B6 Config surfacing) ───────────────────────────
   // Optional and additive: an integration that predates the field must keep its
