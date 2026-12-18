@@ -79,6 +79,8 @@ export interface RawApprovalPush {
   bot_id?: unknown
   session_id?: unknown
   once_only?: unknown
+  always_ask?: unknown
+  unattended?: unknown
 }
 
 /**
@@ -127,6 +129,8 @@ export function rawToApproval(raw: RawApprovalPush): ApprovalRequest | null {
     critical: raw.critical === true ? true : raw.critical === false ? false : undefined,
     // Present only when usable, so every other request stays byte-identical.
     ...(typeof raw.bot_id === 'string' && raw.bot_id.trim() ? { botId: raw.bot_id.trim() } : {}),
+    ...(raw.always_ask === true ? { alwaysAsk: true } : {}),
+    ...(raw.unattended === true ? { unattended: true } : {}),
     ...(home ? { home } : {}),
     ...(card ? { extensionClaim: card.claim } : {})
   }
