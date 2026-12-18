@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import {
   addServerProblem,
   DEFAULT_TOKEN_HEADER,
+  enableReadOnlyForBots,
   healthLabel,
   isRemoteHttpsServer,
   keyKnowledge,
@@ -12,7 +13,9 @@ import {
   parseMcpServers,
   parseMcpWriteScope,
   toggleTool,
+  toggleUnattendedTool,
   toolAllowed,
+  toolUnattendedSafe,
   urlServerBody,
   urlServerProblem,
   writeFailure,
@@ -529,45 +532,146 @@ function ServerCard({
       ) : null}
       {s.tools.length > 0 ? (
         <div style={{ margin: '6px 0 0 18px' }}>
-          <button
-            style={{ ...btn(), border: 'none', background: 'transparent', color: 'var(--c-arc)', padding: 0 }}
-            onClick={() => setOpen((o) => !o)}
-            aria-expanded={open}
-          >
-            {open ? '▾' : '▸'} tools ({s.allowedTools === null ? `all ${s.tools.length} allowed` : `${s.allowedTools.length} of ${s.tools.length} allowed`})
-          </button>
-          {open ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 4 }}>
-              {s.tools.map((t) => (
-                <label
-                  key={t.name}
-                  style={{ display: 'flex', alignItems: 'baseline', gap: 8, fontSize: 12, color: 'var(--c-text)', cursor: locked ? 'default' : 'pointer' }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={toolAllowed(s.allowedTools, t.name)}
-                    disabled={locked}
-                    onChange={() => void write('PATCH', { allowed_tools: toggleTool(s.allowedTools, s.tools, t.name) })}
-                    aria-label={`Allow tool ${t.name}`}
-                    title={s.readOnly ? 'yaml-defined server — edit allowed_tools in prometheus.yaml' : locked ? MAIN_KEY_NOTE.title : undefined}
-                  />
-                  <span style={{ fontFamily: MONO }}>{t.name}</span>
-                  {t.readOnlyHint === false ? (
-                    <span
-                      style={{ fontFamily: MONO, fontSize: 9, textTransform: 'uppercase', letterSpacing: 'var(--track-caps)', color: 'var(--c-warn)' }}
-                      title="Not read-only — calls need approval at the gate"
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <button
+              style={{ ...btn(), border: 'none', background: 'transparent', color: 'var(--c-arc)', padding: 0 }}
+              onClick={() => setOpen((o) => !o)}
+              aria-expanded={open}
+            >
+              {open ? '▾' : '▸'} tools (
+              {s.allowedTools === null ? `all ${s.tools.length} allowed` : `${s.allowedTools.length} of ${s.tools.length} allowed`}
+              {s.unattendedSafeTools.length > 0 ? ` · ${s.unattendedSafeTools.length} for bots` : ''})
+            </button>
+            {open && !locked ? (() => {
+              const nextReadOnly = enableReadOnlyForBots(s.unattendedSafeTools, s.tools, s.allowedTools)
+              const hasNewReadOnly = nextReadOnly.length > s.unattendedSafeTools.length
+              return (
+                <>
+                  {hasNewReadOnly ? (
+                    <button
+                      type="button"
+                      style={btn()}
+                      onClick={() => void write('PATCH', { unattended_safe_tools: nextReadOnly })}
+                      title="Mark every allowed read-only tool on this connector safe for bot and background runs"
                     >
-                      writes
-                    </span>
+                      Allow read-only for bots
+                    </button>
                   ) : null}
-                  {t.description ? <span style={{ fontSize: 11, color: 'var(--c-text-faint)' }}>{(t.description ?? '').split('\n')[0].slice(0, 90)}</span> : null}
-                </label>
-              ))}
+                  {s.unattendedSafeTools.length > 0 ? (
+                    <button
+                      type="button"
+                      style={btn()}
+                      onClick={() => void write('PATCH', { unattended_safe_tools: [] })}
+                      title="Remove all tools on this connector from bot / unattended access"
+                    >
+                      Clear bot access
+                    </button>
+                  ) : null}
+                </>
+              )
+            })() : null}
+          </div>
+          {open ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
+              {s.tools.map((t) => {
+                const isAllowed = toolAllowed(s.allowedTools, t.name)
+                const isBotSafe = isAllowed && toolUnattendedSafe(s.unattendedSafeTools, t.name)
+                const botToggleDisabled = locked || !isAllowed
+                return (
+                  <div
+                    key={t.name}
+                    style={{ display: 'flex', alignItems: 'baseline', gap: 8, fontSize: 12, color: 'var(--c-text)', flexWrap: 'wrap' }}
+                  >
+                    <label
+                      style={{ display: 'inline-flex', alignItems: 'baseline', gap: 6, cursor: locked ? 'default' : 'pointer' }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isAllowed}
+                        disabled={locked}
+                        onChange={() => {
+                          const nextAllowed = toggleTool(s.allowedTools, s.tools, t.name)
+                          const turningOff = nextAllowed !== null && !nextAllowed.includes(t.name)
+                          const patchBody: Record<string, unknown> = { allowed_tools: nextAllowed }
+                          if (turningOff && s.unattendedSafeTools.includes(t.name)) {
+                            patchBody.unattended_safe_tools = s.unattendedSafeTools.filter((n) => n !== t.name)
+                          }
+                          void write('PATCH', patchBody)
+                        }}
+                        aria-label={`Allow tool ${t.name}`}
+                        title={s.readOnly ? 'yaml-defined server — edit allowed_tools in prometheus.yaml' : locked ? MAIN_KEY_NOTE.title : undefined}
+                      />
+                      <span style={{ fontFamily: MONO }}>{t.name}</span>
+                    </label>
+                    {t.readOnlyHint === true ? (
+                      <span
+                        style={{ fontFamily: MONO, fontSize: 9, textTransform: 'uppercase', letterSpacing: 'var(--track-caps)', color: 'var(--c-ok-text)' }}
+                        title="Declared read-only by this MCP server"
+                      >
+                        read-only
+                      </span>
+                    ) : t.readOnlyHint === false ? (
+                      <span
+                        style={{ fontFamily: MONO, fontSize: 9, textTransform: 'uppercase', letterSpacing: 'var(--track-caps)', color: 'var(--c-warn)' }}
+                        title="Not read-only — calls need approval at the gate"
+                      >
+                        writes
+                      </span>
+                    ) : null}
+                    <label
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        fontSize: 11,
+                        color: botToggleDisabled ? 'var(--c-text-faint)' : isBotSafe ? 'var(--c-ok-text)' : 'var(--c-text-dim)',
+                        cursor: botToggleDisabled ? 'default' : 'pointer'
+                      }}
+                      title={
+                        s.readOnly
+                          ? 'yaml-defined server — edit unattended_safe_tools in prometheus.yaml'
+                          : locked
+                            ? MAIN_KEY_NOTE.title
+                            : !isAllowed
+                              ? 'Allow this tool first before enabling it for bots'
+                              : 'Allow bots and scheduled routines to call this tool'
+                      }
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isBotSafe}
+                        disabled={botToggleDisabled}
+                        onChange={() =>
+                          void write('PATCH', {
+                            unattended_safe_tools: toggleUnattendedTool(s.unattendedSafeTools, t.name)
+                          })
+                        }
+                        aria-label={`Allow tool ${t.name} for bots`}
+                      />
+                      <span>Bots</span>
+                    </label>
+                    {t.description ? <span style={{ fontSize: 11, color: 'var(--c-text-faint)' }}>{(t.description ?? '').split('\n')[0].slice(0, 90)}</span> : null}
+                  </div>
+                )
+              })}
             </div>
           ) : null}
         </div>
       ) : s.health === 'connected' ? (
         <div style={{ fontSize: 11, color: 'var(--c-text-faint)', margin: '4px 0 0 18px' }}>no tools offered</div>
+      ) : null}
+      {s.tools.length === 0 && s.unattendedSafeTools.length > 0 && !locked ? (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '6px 0 0 18px', fontSize: 11, color: 'var(--c-text-dim)' }}>
+          <span>{s.unattendedSafeTools.length} tool{s.unattendedSafeTools.length === 1 ? '' : 's'} enabled for bots</span>
+          <button
+            type="button"
+            style={btn()}
+            onClick={() => void write('PATCH', { unattended_safe_tools: [] })}
+            title="Remove all tools on this connector from bot / unattended access"
+          >
+            Clear bot access
+          </button>
+        </div>
       ) : null}
       {note ? (
         <div style={{ fontSize: 11, color: 'var(--c-text-dim)', margin: '4px 0 0 18px' }} role="status">
