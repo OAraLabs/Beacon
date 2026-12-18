@@ -5,6 +5,40 @@ export const BOTS_LIST_PATH = '/api/bots'
 export const BOTS_RELOAD_PATH = '/api/bots/reload'
 
 const BOT_ID_RE = /^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$/
+const BOT_SKILL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$/
+export const MAX_BOT_SKILLS = 64
+
+export function isValidBotSkillName(name: string): boolean {
+  const clean = name.trim()
+  if (!clean || clean.includes('..') || clean.includes('/') || clean.includes('\\')) return false
+  for (let i = 0; i < clean.length; i++) {
+    if (clean.charCodeAt(i) < 32) return false
+  }
+  return BOT_SKILL_NAME_RE.test(clean)
+}
+
+export function normalizeBotSkills(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const clean = item.trim()
+    if (!clean) continue
+    const key = clean.toLowerCase()
+    if (!seen.has(key)) {
+      seen.add(key)
+      out.push(clean)
+    }
+  }
+  return out
+}
+
+export function mergeBotSkill(existing: readonly string[], skillName: string): string[] {
+  const clean = skillName.trim()
+  if (!clean || !isValidBotSkillName(clean)) return normalizeBotSkills([...existing])
+  return normalizeBotSkills([...existing, clean])
+}
 
 export const INTERNET_FACING_ALLOWED_PROFILES = ['minimal', 'research', 'coder'] as const
 export const BOT_PROFILE_SUGGESTIONS = ['minimal', 'research', 'coder', 'default'] as const
@@ -117,6 +151,7 @@ export interface BotSummaryDTO {
   remaining_usd: number
   grants_count: number
   allowed_tools: string[]
+  skills: string[]
   extra_critical: BotExtraCriticalDTO
   routines: BotRoutineDTO[]
   soul?: string
@@ -292,6 +327,7 @@ export function parseBotSummary(raw: unknown): BotSummaryDTO | null {
     remaining_usd: remaining,
     grants_count: Math.max(0, Math.round(num(raw.grants_count, 0))),
     allowed_tools: strList(raw.allowed_tools),
+    skills: normalizeBotSkills(raw.skills),
     extra_critical: {
       tools: strList(rawExtra.tools),
       commands: strList(rawExtra.commands),
@@ -845,6 +881,7 @@ export interface BotFormDraft {
   spendDailyUsd: string
   maxTurnsPerRun: string
   allowedToolsText: string
+  skills: string[]
   extraCriticalToolsText: string
   extraCriticalCommandsText: string
   extraCriticalPathsText: string
@@ -956,6 +993,7 @@ export function emptyBotFormDraft(): BotFormDraft {
     spendDailyUsd: '5.00',
     maxTurnsPerRun: '12',
     allowedToolsText: '',
+    skills: [],
     extraCriticalToolsText: '',
     extraCriticalCommandsText: '',
     extraCriticalPathsText: '',
@@ -1001,6 +1039,7 @@ export function botFormDraftFromSummary(bot: BotSummaryDTO): BotFormDraft {
     spendDailyUsd: String(bot.limits.spend_daily_usd),
     maxTurnsPerRun: String(bot.limits.max_turns_per_run || 12),
     allowedToolsText: bot.allowed_tools.join(', '),
+    skills: normalizeBotSkills(bot.skills),
     extraCriticalToolsText: bot.extra_critical.tools.join(', '),
     extraCriticalCommandsText: bot.extra_critical.commands.join(', '),
     extraCriticalPathsText: bot.extra_critical.paths.join(', '),
@@ -1073,6 +1112,15 @@ export function validateBotFormDraft(
   if (!Number.isInteger(turns) || turns < 1) {
     return 'Max turns per run must be a positive integer.'
   }
+  const normSkills = normalizeBotSkills(draft.skills)
+  if (normSkills.length > MAX_BOT_SKILLS) {
+    return `A bot can be assigned at most ${MAX_BOT_SKILLS} skills.`
+  }
+  for (const sk of normSkills) {
+    if (!isValidBotSkillName(sk)) {
+      return `Invalid skill name: "${sk}".`
+    }
+  }
   const routineIds = new Set<string>()
   for (const r of draft.routines) {
     const rid = r.id.trim()
@@ -1088,7 +1136,7 @@ export function validateBotFormDraft(
 export function buildBotPayload(
   draft: BotFormDraft,
   mode: 'create' | 'edit',
-  opts?: { initialSoulText?: string }
+  opts?: { initialSoulText?: string; initialSkills?: readonly string[] }
 ): Record<string, unknown> {
   const memory: BotMemoryMode = draft.exposure === 'internet-facing' ? 'isolated' : draft.memory
   const groupClean = draft.group.trim()
@@ -1128,6 +1176,11 @@ export function buildBotPayload(
       prompt: r.prompt.trim(),
       enabled: r.enabled
     }))
+  }
+  const normSkills = normalizeBotSkills(draft.skills)
+  const hadInitialSkills = mode === 'edit' && (opts?.initialSkills?.length ?? 0) > 0
+  if (normSkills.length > 0 || hadInitialSkills) {
+    payload.skills = normSkills
   }
   const trimmedSoul = draft.soulText.trim()
   const soulUnchanged =

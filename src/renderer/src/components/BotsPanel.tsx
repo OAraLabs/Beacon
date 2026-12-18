@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { httpStatusFromError, isAuthError } from '@shared/daemon-api'
+import { asList, httpStatusFromError, isAuthError, type SkillDTO, type SkillDraftDTO } from '@shared/daemon-api'
+import { formatRecordElapsed, idleSkillRecordState, type SkillRecordState } from '@shared/skill-record'
 import {
   BOTS_LIST_PATH,
   BOTS_RELOAD_PATH,
@@ -33,6 +34,8 @@ import {
   groupBotsByGroup,
   isBotsRouteMissing,
   isLocalBot,
+  isValidBotSkillName,
+  mergeBotSkill,
   parseBotConfirmChallenge,
   parseBotDetail,
   parseBotErrorMessage,
@@ -426,6 +429,13 @@ interface PendingGrantPromoteConfirm {
   challenge: BotConfirmChallengeDTO
 }
 
+interface PendingSkillAttachConfirm {
+  botId: string
+  skillName: string
+  nextSkills: string[]
+  challenge: BotConfirmChallengeDTO
+}
+
 export function BotsPanel({
   onOpenSession,
   initialSelectedId
@@ -475,6 +485,16 @@ export function BotsPanel({
   const [grantBusyKey, setGrantBusyKey] = useState<string | null>(null)
   const [pendingGrantPromote, setPendingGrantPromote] = useState<PendingGrantPromoteConfirm | null>(null)
 
+  // SkillForge -> Bots: Teach this bot inline drawer state (scoped per botId)
+  const [teachOpenBotId, setTeachOpenBotId] = useState<string | null>(null)
+  const [recState, setRecState] = useState<SkillRecordState>(idleSkillRecordState)
+  const [recNowMs, setRecNowMs] = useState(() => Date.now())
+  const [teachUrlInput, setTeachUrlInput] = useState('')
+  const [teachDrafts, setTeachDrafts] = useState<SkillDraftDTO[]>([])
+  const [teachSkillsCatalog, setTeachSkillsCatalog] = useState<SkillDTO[]>([])
+  const [teachBusyByBot, setTeachBusyByBot] = useState<Record<string, string>>({})
+  const [pendingSkillAttach, setPendingSkillAttach] = useState<PendingSkillAttachConfirm | null>(null)
+
   // Run now state (active runs tracked per botId so switching bots never cross-locks or bleeds inputs)
   const [runPrompt, setRunPrompt] = useState('')
   const [runAttended, setRunAttended] = useState(false)
@@ -496,6 +516,9 @@ export function BotsPanel({
     setDeleteOpenBotId(null)
     setPendingPurge(null)
     setPendingGrantPromote(null)
+    setTeachOpenBotId(null)
+    setPendingSkillAttach(null)
+    setTeachUrlInput('')
     setActionError(null)
     setRunPrompt('')
     setRunAttended(false)
@@ -571,6 +594,164 @@ export function BotsPanel({
   useEffect(() => {
     void loadRoster('get')
   }, [loadRoster])
+
+  useEffect(() => {
+    const b = window.beacon
+    if (!b?.skillRecord) return
+    void b.skillRecord.state().then(setRecState).catch(() => undefined)
+    return b.skillRecord.onChanged(setRecState)
+  }, [])
+
+  useEffect(() => {
+    if (recState.status !== 'recording') return
+    const id = setInterval(() => setRecNowMs(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [recState.status])
+
+  const loadTeachCatalog = useCallback(() => {
+    const b = window.beacon
+    if (!b) return
+    void b.daemon
+      .get('/api/learning/skill-drafts')
+      .then((d) => {
+        const list = (d as { drafts?: SkillDraftDTO[] } | null)?.drafts
+        setTeachDrafts(Array.isArray(list) ? list : [])
+      })
+      .catch(() => undefined)
+    void b.daemon
+      .get('/api/skills')
+      .then((d) => setTeachSkillsCatalog(asList<SkillDTO>(d)))
+      .catch(() => undefined)
+  }, [])
+
+  useEffect(() => {
+    if (!teachOpenBotId) return
+    loadTeachCatalog()
+    const id = setInterval(loadTeachCatalog, 5000)
+    return () => clearInterval(id)
+  }, [teachOpenBotId, loadTeachCatalog])
+
+  const updateBotSkills = useCallback(
+    async (
+      targetBotId: string,
+      nextSkills: string[],
+      labelSkill: string,
+      opts?: { action: 'attach' | 'remove'; confirmed?: PendingSkillAttachConfirm }
+    ) => {
+      if (!targetBotId || targetBotId !== selectedIdRef.current) return
+      const actionKind = opts?.action ?? 'attach'
+      if (actionKind === 'attach') {
+        const cleanLabel = labelSkill.trim()
+        if (
+          !isValidBotSkillName(cleanLabel) ||
+          !nextSkills.some((s) => s.trim().toLowerCase() === cleanLabel.toLowerCase())
+        ) {
+          setActionError(
+            `Cannot attach skill "${labelSkill}": bot skill names may only use letters, digits, '.', '_', '-', or spaces.`
+          )
+          return
+        }
+      }
+      const busyKey = `${actionKind}:${labelSkill}`
+      setTeachBusyByBot((prev) => ({ ...prev, [targetBotId]: busyKey }))
+      setActionError(null)
+      setNotice(null)
+      try {
+        const payload: Record<string, unknown> = {
+          skills: nextSkills,
+          ...(opts?.confirmed
+            ? {
+                confirm: true,
+                ...(opts.confirmed.challenge.confirm_token
+                  ? { confirm_token: opts.confirmed.challenge.confirm_token }
+                  : {})
+              }
+            : {})
+        }
+        await window.beacon.daemon.write(botDetailPath(targetBotId), payload, 'PUT')
+        if (selectedIdRef.current !== targetBotId) return
+        setPendingSkillAttach(null)
+        setNotice(
+          actionKind === 'remove'
+            ? `Removed skill "${labelSkill}" from ${targetBotId}.`
+            : `Attached skill "${labelSkill}" to ${targetBotId}.`
+        )
+        await Promise.all([loadDetail(targetBotId), loadRoster('get')])
+      } catch (err) {
+        if (selectedIdRef.current !== targetBotId) return
+        if (isAuthError(err)) {
+          setAuthError(true)
+          return
+        }
+        const challenge = parseBotConfirmChallenge(err)
+        if (challenge) {
+          setPendingSkillAttach({
+            botId: targetBotId,
+            skillName: labelSkill,
+            nextSkills,
+            challenge
+          })
+          return
+        }
+        setActionError(parseBotErrorMessage(err))
+      } finally {
+        setTeachBusyByBot((prev) => {
+          if (prev[targetBotId] !== busyKey) return prev
+          const next = { ...prev }
+          delete next[targetBotId]
+          return next
+        })
+      }
+    },
+    [loadDetail, loadRoster]
+  )
+
+  const acceptDraftAndAttach = useCallback(
+    async (targetBotId: string, draft: SkillDraftDTO, currentSkills: readonly string[]) => {
+      if (!targetBotId || targetBotId !== selectedIdRef.current) return
+      const busyKey = `accept:${draft.draft_id}`
+      setTeachBusyByBot((prev) => ({ ...prev, [targetBotId]: busyKey }))
+      setActionError(null)
+      setNotice(null)
+      try {
+        const res = (await window.beacon.daemon.write(
+          `/api/learning/skill-drafts/${encodeURIComponent(draft.draft_id)}/accept`,
+          undefined,
+          'POST'
+        )) as { skill_name?: string } | null
+        if (selectedIdRef.current !== targetBotId) return
+        const installedName = (res?.skill_name || draft.name || draft.draft_id || '').trim()
+        loadTeachCatalog()
+        if (!installedName) {
+          setNotice('Accepted skill draft.')
+          return
+        }
+        if (!isValidBotSkillName(installedName)) {
+          setActionError(
+            `Accepted skill "${installedName}", but its name contains characters not allowed in bot manifests — rename the skill to attach it.`
+          )
+          return
+        }
+        const nextSkills = mergeBotSkill(currentSkills, installedName)
+        await updateBotSkills(targetBotId, nextSkills, installedName, { action: 'attach' })
+      } catch (err) {
+        if (selectedIdRef.current !== targetBotId) return
+        if (isAuthError(err)) {
+          setAuthError(true)
+          return
+        }
+        setActionError(parseBotErrorMessage(err))
+      } finally {
+        setTeachBusyByBot((prev) => {
+          if (prev[targetBotId] !== busyKey) return prev
+          const next = { ...prev }
+          delete next[targetBotId]
+          return next
+        })
+      }
+    },
+    [loadTeachCatalog, updateBotSkills]
+  )
 
   useEffect(() => {
     clearBotTransientState()
@@ -1537,6 +1718,17 @@ export function BotsPanel({
                         type="button"
                         style={btnStyle(false)}
                         onClick={() => {
+                          setPendingSkillAttach(null)
+                          setActionError(null)
+                          setTeachOpenBotId((cur) => (cur === detail.bot.id ? null : detail.bot.id))
+                        }}
+                      >
+                        {teachOpenBotId === detail.bot.id ? 'Close teach' : 'Teach this bot'}
+                      </button>
+                      <button
+                        type="button"
+                        style={btnStyle(false)}
+                        onClick={() => {
                           clearBotTransientState()
                           setNotice(null)
                           setEditorMode('edit')
@@ -1637,6 +1829,335 @@ export function BotsPanel({
                   {detail.bot.workspace && (
                     <div style={{ fontSize: 11, color: 'var(--c-text-faint)' }}>
                       Workspace: <span style={monoStyle}>{detail.bot.workspace}</span>
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <span style={{ fontSize: 11, color: 'var(--c-text-faint)' }}>
+                        Assigned skills ({detail.bot.skills.length})
+                      </span>
+                    </div>
+                    {detail.bot.skills.length > 0 ? (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        {detail.bot.skills.map((sk) => (
+                          <span
+                            key={sk}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              padding: '3px 8px',
+                              borderRadius: 999,
+                              fontSize: 11,
+                              fontFamily: 'var(--font-mono)',
+                              border: '1px solid var(--line)',
+                              background: 'var(--c-raise)',
+                              color: 'var(--c-text)'
+                            }}
+                          >
+                            {sk}
+                            <button
+                              type="button"
+                              aria-label={`Remove skill ${sk}`}
+                              disabled={Boolean(teachBusyByBot[detail.bot.id])}
+                              style={{
+                                border: 'none',
+                                background: 'transparent',
+                                padding: 0,
+                                cursor: teachBusyByBot[detail.bot.id] ? 'not-allowed' : 'pointer',
+                                color: teachBusyByBot[detail.bot.id] ? 'var(--c-text-faint)' : 'var(--c-text-dim)',
+                                fontSize: 12,
+                                lineHeight: 1
+                              }}
+                              onClick={() =>
+                                void updateBotSkills(
+                                  detail.bot.id,
+                                  detail.bot.skills.filter((x) => x !== sk),
+                                  sk,
+                                  { action: 'remove' }
+                                )
+                              }
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
+                        No skills assigned yet — click <strong>Teach this bot</strong> to record a task or attach an existing skill.
+                      </div>
+                    )}
+                  </div>
+
+                  {teachOpenBotId === detail.bot.id && (
+                    <div
+                      data-testid="bot-teach-drawer"
+                      style={{
+                        padding: 12,
+                        borderRadius: 8,
+                        border: '1px solid var(--line)',
+                        background: 'var(--paper)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 10
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <div>
+                          <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-text)' }}>
+                            Teach {detail.bot.name} a skill
+                          </div>
+                          <div style={{ fontSize: 11, color: 'var(--c-text-dim)' }}>
+                            Record a screen demonstration, import a walkthrough video, or attach an installed skill.
+                          </div>
+                        </div>
+                        {recState.status === 'recording' && (
+                          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                            <button
+                              type="button"
+                              style={btnStyle(false, 'primary')}
+                              onClick={() => void window.beacon?.skillRecord?.stop()}
+                            >
+                              Stop &amp; Create ({formatRecordElapsed(recState.startedAt ?? recNowMs, recNowMs)})
+                            </button>
+                            <button
+                              type="button"
+                              style={btnStyle(false)}
+                              onClick={() => void window.beacon?.skillRecord?.cancel()}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {recState.status !== 'recording' && (() => {
+                        const recBusy = recState.status === 'submitting'
+                        const urlDisabled = recBusy || !teachUrlInput.trim()
+                        return (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              disabled={recBusy}
+                              style={btnStyle(recBusy, 'primary')}
+                              onClick={() => void window.beacon?.lasso?.start({ mode: 'record' })}
+                            >
+                              Draw box &amp; record
+                            </button>
+                            <button
+                              type="button"
+                              disabled={recBusy}
+                              style={btnStyle(recBusy)}
+                              onClick={() => void window.beacon?.skillRecord?.pickVideo()}
+                            >
+                              Import video…
+                            </button>
+                            <input
+                              type="url"
+                              disabled={recBusy}
+                              value={teachUrlInput}
+                              placeholder="Or paste walkthrough video URL…"
+                              aria-label="Walkthrough video URL for bot skill"
+                              style={{
+                                flex: 1,
+                                minWidth: 180,
+                                padding: '5px 9px',
+                                fontSize: 12,
+                                borderRadius: 6,
+                                border: '1px solid var(--line)',
+                                background: 'var(--c-raise)',
+                                color: recBusy ? 'var(--c-text-faint)' : 'var(--c-text)',
+                                font: 'inherit'
+                              }}
+                              onChange={(e) => setTeachUrlInput(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && teachUrlInput.trim()) {
+                                  const targetBotId = detail.bot.id
+                                  void window.beacon?.skillRecord
+                                    ?.ingestUrl(teachUrlInput.trim())
+                                    .then((r) => {
+                                      if (r?.ok && selectedIdRef.current === targetBotId) setTeachUrlInput('')
+                                    })
+                                    .catch(() => undefined)
+                                }
+                              }}
+                            />
+                            <button
+                              type="button"
+                              disabled={urlDisabled}
+                              style={btnStyle(urlDisabled)}
+                              onClick={() => {
+                                const targetBotId = detail.bot.id
+                                void window.beacon?.skillRecord
+                                  ?.ingestUrl(teachUrlInput.trim())
+                                  .then((r) => {
+                                    if (r?.ok && selectedIdRef.current === targetBotId) setTeachUrlInput('')
+                                  })
+                                  .catch(() => undefined)
+                              }}
+                            >
+                              Ingest URL
+                            </button>
+                          </div>
+                        )
+                      })()}
+
+                      {recState.detail && (
+                        <div
+                          role="status"
+                          style={{
+                            fontSize: 12,
+                            color:
+                              recState.status === 'error'
+                                ? 'var(--c-err-text)'
+                                : recState.status === 'queued'
+                                  ? 'var(--c-ok-text)'
+                                  : 'var(--c-text-dim)'
+                          }}
+                        >
+                          {recState.detail}
+                        </div>
+                      )}
+
+                      {pendingSkillAttach && pendingSkillAttach.botId === detail.bot.id && (() => {
+                        const botTeachBusy = Boolean(teachBusyByBot[detail.bot.id])
+                        return (
+                        <div
+                          role="alert"
+                          style={{
+                            padding: 10,
+                            borderRadius: 6,
+                            border: '1px solid var(--c-amber)',
+                            background: 'var(--c-amber-soft)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 6,
+                            fontSize: 12
+                          }}
+                        >
+                          <div style={{ fontWeight: 600, color: 'var(--c-amber-text)' }}>
+                            Confirm attaching skill &ldquo;{pendingSkillAttach.skillName}&rdquo; to {detail.bot.id}
+                          </div>
+                          {pendingSkillAttach.challenge.reasons.length > 0 && (
+                            <ul style={{ margin: 0, paddingLeft: 18, color: 'var(--c-text)' }}>
+                              {pendingSkillAttach.challenge.reasons.map((r, idx) => (
+                                <li key={`${idx}-${r}`}>{r}</li>
+                              ))}
+                            </ul>
+                          )}
+                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              disabled={botTeachBusy}
+                              style={btnStyle(botTeachBusy, 'warn')}
+                              onClick={() =>
+                                void updateBotSkills(
+                                  pendingSkillAttach.botId,
+                                  pendingSkillAttach.nextSkills,
+                                  pendingSkillAttach.skillName,
+                                  { action: 'attach', confirmed: pendingSkillAttach }
+                                )
+                              }
+                            >
+                              Confirm attach
+                            </button>
+                            <button
+                              type="button"
+                              disabled={botTeachBusy}
+                              style={btnStyle(botTeachBusy)}
+                              onClick={() => setPendingSkillAttach(null)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                        )
+                      })()}
+
+                      {teachDrafts.length > 0 && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--c-text-dim)' }}>
+                            Pending recorded skill drafts ({teachDrafts.length})
+                          </div>
+                          {teachDrafts.map((d) => {
+                            const draftBusy = Boolean(teachBusyByBot[detail.bot.id])
+                            return (
+                              <div
+                                key={d.draft_id}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: 8,
+                                  padding: '6px 8px',
+                                  borderRadius: 6,
+                                  border: '1px solid var(--line)',
+                                  background: 'var(--c-raise)'
+                                }}
+                              >
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--c-text)' }}>
+                                    {d.title ?? d.name ?? d.draft_id}
+                                  </div>
+                                  {d.description && (
+                                    <div style={{ fontSize: 11, color: 'var(--c-text-dim)' }}>{d.description}</div>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={draftBusy}
+                                  style={btnStyle(draftBusy, 'primary')}
+                                  onClick={() => void acceptDraftAndAttach(detail.bot.id, d, detail.bot.skills)}
+                                >
+                                  Accept &amp; attach
+                                </button>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      )}
+
+                      {(() => {
+                        const assignedLower = new Set(detail.bot.skills.map((s) => s.trim().toLowerCase()))
+                        const unassigned = teachSkillsCatalog.filter(
+                          (s) =>
+                            isValidBotSkillName(s.name) &&
+                            !assignedLower.has(s.name.trim().toLowerCase())
+                        )
+                        if (unassigned.length === 0) return null
+                        return (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                            <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--c-text-dim)' }}>
+                              Quick-attach an installed skill
+                            </div>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                              {unassigned.slice(0, 12).map((sk) => {
+                                const busy = Boolean(teachBusyByBot[detail.bot.id])
+                                return (
+                                  <button
+                                    key={sk.name}
+                                    type="button"
+                                    disabled={busy}
+                                    style={btnStyle(busy)}
+                                    title={sk.description || `Attach ${sk.name} to ${detail.bot.name}`}
+                                    onClick={() =>
+                                      void updateBotSkills(
+                                        detail.bot.id,
+                                        mergeBotSkill(detail.bot.skills, sk.name),
+                                        sk.name,
+                                        { action: 'attach' }
+                                      )
+                                    }
+                                  >
+                                    + {sk.name}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )
+                      })()}
                     </div>
                   )}
                   {detail.bot.soul_text && (

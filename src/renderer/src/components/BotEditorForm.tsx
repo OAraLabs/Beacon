@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { isAuthError } from '@shared/daemon-api'
+import { asList, isAuthError, type SkillDTO } from '@shared/daemon-api'
 import { MODELS_CATALOG_PATH } from '@shared/model-auth'
 import {
   BOTS_LIST_PATH,
@@ -390,6 +390,8 @@ export function BotEditorForm({
   )
   const [customBackendOpen, setCustomBackendOpen] = useState(false)
   const [backendChoices, setBackendChoices] = useState<BackendChoice[]>(() => buildBackendChoicesFromCatalog(null))
+  const [availableSkills, setAvailableSkills] = useState<SkillDTO[]>([])
+  const [skillFilter, setSkillFilter] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pendingConfirm, setPendingConfirm] = useState<PendingWideningConfirm | null>(null)
@@ -433,6 +435,7 @@ export function BotEditorForm({
     setSelectedArchetype(initialArchetypeKey ?? null)
     setSlugTouched(mode === 'edit' || Boolean(next.id))
     setEditingSlug(false)
+    setSkillFilter('')
     setError(null)
     setPendingConfirm(null)
   }, [initialIdentityKey, initialArchetypeKey, mode])
@@ -461,6 +464,7 @@ export function BotEditorForm({
     setSelectedArchetype(archetype.key)
     setSlugTouched(false)
     setEditingSlug(false)
+    setSkillFilter('')
     setError(null)
     setPendingConfirm(null)
     setPulseKey((k) => k + 1)
@@ -471,6 +475,7 @@ export function BotEditorForm({
     setSelectedArchetype(null)
     setSlugTouched(false)
     setEditingSlug(false)
+    setSkillFilter('')
     setError(null)
     setPendingConfirm(null)
     setPulseKey((k) => k + 1)
@@ -556,6 +561,35 @@ export function BotEditorForm({
     setPendingConfirm(null)
   }, [])
 
+  useEffect(() => {
+    let active = true
+    void window.beacon.daemon
+      .get('/api/skills')
+      .then((raw) => {
+        if (!active || !mountedRef.current) return
+        setAvailableSkills(asList<SkillDTO>(raw))
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const toggleSkill = useCallback((skillName: string) => {
+    const targetLower = skillName.trim().toLowerCase()
+    setDraft((prev) => {
+      const exists = prev.skills.some((s) => s.trim().toLowerCase() === targetLower)
+      return {
+        ...prev,
+        skills: exists
+          ? prev.skills.filter((s) => s.trim().toLowerCase() !== targetLower)
+          : [...prev.skills, skillName.trim()]
+      }
+    })
+    setError(null)
+    setPendingConfirm(null)
+  }, [])
+
   const submit = useCallback(
     async (confirmChallenge?: PendingWideningConfirm) => {
       const targetId = mode === 'create' ? draft.id.trim().toLowerCase() : initialDraft.id
@@ -589,7 +623,8 @@ export function BotEditorForm({
               : {})
           }
         : buildBotPayload(draft, mode, {
-            initialSoulText: mode === 'edit' ? initialDraft.soulText : undefined
+            initialSoulText: mode === 'edit' ? initialDraft.soulText : undefined,
+            initialSkills: mode === 'edit' ? initialDraft.skills : undefined
           })
 
       const seq = ++submitSeqRef.current
@@ -621,7 +656,7 @@ export function BotEditorForm({
         if (mountedRef.current && seq === submitSeqRef.current) setSaving(false)
       }
     },
-    [draft, initialDraft.id, initialDraft.soulText, mode, onAuthError, onSaved]
+    [draft, initialDraft.id, initialDraft.skills, initialDraft.soulText, mode, onAuthError, onSaved]
   )
 
   const internetFacing = draft.exposure === 'internet-facing'
@@ -1208,6 +1243,128 @@ export function BotEditorForm({
         <div style={{ fontSize: 11, color: 'var(--c-text-faint)' }}>
           Interactive-only plans are refused by Prometheus for bot manifests and scheduled routines.
         </div>
+      </section>
+
+      {/* Row 4.5: Assigned Skills (SkillForge -> Bots) */}
+      <section style={cardStyle}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <div>
+            <h4 style={sectionTitleStyle}>Assigned skills</h4>
+            <div style={{ fontSize: 11, color: 'var(--c-text-faint)', marginTop: 2 }}>
+              Choose saved or recorded skills this bot can load. Bots can only see skills explicitly assigned here.
+            </div>
+          </div>
+          {draft.skills.length > 0 && (
+            <PostureBadge
+              label={`${draft.skills.length} skill${draft.skills.length === 1 ? '' : 's'}`}
+              tone="ok"
+            />
+          )}
+        </div>
+
+        {availableSkills.length > 6 && (
+          <input
+            type="text"
+            value={skillFilter}
+            disabled={saving}
+            placeholder="Filter skills…"
+            aria-label="Filter assignable skills"
+            style={fieldStyle(saving)}
+            onChange={(e) => setSkillFilter(e.target.value)}
+          />
+        )}
+
+        {(() => {
+          const installedLower = new Set(availableSkills.map((s) => s.name.trim().toLowerCase()))
+          const missingAssigned = draft.skills.filter((s) => !installedLower.has(s.trim().toLowerCase()))
+          const q = skillFilter.trim().toLowerCase()
+          const filteredInstalled = availableSkills.filter((s) => {
+            if (!q) return true
+            return `${s.name} ${s.description ?? ''} ${s.source ?? ''}`.toLowerCase().includes(q)
+          })
+          if (filteredInstalled.length === 0 && missingAssigned.length === 0) {
+            return (
+              <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
+                {availableSkills.length === 0
+                  ? 'No installed skills found yet. After saving, click "Teach this bot" to record a task or import a walkthrough video.'
+                  : 'No skills match your filter.'}
+              </div>
+            )
+          }
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 220, overflowY: 'auto' }}>
+              {missingAssigned.map((sk) => (
+                <label
+                  key={`missing:${sk}`}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: 8,
+                    padding: '6px 8px',
+                    borderRadius: 'var(--r-2)',
+                    border: '1px solid var(--line)',
+                    background: 'var(--paper)',
+                    cursor: saving ? 'not-allowed' : 'pointer',
+                    fontSize: 12
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked
+                    disabled={saving}
+                    onChange={() => toggleSkill(sk)}
+                    style={{ marginTop: 2 }}
+                  />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--c-text)' }}>
+                      {sk} <span style={{ color: 'var(--c-warn-text)', fontSize: 11 }}>(not installed on disk)</span>
+                    </div>
+                  </div>
+                </label>
+              ))}
+              {filteredInstalled.map((sk) => {
+                const checked = draft.skills.some((s) => s.trim().toLowerCase() === sk.name.trim().toLowerCase())
+                return (
+                  <label
+                    key={sk.name}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 8,
+                      padding: '6px 8px',
+                      borderRadius: 'var(--r-2)',
+                      border: `1px solid ${checked ? 'var(--sang)' : 'var(--line)'}`,
+                      background: 'var(--paper)',
+                      cursor: saving ? 'not-allowed' : 'pointer',
+                      fontSize: 12
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={saving}
+                      onChange={() => toggleSkill(sk.name)}
+                      style={{ marginTop: 2 }}
+                    />
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, fontWeight: 600, color: 'var(--c-text)' }}>
+                          {sk.name}
+                        </span>
+                        {sk.source && (
+                          <span style={{ fontSize: 10, color: 'var(--c-text-faint)' }}>{sk.source}</span>
+                        )}
+                      </div>
+                      {sk.description && (
+                        <div style={{ fontSize: 11, color: 'var(--c-text-dim)', marginTop: 2 }}>{sk.description}</div>
+                      )}
+                    </div>
+                  </label>
+                )
+              })}
+            </div>
+          )
+        })()}
       </section>
 
       {/* Row 5: Safety, Isolation & Advanced (always-visible plain-English summary + collapsible controls) */}
