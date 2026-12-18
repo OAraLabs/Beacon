@@ -13,6 +13,7 @@ import {
   botDraftFromArchetype,
   buildBotPayload,
   emptyBotFormDraft,
+  fmtApprovalModeBadge,
   fmtDeploymentBadge,
   fmtExposureBadge,
   fmtMemoryBadge,
@@ -22,6 +23,7 @@ import {
   parseBotSummary,
   slugifyBotId,
   validateBotFormDraft,
+  type BotApprovalMode,
   type BotArmillaGeometry,
   type BotArmillaPigment,
   type BotConfirmChallengeDTO,
@@ -394,6 +396,7 @@ export function BotEditorForm({
       (initialDraft.exposure === 'internet-facing' ||
         initialDraft.deployment === 'heavy' ||
         initialDraft.memory === 'read_main' ||
+        initialDraft.approvalMode === 'ask' ||
         initialDraft.routines.length > 0 ||
         Boolean(initialDraft.allowedToolsText.trim()))
   )
@@ -506,6 +509,7 @@ export function BotEditorForm({
       const next: BotFormDraft = { ...prev, exposure }
       if (exposure === 'internet-facing') {
         next.memory = 'isolated'
+        next.approvalMode = 'fail'
         next.mcpTools = []
         if (!(INTERNET_FACING_ALLOWED_PROFILES as readonly string[]).includes(next.profile.trim())) {
           next.profile = 'minimal'
@@ -623,7 +627,8 @@ export function BotEditorForm({
           validationErr.includes('profile') ||
           validationErr.includes('isolated') ||
           validationErr.includes('routine') ||
-          validationErr.includes('Routine')
+          validationErr.includes('Routine') ||
+          validationErr.includes('unattended approvals')
         ) {
           setAdvancedOpen(true)
         }
@@ -640,6 +645,7 @@ export function BotEditorForm({
           }
         : buildBotPayload(draft, mode, {
             initialSoulText: mode === 'edit' ? initialDraft.soulText : undefined,
+            initialApprovalMode: mode === 'edit' ? initialDraft.approvalMode : undefined,
             initialMcpTools: mode === 'edit' ? initialDraft.mcpTools : undefined
           })
 
@@ -672,7 +678,7 @@ export function BotEditorForm({
         if (mountedRef.current && seq === submitSeqRef.current) setSaving(false)
       }
     },
-    [draft, initialDraft.id, initialDraft.mcpTools, initialDraft.soulText, mode, onAuthError, onSaved]
+    [draft, initialDraft.approvalMode, initialDraft.id, initialDraft.mcpTools, initialDraft.soulText, mode, onAuthError, onSaved]
   )
 
   const internetFacing = draft.exposure === 'internet-facing'
@@ -691,6 +697,7 @@ export function BotEditorForm({
   const depBadge = fmtDeploymentBadge(draft.deployment)
   const expBadge = fmtExposureBadge(draft.exposure)
   const memBadge = fmtMemoryBadge(internetFacing ? 'isolated' : draft.memory, draft.memory === 'read_main', false)
+  const apprBadge = fmtApprovalModeBadge(internetFacing ? 'fail' : draft.approvalMode)
 
   const matchesPreset = backendChoices.some(
     (c) => c.backend.toLowerCase() === draft.modelBackend.trim().toLowerCase()
@@ -1447,6 +1454,7 @@ export function BotEditorForm({
               <PostureBadge label={depBadge.label} tone={depBadge.tone} />
               <PostureBadge label={expBadge.label} tone={expBadge.tone} />
               <PostureBadge label={memBadge.label} tone={memBadge.tone} />
+              <PostureBadge label={apprBadge.label} tone={apprBadge.tone} />
               <PostureBadge label="Write main: Never" tone="ok" />
               {draft.routines.length > 0 && (
                 <PostureBadge
@@ -1513,6 +1521,21 @@ export function BotEditorForm({
                   >
                     <option value="isolated">Isolated (bot workspace only)</option>
                     <option value="read_main">Read main memory (read-only)</option>
+                  </select>
+                </label>
+
+                <label style={labelStyle}>
+                  <span>Unattended approvals</span>
+                  <select
+                    value={internetFacing ? 'fail' : draft.approvalMode}
+                    disabled={saving || internetFacing}
+                    style={selectStyle(saving || internetFacing)}
+                    onChange={(e) =>
+                      patch({ approvalMode: (e.target.value === 'ask' ? 'ask' : 'fail') as BotApprovalMode })
+                    }
+                  >
+                    <option value="fail">Fail closed (deny ungranted actions)</option>
+                    <option value="ask">Pause &amp; ask me (push approval card)</option>
                   </select>
                 </label>
 

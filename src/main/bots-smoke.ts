@@ -28,6 +28,7 @@ import {
   botSessionId,
   botSpendPct,
   botTagsList,
+  fmtApprovalModeBadge,
   parseBotSummary,
   buildBotPayload,
   effectiveBotGeometry,
@@ -70,7 +71,7 @@ function assert(cond: boolean, label: string): void {
   if (!cond) failures++
 }
 
-const EXPECTED = 47
+const EXPECTED = 51
 process.on('exit', () => {
   if (checks !== EXPECTED) {
     console.error(`[bots-smoke] FAIL — ran ${checks} checks, expected ${EXPECTED}`)
@@ -625,6 +626,89 @@ assert(
     'create'
   )?.includes('MCP connector tools') === true,
   'validateBotFormDraft refuses MCP connector tools on internet-facing bots'
+)
+
+// Phase 2: approval_mode, pending_approvals_count, always_ask / unattended approval push
+const askBot = parseBotSummary({
+  id: 'ops-ask',
+  name: 'Ops Ask',
+  exposure: 'internal',
+  memory: 'isolated',
+  approval_mode: 'ask',
+  pending_approvals_count: 2,
+  profile: 'coder',
+  enabled: true,
+  workspace: '/tmp/ws',
+  model: { backend: 'local', plan: 'local', model: null },
+  limits: { spend_daily_usd: 5, max_turns_per_run: 12 },
+  allowed_tools: [],
+  extra_critical: { tools: [], commands: [], paths: [] },
+  routines: []
+})
+const askInetBot = parseBotSummary({
+  id: 'inet-ask',
+  name: 'Inet Ask',
+  exposure: 'internet-facing',
+  memory: 'isolated',
+  approval_mode: 'ask',
+  profile: 'minimal',
+  enabled: true,
+  workspace: '/tmp/ws',
+  model: { backend: 'local', plan: 'local', model: null },
+  limits: { spend_daily_usd: 5, max_turns_per_run: 12 },
+  allowed_tools: ['read_file'],
+  extra_critical: { tools: [], commands: [], paths: [] },
+  routines: []
+})
+assert(
+  askBot !== null &&
+    askBot.approval_mode === 'ask' &&
+    askBot.pending_approvals_count === 2 &&
+    askInetBot !== null &&
+    askInetBot.approval_mode === 'fail' &&
+    fmtApprovalModeBadge('ask').tone === 'ok' &&
+    fmtApprovalModeBadge('fail').tone === 'muted',
+  'parseBotSummary reads approval_mode + pending_approvals_count and fails closed to fail on internet-facing bots'
+)
+const internalDraftP2 = { ...draft, exposure: 'internal' as const }
+const askPayload = buildBotPayload({ ...internalDraftP2, approvalMode: 'ask' }, 'create')
+const failPayload = buildBotPayload({ ...internalDraftP2, approvalMode: 'fail' }, 'create')
+const resetAskPayload = buildBotPayload({ ...internalDraftP2, approvalMode: 'fail' }, 'edit', {
+  initialApprovalMode: 'ask'
+})
+assert(
+  askPayload.approval_mode === 'ask' &&
+    !('approval_mode' in failPayload) &&
+    resetAskPayload.approval_mode === 'fail',
+  'buildBotPayload emits approval_mode when ask, omits fail for older daemons, and sends fail when resetting'
+)
+assert(
+  validateBotFormDraft(
+    { ...draft, exposure: 'internet-facing', profile: 'minimal', approvalMode: 'ask' },
+    'create'
+  )?.includes('fail closed') === true,
+  'validateBotFormDraft refuses approval_mode=ask on internet-facing bots'
+)
+const alwaysAskPush = rawToApproval({
+  request_id: 'r-aa',
+  tool_name: 'mcp__paypal__send_money',
+  description: 'Send $50',
+  created_at: 1700000000,
+  bot_id: 'ops-ask',
+  always_ask: true,
+  unattended: true,
+  once_only: true,
+  critical: true
+})
+assert(
+  alwaysAskPush !== null &&
+    alwaysAskPush.alwaysAsk === true &&
+    alwaysAskPush.unattended === true &&
+    alwaysAskPush.onceOnly === true &&
+    ownerAppr !== null &&
+    !('alwaysAsk' in ownerAppr) &&
+    !('unattended' in ownerAppr),
+  'rawToApproval maps always_ask and unattended flags while leaving ordinary requests byte-identical'
 )
 
 // Static security invariants on BotsPanel, BotEditorForm, and rest.ts
