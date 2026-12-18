@@ -9,12 +9,17 @@
  */
 import {
   addServerProblem,
+  enableReadOnlyForBots,
   healthLabel,
   MCP_SERVERS_PATH,
+  mcpToolRegistryName,
   parseMcpServers,
   capturedMcpServers,
+  splitMcpRegistryName,
   toggleTool,
+  toggleUnattendedTool,
   toolAllowed,
+  toolUnattendedSafe,
   type McpToolInfo,
   DEFAULT_TOKEN_HEADER,
   isLoopbackHost,
@@ -363,7 +368,7 @@ console.log('[smoke] === 6. curated remote connector gallery catalog ===')
   const ghDraft = initialPresetDraft(github)
   assert(presetProblem(github, ghDraft) !== '', 'tokenRequired preset refuses empty token')
   const matchedByUrl = findInstalledForPreset(github, [
-    { id: 'my-gh', name: 'my-gh', transport: 'http', url: 'https://api.githubcopilot.com/mcp', enabled: true, health: 'connected', tools: [], allowedTools: null, headerNames: ['Authorization'] }
+    { id: 'my-gh', name: 'my-gh', transport: 'http', url: 'https://api.githubcopilot.com/mcp', enabled: true, health: 'connected', tools: [], allowedTools: null, unattendedSafeTools: [], headerNames: ['Authorization'] }
   ])
   assert(matchedByUrl?.id === 'my-gh', 'installed detection matches remote preset by normalized URL even under a custom name')
   const ctx7 = CONNECTOR_CATALOG.find((p) => p.id === 'context7')!
@@ -386,6 +391,55 @@ console.log('[smoke] === 6. curated remote connector gallery catalog ===')
     assert(notice.includes(file), `brand SVG ${file}: documented with provenance in NOTICE`)
     assert(logoComponent.includes(`connector-logos/${file}`), `brand SVG ${file}: imported in ConnectorLogo.tsx`)
   }
+
+  console.log('[smoke] === 8. unattended_safe_tools & bot-eligible MCP helpers ===')
+  const withBots = parseMcpServers({
+    wired: true,
+    servers: [
+      {
+        name: 'gmail',
+        source: 'store',
+        enabled: true,
+        url: 'https://gmail.googleapis.com/mcp',
+        health: { state: 'connected', transport: 'http' },
+        allowed_tools: ['list_messages', 'send_email'],
+        unattended_safe_tools: ['list_messages', 'list_messages'],
+        tools: [
+          { tool_name: 'list_messages', read_only_hint: true, registered_as: 'mcp__gmail__list_messages' },
+          { tool_name: 'get_message', read_only_hint: true, registered_as: 'mcp__gmail__get_message' },
+          { tool_name: 'send_email', read_only_hint: false, registered_as: 'mcp__gmail__send_email' },
+          { tool_name: 'unannotated_tool', registered_as: 'mcp__gmail__unannotated_tool' }
+        ]
+      }
+    ]
+  })
+  assert(
+    withBots.length === 1 &&
+      withBots[0].unattendedSafeTools.join(',') === 'list_messages' &&
+      withBots[0].tools[0].registeredAs === 'mcp__gmail__list_messages' &&
+      toolUnattendedSafe(withBots[0].unattendedSafeTools, 'list_messages') &&
+      !toolUnattendedSafe(withBots[0].unattendedSafeTools, 'send_email'),
+    'parseMcpServers parses + deduplicates unattended_safe_tools and registered_as (fail-closed default)'
+  )
+  assert(
+    toggleUnattendedTool(['list_messages'], 'send_email').join(',') === 'list_messages,send_email' &&
+      toggleUnattendedTool(['list_messages', 'send_email'], 'list_messages').join(',') === 'send_email',
+    'toggleUnattendedTool adds and removes individual raw tool names'
+  )
+  // enableReadOnlyForBots ONLY adds tools with explicit readOnlyHint===true AND allowed by allowedTools
+  const roNext = enableReadOnlyForBots([], withBots[0].tools, withBots[0].allowedTools)
+  assert(
+    roNext.join(',') === 'list_messages',
+    'enableReadOnlyForBots adds only allowed readOnlyHint===true tools (skips disallowed get_message, writes, and unannotated)'
+  )
+  assert(
+    mcpToolRegistryName('gmail', withBots[0].tools[0]) === 'mcp__gmail__list_messages' &&
+      mcpToolRegistryName('gmail', { name: 'fallback' }) === 'mcp__gmail__fallback' &&
+      splitMcpRegistryName('mcp__gmail__list_messages')?.server === 'gmail' &&
+      splitMcpRegistryName('mcp__gmail__list_messages')?.tool === 'list_messages' &&
+      splitMcpRegistryName('bash') === null,
+    'mcpToolRegistryName and splitMcpRegistryName handle registered_as and fallback cleanly'
+  )
 }
 
 console.log('')

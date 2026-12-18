@@ -51,6 +51,7 @@ import {
   type BotTone,
   type BotsRosterDTO
 } from '@shared/bots'
+import { splitMcpRegistryName } from '@shared/connectors'
 import { BotArmillaCanvas } from './BotArmillaCanvas'
 import { BotEditorForm } from './BotEditorForm'
 import { NotAuthorized } from './NotAuthorized'
@@ -1985,6 +1986,36 @@ export function BotsPanel({
                     </div>
                   )}
                 </section>
+
+                {detail.bot.mcp_tools.length > 0 && (
+                  <section style={cardStyle}>
+                    <h4 style={sectionTitleStyle}>
+                      Connector tools ({detail.bot.mcp_tools.length})
+                    </h4>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {detail.bot.mcp_tools.map((reg) => {
+                        const parts = splitMcpRegistryName(reg)
+                        return (
+                          <span
+                            key={reg}
+                            style={{
+                              ...monoStyle,
+                              fontSize: 11,
+                              padding: '2px 8px',
+                              borderRadius: 'var(--r-round)',
+                              border: '1px solid var(--line)',
+                              background: 'var(--chip-bg)',
+                              color: 'var(--c-text)'
+                            }}
+                            title={reg}
+                          >
+                            {parts ? `${parts.server} / ${parts.tool}` : reg}
+                          </span>
+                        )
+                      })}
+                    </div>
+                  </section>
+                )}
 
                 <section style={cardStyle}>
                   <h4 style={sectionTitleStyle}>
