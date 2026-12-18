@@ -13,6 +13,7 @@ import {
   botDraftFromArchetype,
   buildBotPayload,
   emptyBotFormDraft,
+  fmtApprovalModeBadge,
   fmtDeploymentBadge,
   fmtExposureBadge,
   fmtMemoryBadge,
@@ -22,6 +23,7 @@ import {
   parseBotSummary,
   slugifyBotId,
   validateBotFormDraft,
+  type BotApprovalMode,
   type BotArmillaGeometry,
   type BotArmillaPigment,
   type BotConfirmChallengeDTO,
@@ -34,6 +36,15 @@ import {
   type BotTone
 } from '@shared/bots'
 import type { ModelOption } from '@shared/composer-controls'
+import {
+  MCP_SERVERS_PATH,
+  mcpToolRegistryName,
+  parseMcpServers,
+  splitMcpRegistryName,
+  toolAllowed,
+  toolUnattendedSafe,
+  type McpServer
+} from '@shared/connectors'
 import { BotArmillaCanvas } from './BotArmillaCanvas'
 
 // Owner-only Create / Edit declarative Bot manifest form (WP-X.48 Phase 3 + Atelier UX).
@@ -385,11 +396,13 @@ export function BotEditorForm({
       (initialDraft.exposure === 'internet-facing' ||
         initialDraft.deployment === 'heavy' ||
         initialDraft.memory === 'read_main' ||
+        initialDraft.approvalMode === 'ask' ||
         initialDraft.routines.length > 0 ||
         Boolean(initialDraft.allowedToolsText.trim()))
   )
   const [customBackendOpen, setCustomBackendOpen] = useState(false)
   const [backendChoices, setBackendChoices] = useState<BackendChoice[]>(() => buildBackendChoicesFromCatalog(null))
+  const [mcpServers, setMcpServers] = useState<McpServer[]>([])
   const [availableSkills, setAvailableSkills] = useState<SkillDTO[]>([])
   const [skillFilter, setSkillFilter] = useState('')
   const [saving, setSaving] = useState(false)
@@ -413,6 +426,21 @@ export function BotEditorForm({
       .then((raw) => {
         if (!active || !mountedRef.current) return
         setBackendChoices(buildBackendChoicesFromCatalog(raw))
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [])
+
+  // Best-effort MCP connectors load so bot-eligible connector tools appear as checkboxes.
+  useEffect(() => {
+    let active = true
+    window.beacon.daemon
+      .get(MCP_SERVERS_PATH)
+      .then((raw) => {
+        if (!active || !mountedRef.current) return
+        setMcpServers(parseMcpServers(raw))
       })
       .catch(() => undefined)
     return () => {
@@ -486,6 +514,8 @@ export function BotEditorForm({
       const next: BotFormDraft = { ...prev, exposure }
       if (exposure === 'internet-facing') {
         next.memory = 'isolated'
+        next.approvalMode = 'fail'
+        next.mcpTools = []
         if (!(INTERNET_FACING_ALLOWED_PROFILES as readonly string[]).includes(next.profile.trim())) {
           next.profile = 'minimal'
         }
@@ -561,6 +591,30 @@ export function BotEditorForm({
     setPendingConfirm(null)
   }, [])
 
+  const toggleBotMcpTool = useCallback((regName: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      mcpTools: prev.mcpTools.includes(regName)
+        ? prev.mcpTools.filter((t) => t !== regName)
+        : [...prev.mcpTools, regName]
+    }))
+    setError(null)
+    setPendingConfirm(null)
+  }, [])
+
+  const setServerMcpTools = useCallback((regNames: string[], enable: boolean) => {
+    setDraft((prev) => {
+      const set = new Set(prev.mcpTools)
+      for (const n of regNames) {
+        if (enable) set.add(n)
+        else set.delete(n)
+      }
+      return { ...prev, mcpTools: Array.from(set) }
+    })
+    setError(null)
+    setPendingConfirm(null)
+  }, [])
+
   useEffect(() => {
     let active = true
     void window.beacon.daemon
@@ -607,7 +661,8 @@ export function BotEditorForm({
           validationErr.includes('profile') ||
           validationErr.includes('isolated') ||
           validationErr.includes('routine') ||
-          validationErr.includes('Routine')
+          validationErr.includes('Routine') ||
+          validationErr.includes('unattended approvals')
         ) {
           setAdvancedOpen(true)
         }
@@ -624,6 +679,8 @@ export function BotEditorForm({
           }
         : buildBotPayload(draft, mode, {
             initialSoulText: mode === 'edit' ? initialDraft.soulText : undefined,
+            initialApprovalMode: mode === 'edit' ? initialDraft.approvalMode : undefined,
+            initialMcpTools: mode === 'edit' ? initialDraft.mcpTools : undefined,
             initialSkills: mode === 'edit' ? initialDraft.skills : undefined
           })
 
@@ -656,7 +713,7 @@ export function BotEditorForm({
         if (mountedRef.current && seq === submitSeqRef.current) setSaving(false)
       }
     },
-    [draft, initialDraft.id, initialDraft.skills, initialDraft.soulText, mode, onAuthError, onSaved]
+    [draft, initialDraft.approvalMode, initialDraft.id, initialDraft.mcpTools, initialDraft.skills, initialDraft.soulText, mode, onAuthError, onSaved]
   )
 
   const internetFacing = draft.exposure === 'internet-facing'
@@ -675,6 +732,7 @@ export function BotEditorForm({
   const depBadge = fmtDeploymentBadge(draft.deployment)
   const expBadge = fmtExposureBadge(draft.exposure)
   const memBadge = fmtMemoryBadge(internetFacing ? 'isolated' : draft.memory, draft.memory === 'read_main', false)
+  const apprBadge = fmtApprovalModeBadge(internetFacing ? 'fail' : draft.approvalMode)
 
   const matchesPreset = backendChoices.some(
     (c) => c.backend.toLowerCase() === draft.modelBackend.trim().toLowerCase()
@@ -1245,6 +1303,183 @@ export function BotEditorForm({
         </div>
       </section>
 
+      {/* Row 4.5: Connector tools (per-bot MCP scoping; internal bots only) */}
+      {(mcpServers.length > 0 || draft.mcpTools.length > 0) && (
+        <section style={cardStyle} data-testid="bot-connector-tools-section">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <h4 style={sectionTitleStyle}>
+              Connector tools {draft.mcpTools.length > 0 ? `(${draft.mcpTools.length} selected)` : ''}
+            </h4>
+            {draft.mcpTools.length > 0 && !internetFacing && (
+              <button
+                type="button"
+                disabled={saving}
+                style={btnStyle(saving)}
+                onClick={() => patch({ mcpTools: [] })}
+              >
+                Clear selected
+              </button>
+            )}
+          </div>
+          {internetFacing ? (
+            <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
+              MCP connector tools are available to internal bots only. Internet-facing bots stay locked to the safe built-in allowlist.
+            </div>
+          ) : (() => {
+            const liveKnown = new Set<string>()
+            const activeServers = mcpServers.filter((s) => s.enabled)
+            for (const s of activeServers) {
+              for (const t of s.tools) {
+                if (toolAllowed(s.allowedTools, t.name) && toolUnattendedSafe(s.unattendedSafeTools, t.name)) {
+                  liveKnown.add(mcpToolRegistryName(s.name, t))
+                }
+              }
+            }
+            const orphanTools = draft.mcpTools.filter((t) => !liveKnown.has(t))
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ fontSize: 11.5, color: 'var(--c-text-dim)', lineHeight: 1.45 }}>
+                  Assign specific connector tools to this bot without widening its profile. Only tools marked for <strong>Bots</strong> in Config → Connectors can run here.
+                </div>
+                {activeServers.map((s) => {
+                  const botSafeTools = s.tools.filter(
+                    (t) => toolAllowed(s.allowedTools, t.name) && toolUnattendedSafe(s.unattendedSafeTools, t.name)
+                  )
+                  const serverRegNames = botSafeTools.map((t) => mcpToolRegistryName(s.name, t))
+                  const allSelected =
+                    serverRegNames.length > 0 && serverRegNames.every((n) => draft.mcpTools.includes(n))
+                  return (
+                    <div
+                      key={s.id}
+                      style={{
+                        border: '1px solid var(--line2)',
+                        borderRadius: 'var(--r-3)',
+                        background: 'var(--paper)',
+                        padding: '8px 10px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--c-text)' }}>{s.name}</span>
+                        <span style={{ fontSize: 11, color: 'var(--c-text-faint)' }}>
+                          {botSafeTools.length} bot-ready tool{botSafeTools.length === 1 ? '' : 's'}
+                        </span>
+                        <span style={{ flex: 1 }} />
+                        {serverRegNames.length > 1 && (
+                          <button
+                            type="button"
+                            disabled={saving}
+                            style={btnStyle(saving)}
+                            onClick={() => setServerMcpTools(serverRegNames, !allSelected)}
+                          >
+                            {allSelected ? 'None' : 'Select all'}
+                          </button>
+                        )}
+                      </div>
+                      {botSafeTools.length === 0 ? (
+                        <div style={{ fontSize: 11, color: 'var(--c-text-faint)' }}>
+                          {s.tools.length === 0
+                            ? 'Connector has no tools loaded right now.'
+                            : 'No tools enabled for bots yet — check "Bots" on this connector in Config → Connectors.'}
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                          {botSafeTools.map((t) => {
+                            const reg = mcpToolRegistryName(s.name, t)
+                            const checked = draft.mcpTools.includes(reg)
+                            return (
+                              <label
+                                key={reg}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 5,
+                                  fontSize: 11.5,
+                                  padding: '3px 8px',
+                                  borderRadius: 'var(--r-round)',
+                                  border: `1px solid ${checked ? 'var(--sang)' : 'var(--line)'}`,
+                                  background: checked ? 'var(--sang-soft)' : 'var(--node)',
+                                  color: saving ? 'var(--c-text-faint)' : checked ? 'var(--c-arc-text)' : 'var(--c-text)',
+                                  cursor: saving ? 'not-allowed' : 'pointer'
+                                }}
+                                title={t.description || reg}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  disabled={saving}
+                                  onChange={() => toggleBotMcpTool(reg)}
+                                  aria-label={`Assign ${s.name} tool ${t.name}`}
+                                />
+                                <span style={monoStyle}>{t.name}</span>
+                                {t.readOnlyHint === true ? (
+                                  <span style={{ fontSize: 9.5, color: 'var(--c-ok-text)', textTransform: 'uppercase' }}>read</span>
+                                ) : t.readOnlyHint === false ? (
+                                  <span style={{ fontSize: 9.5, color: 'var(--c-amber-text)', textTransform: 'uppercase' }}>write</span>
+                                ) : null}
+                              </label>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+                {orphanTools.length > 0 && (
+                  <div
+                    style={{
+                      border: '1px solid var(--line2)',
+                      borderRadius: 'var(--r-3)',
+                      background: 'var(--paper)',
+                      padding: '8px 10px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6
+                    }}
+                  >
+                    <span style={{ fontSize: 11, color: 'var(--c-text-dim)' }}>
+                      Assigned tools from offline or un-flagged connectors (uncheck to remove):
+                    </span>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {orphanTools.map((reg) => {
+                        const parts = splitMcpRegistryName(reg)
+                        return (
+                          <label
+                            key={reg}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 5,
+                              fontSize: 11.5,
+                              padding: '3px 8px',
+                              borderRadius: 'var(--r-round)',
+                              border: '1px solid var(--line)',
+                              background: 'var(--node)',
+                              color: saving ? 'var(--c-text-faint)' : 'var(--c-text-dim)',
+                              cursor: saving ? 'not-allowed' : 'pointer'
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked
+                              disabled={saving}
+                              onChange={() => toggleBotMcpTool(reg)}
+                            />
+                            <span style={monoStyle}>{parts ? `${parts.server}/${parts.tool}` : reg}</span>
+                          </label>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          })()}
+        </section>
+      )}
+
       {/* Row 4.5: Assigned Skills (SkillForge -> Bots) */}
       <section style={cardStyle}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -1376,6 +1611,7 @@ export function BotEditorForm({
               <PostureBadge label={depBadge.label} tone={depBadge.tone} />
               <PostureBadge label={expBadge.label} tone={expBadge.tone} />
               <PostureBadge label={memBadge.label} tone={memBadge.tone} />
+              <PostureBadge label={apprBadge.label} tone={apprBadge.tone} />
               <PostureBadge label="Write main: Never" tone="ok" />
               {draft.routines.length > 0 && (
                 <PostureBadge
@@ -1442,6 +1678,21 @@ export function BotEditorForm({
                   >
                     <option value="isolated">Isolated (bot workspace only)</option>
                     <option value="read_main">Read main memory (read-only)</option>
+                  </select>
+                </label>
+
+                <label style={labelStyle}>
+                  <span>Unattended approvals</span>
+                  <select
+                    value={internetFacing ? 'fail' : draft.approvalMode}
+                    disabled={saving || internetFacing}
+                    style={selectStyle(saving || internetFacing)}
+                    onChange={(e) =>
+                      patch({ approvalMode: (e.target.value === 'ask' ? 'ask' : 'fail') as BotApprovalMode })
+                    }
+                  >
+                    <option value="fail">Fail closed (deny ungranted actions)</option>
+                    <option value="ask">Pause &amp; ask me (push approval card)</option>
                   </select>
                 </label>
 
