@@ -8,6 +8,7 @@ import {
   BOT_PROFILE_SUGGESTIONS,
   BOT_SOUL_BOUNDARY_CHIPS,
   BOT_STARTER_ARCHETYPES,
+  BOT_TRIGGER_PLATFORMS,
   INTERNET_FACING_ALLOWED_PROFILES,
   botDetailPath,
   botDraftFromArchetype,
@@ -30,10 +31,12 @@ import {
   type BotDeployment,
   type BotFormDraft,
   type BotFormRoutine,
+  type BotFormTrigger,
   type BotMemoryMode,
   type BotStarterArchetype,
   type BotSummaryDTO,
-  type BotTone
+  type BotTone,
+  type BotTriggerPlatform
 } from '@shared/bots'
 import type { ModelOption } from '@shared/composer-controls'
 import {
@@ -375,6 +378,7 @@ export function BotEditorForm({
   mode,
   initialDraft,
   initialArchetypeKey,
+  availablePeerBots,
   onSaved,
   onCancel,
   onAuthError
@@ -382,6 +386,7 @@ export function BotEditorForm({
   mode: 'create' | 'edit'
   initialDraft: BotFormDraft
   initialArchetypeKey?: string | null
+  availablePeerBots?: readonly { id: string; name: string }[]
   onSaved: (bot: BotSummaryDTO, notice: string) => void
   onCancel: () => void
   onAuthError: () => void
@@ -398,6 +403,8 @@ export function BotEditorForm({
         initialDraft.memory === 'read_main' ||
         initialDraft.approvalMode === 'ask' ||
         initialDraft.routines.length > 0 ||
+        initialDraft.triggers.length > 0 ||
+        initialDraft.delegatesTo.length > 0 ||
         Boolean(initialDraft.allowedToolsText.trim()))
   )
   const [customBackendOpen, setCustomBackendOpen] = useState(false)
@@ -511,6 +518,7 @@ export function BotEditorForm({
         next.memory = 'isolated'
         next.approvalMode = 'fail'
         next.mcpTools = []
+        next.delegatesTo = []
         if (!(INTERNET_FACING_ALLOWED_PROFILES as readonly string[]).includes(next.profile.trim())) {
           next.profile = 'minimal'
         }
@@ -586,6 +594,63 @@ export function BotEditorForm({
     setPendingConfirm(null)
   }, [])
 
+  const addTrigger = useCallback((kind: 'webhook' | 'channel') => {
+    setDraft((prev) => ({
+      ...prev,
+      triggers: [
+        ...prev.triggers,
+        {
+          id: `${kind}-${prev.triggers.length + 1}`,
+          kind,
+          enabled: true,
+          promptTemplate: '',
+          rateLimitPerMinute: '10',
+          secretEnv: '',
+          signatureHeader: 'X-Prometheus-Signature-256',
+          replayWindowSeconds: '300',
+          requireTimestamp: false,
+          allowedEventsText: '',
+          platform: 'slack',
+          channelId: '',
+          senderAllowlistText: '',
+          mentionOnly: true,
+          prefix: ''
+        }
+      ]
+    }))
+    setError(null)
+    setPendingConfirm(null)
+  }, [])
+
+  const updateTrigger = useCallback((index: number, delta: Partial<BotFormTrigger>) => {
+    setDraft((prev) => ({
+      ...prev,
+      triggers: prev.triggers.map((t, i) => (i === index ? { ...t, ...delta } : t))
+    }))
+    setError(null)
+    setPendingConfirm(null)
+  }, [])
+
+  const removeTrigger = useCallback((index: number) => {
+    setDraft((prev) => ({
+      ...prev,
+      triggers: prev.triggers.filter((_, i) => i !== index)
+    }))
+    setError(null)
+    setPendingConfirm(null)
+  }, [])
+
+  const toggleDelegateTarget = useCallback((targetBotId: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      delegatesTo: prev.delegatesTo.includes(targetBotId)
+        ? prev.delegatesTo.filter((id) => id !== targetBotId)
+        : [...prev.delegatesTo, targetBotId]
+    }))
+    setError(null)
+    setPendingConfirm(null)
+  }, [])
+
   const toggleBotMcpTool = useCallback((regName: string) => {
     setDraft((prev) => ({
       ...prev,
@@ -628,7 +693,11 @@ export function BotEditorForm({
           validationErr.includes('isolated') ||
           validationErr.includes('routine') ||
           validationErr.includes('Routine') ||
-          validationErr.includes('unattended approvals')
+          validationErr.includes('unattended approvals') ||
+          validationErr.includes('Trigger') ||
+          validationErr.includes('trigger') ||
+          validationErr.includes('delegate') ||
+          validationErr.includes('delegation')
         ) {
           setAdvancedOpen(true)
         }
@@ -646,7 +715,9 @@ export function BotEditorForm({
         : buildBotPayload(draft, mode, {
             initialSoulText: mode === 'edit' ? initialDraft.soulText : undefined,
             initialApprovalMode: mode === 'edit' ? initialDraft.approvalMode : undefined,
-            initialMcpTools: mode === 'edit' ? initialDraft.mcpTools : undefined
+            initialMcpTools: mode === 'edit' ? initialDraft.mcpTools : undefined,
+            initialDelegatesTo: mode === 'edit' ? initialDraft.delegatesTo : undefined,
+            initialTriggersCount: mode === 'edit' ? initialDraft.triggers.length : undefined
           })
 
       const seq = ++submitSeqRef.current
@@ -678,7 +749,18 @@ export function BotEditorForm({
         if (mountedRef.current && seq === submitSeqRef.current) setSaving(false)
       }
     },
-    [draft, initialDraft.approvalMode, initialDraft.id, initialDraft.mcpTools, initialDraft.soulText, mode, onAuthError, onSaved]
+    [
+      draft,
+      initialDraft.approvalMode,
+      initialDraft.delegatesTo,
+      initialDraft.id,
+      initialDraft.mcpTools,
+      initialDraft.soulText,
+      initialDraft.triggers.length,
+      mode,
+      onAuthError,
+      onSaved
+    ]
   )
 
   const internetFacing = draft.exposure === 'internet-facing'
@@ -1462,6 +1544,18 @@ export function BotEditorForm({
                   tone="muted"
                 />
               )}
+              {draft.triggers.length > 0 && (
+                <PostureBadge
+                  label={`${draft.triggers.length} trigger${draft.triggers.length === 1 ? '' : 's'}`}
+                  tone="muted"
+                />
+              )}
+              {draft.delegatesTo.length > 0 && (
+                <PostureBadge
+                  label={`Handoff → ${draft.delegatesTo.length}`}
+                  tone="muted"
+                />
+              )}
             </div>
           </div>
           <button
@@ -1737,6 +1831,277 @@ export function BotEditorForm({
                     </div>
                   ))}
                 </div>
+              )}
+            </div>
+
+            {/* Phase 5: Event Triggers (Signed Webhooks & Channel Routing) */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-testid="bot-triggers-editor">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <h5 style={sectionTitleStyle}>Event triggers ({draft.triggers.length})</h5>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    style={btnStyle(saving)}
+                    onClick={() => addTrigger('webhook')}
+                  >
+                    + Webhook trigger
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    style={btnStyle(saving)}
+                    onClick={() => addTrigger('channel')}
+                  >
+                    + Channel trigger
+                  </button>
+                </div>
+              </div>
+              {draft.triggers.length === 0 ? (
+                <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
+                  No event triggers configured. Wake this bot from HMAC-SHA256 signed webhooks or Slack/Telegram/Discord
+                  channels — all triggered runs execute unattended under untrusted-event framing.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {draft.triggers.map((t, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        padding: 10,
+                        borderRadius: 'var(--r-2)',
+                        background: 'var(--paper)',
+                        border: '1px solid var(--line)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8
+                      }}
+                    >
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr auto auto auto', gap: 8, alignItems: 'end' }}>
+                        <label style={labelStyle}>
+                          <span>Trigger ID ({t.kind})</span>
+                          <input
+                            type="text"
+                            value={t.id}
+                            disabled={saving}
+                            style={fieldStyle(saving, true)}
+                            onChange={(e) => updateTrigger(idx, { id: e.target.value })}
+                          />
+                        </label>
+                        <label style={labelStyle}>
+                          <span>Max / min</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={60}
+                            value={t.rateLimitPerMinute}
+                            disabled={saving}
+                            style={{ ...fieldStyle(saving, true), width: 72 }}
+                            onChange={(e) => updateTrigger(idx, { rateLimitPerMinute: e.target.value })}
+                          />
+                        </label>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, paddingBottom: 6 }}>
+                          <input
+                            type="checkbox"
+                            checked={t.enabled}
+                            disabled={saving}
+                            onChange={(e) => updateTrigger(idx, { enabled: e.target.checked })}
+                          />
+                          <span>Enabled</span>
+                        </label>
+                        <button
+                          type="button"
+                          disabled={saving}
+                          style={btnStyle(saving, 'danger')}
+                          onClick={() => removeTrigger(idx)}
+                        >
+                          Remove
+                        </button>
+                      </div>
+
+                      {t.kind === 'webhook' ? (
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8 }}>
+                          <label style={labelStyle}>
+                            <span>Signing secret env var (never raw secret)</span>
+                            <input
+                              type="text"
+                              value={t.secretEnv}
+                              disabled={saving}
+                              placeholder="GITHUB_WEBHOOK_SECRET"
+                              style={fieldStyle(saving, true)}
+                              onChange={(e) => updateTrigger(idx, { secretEnv: e.target.value })}
+                            />
+                          </label>
+                          <label style={labelStyle}>
+                            <span>Signature header</span>
+                            <input
+                              type="text"
+                              value={t.signatureHeader}
+                              disabled={saving}
+                              placeholder="X-Prometheus-Signature-256"
+                              style={fieldStyle(saving, true)}
+                              onChange={(e) => updateTrigger(idx, { signatureHeader: e.target.value })}
+                            />
+                          </label>
+                          <label style={labelStyle}>
+                            <span>Allowed events (comma-separated, optional)</span>
+                            <input
+                              type="text"
+                              value={t.allowedEventsText}
+                              disabled={saving}
+                              placeholder="issues.opened, pull_request.opened"
+                              style={fieldStyle(saving, true)}
+                              onChange={(e) => updateTrigger(idx, { allowedEventsText: e.target.value })}
+                            />
+                          </label>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, alignSelf: 'end', paddingBottom: 6 }}>
+                            <input
+                              type="checkbox"
+                              checked={t.requireTimestamp}
+                              disabled={saving}
+                              onChange={(e) => updateTrigger(idx, { requireTimestamp: e.target.checked })}
+                            />
+                            <span>Require timestamp header</span>
+                          </label>
+                        </div>
+                      ) : (
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
+                          <label style={labelStyle}>
+                            <span>Platform</span>
+                            <select
+                              value={t.platform}
+                              disabled={saving}
+                              style={selectStyle(saving)}
+                              onChange={(e) => updateTrigger(idx, { platform: e.target.value as BotTriggerPlatform })}
+                            >
+                              {BOT_TRIGGER_PLATFORMS.map((p) => (
+                                <option key={p} value={p}>
+                                  {p}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label style={labelStyle}>
+                            <span>Channel / chat ID</span>
+                            <input
+                              type="text"
+                              value={t.channelId}
+                              disabled={saving}
+                              placeholder="C01234567"
+                              style={fieldStyle(saving, true)}
+                              onChange={(e) => updateTrigger(idx, { channelId: e.target.value })}
+                            />
+                          </label>
+                          <label style={labelStyle}>
+                            <span>Prefix (optional)</span>
+                            <input
+                              type="text"
+                              value={t.prefix}
+                              disabled={saving}
+                              placeholder="!triage"
+                              style={fieldStyle(saving, true)}
+                              onChange={(e) => updateTrigger(idx, { prefix: e.target.value })}
+                            />
+                          </label>
+                          <label style={labelStyle}>
+                            <span>Allowed senders (optional CSV)</span>
+                            <input
+                              type="text"
+                              value={t.senderAllowlistText}
+                              disabled={saving}
+                              placeholder="U111, U222"
+                              style={fieldStyle(saving, true)}
+                              onChange={(e) => updateTrigger(idx, { senderAllowlistText: e.target.value })}
+                            />
+                          </label>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, alignSelf: 'end', paddingBottom: 6 }}>
+                            <input
+                              type="checkbox"
+                              checked={t.mentionOnly}
+                              disabled={saving}
+                              onChange={(e) => updateTrigger(idx, { mentionOnly: e.target.checked })}
+                            />
+                            <span>Mention / prefix only</span>
+                          </label>
+                        </div>
+                      )}
+
+                      <label style={labelStyle}>
+                        <span>Prompt instructions</span>
+                        <textarea
+                          rows={2}
+                          value={t.promptTemplate}
+                          disabled={saving}
+                          placeholder="What should this bot do when this event fires?"
+                          style={{ ...fieldStyle(saving), resize: 'vertical' }}
+                          onChange={(e) => updateTrigger(idx, { promptTemplate: e.target.value })}
+                        />
+                      </label>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Phase 5: Scoped Opt-in Bot Handoffs (delegates_to) */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="bot-delegation-editor">
+              <h5 style={sectionTitleStyle}>Scoped bot-to-bot handoffs ({draft.delegatesTo.length})</h5>
+              {internetFacing ? (
+                <div style={{ fontSize: 12, color: 'var(--c-amber-text)' }}>
+                  Internet-facing bots cannot delegate tasks to other bots.
+                </div>
+              ) : (
+                <>
+                  <div style={{ fontSize: 11, color: 'var(--c-text-dim)' }}>
+                    Allow this bot to hand off subtasks to selected peer bots via <span style={monoStyle}>delegate_to_bot</span>.
+                    Targets run strictly unattended under their own workspace, tools, and spend cap (cycles blocked, max depth 3).
+                  </div>
+                  {(() => {
+                    const selfSlug = (mode === 'edit' ? initialDraft.id : draft.id).trim().toLowerCase()
+                    const peers = (availablePeerBots ?? []).filter((b) => b.id !== selfSlug)
+                    if (peers.length === 0) {
+                      return (
+                        <div style={{ fontSize: 12, color: 'var(--c-text-faint)' }}>
+                          No other bots in your roster yet. Create another bot first to enable handoffs.
+                        </div>
+                      )
+                    }
+                    return (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                        {peers.map((peer) => {
+                          const checked = draft.delegatesTo.includes(peer.id)
+                          return (
+                            <label
+                              key={peer.id}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                padding: '5px 9px',
+                                borderRadius: 'var(--r-2)',
+                                border: checked ? '1px solid var(--accent)' : '1px solid var(--line)',
+                                background: checked ? 'var(--c-accent-soft)' : 'var(--paper)',
+                                fontSize: 12,
+                                cursor: saving ? 'not-allowed' : 'pointer'
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={saving}
+                                onChange={() => toggleDelegateTarget(peer.id)}
+                              />
+                              <span>{peer.name}</span>
+                              <span style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)' }}>
+                                {peer.id}
+                              </span>
+                            </label>
+                          )
+                        })}
+                      </div>
+                    )
+                  })()}
+                </>
               )}
             </div>
           </div>
