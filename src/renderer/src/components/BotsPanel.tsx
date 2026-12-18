@@ -7,6 +7,8 @@ import {
   BOT_STARTER_ARCHETYPES,
   UNGROUPED_FILTER,
   botBudgetTone,
+  botBrowserSessionPath,
+  botBrowserSignInPath,
   botDetailPath,
   botDisablePath,
   botDraftFromArchetype,
@@ -33,6 +35,7 @@ import {
   groupBotsByGroup,
   isBotsRouteMissing,
   isLocalBot,
+  parseBotBrowserSessionStatus,
   parseBotConfirmChallenge,
   parseBotDetail,
   parseBotErrorMessage,
@@ -40,6 +43,7 @@ import {
   parseBotRunResult,
   parseBotVisualsFromTags,
   parseBotsRoster,
+  type BotBrowserSessionStatusDTO,
   type BotConfirmChallengeDTO,
   type BotDeleteResultDTO,
   type BotDetailDTO,
@@ -476,6 +480,11 @@ export function BotsPanel({
   const [grantBusyKey, setGrantBusyKey] = useState<string | null>(null)
   const [pendingGrantPromote, setPendingGrantPromote] = useState<PendingGrantPromoteConfirm | null>(null)
 
+  // Phase 4: Per-bot persistent browser session status & actions (strictly scoped per botId)
+  const [browserStatus, setBrowserStatus] = useState<BotBrowserSessionStatusDTO | null>(null)
+  const [browserBusyByBot, setBrowserBusyByBot] = useState<Record<string, string>>({})
+  const [confirmClearBrowserBotId, setConfirmClearBrowserBotId] = useState<string | null>(null)
+
   // Run now state (active runs tracked per botId so switching bots never cross-locks or bleeds inputs)
   const [runPrompt, setRunPrompt] = useState('')
   const [runAttended, setRunAttended] = useState(false)
@@ -497,6 +506,8 @@ export function BotsPanel({
     setDeleteOpenBotId(null)
     setPendingPurge(null)
     setPendingGrantPromote(null)
+    setConfirmClearBrowserBotId(null)
+    setBrowserStatus(null)
     setActionError(null)
     setRunPrompt('')
     setRunAttended(false)
@@ -572,6 +583,92 @@ export function BotsPanel({
   useEffect(() => {
     void loadRoster('get')
   }, [loadRoster])
+
+  const loadBrowserStatus = useCallback(async (botId: string) => {
+    try {
+      const raw = await window.beacon.daemon.get(botBrowserSessionPath(botId))
+      if (selectedIdRef.current !== botId) return
+      setBrowserStatus(parseBotBrowserSessionStatus(raw))
+    } catch {
+      if (selectedIdRef.current === botId) setBrowserStatus(null)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!detail || !detail.bot.browser.enabled) {
+      setBrowserStatus(null)
+      return
+    }
+    void loadBrowserStatus(detail.bot.id)
+  }, [detail, loadBrowserStatus])
+
+  const startBrowserSignIn = useCallback(
+    async (targetBotId: string) => {
+      if (!targetBotId || targetBotId !== selectedIdRef.current) return
+      setBrowserBusyByBot((prev) => ({ ...prev, [targetBotId]: 'sign-in' }))
+      setActionError(null)
+      setNotice(null)
+      try {
+        const res = (await window.beacon.daemon.write(
+          botBrowserSignInPath(targetBotId),
+          {},
+          'POST'
+        )) as { note?: string; url?: string } | null
+        if (selectedIdRef.current !== targetBotId) return
+        setNotice(
+          res?.note ||
+            `Opened sign-in browser for ${targetBotId}. Complete login and close the window when done.`
+        )
+        await loadBrowserStatus(targetBotId)
+      } catch (err) {
+        if (selectedIdRef.current !== targetBotId) return
+        if (isAuthError(err)) {
+          setAuthError(true)
+          return
+        }
+        setActionError(parseBotErrorMessage(err))
+      } finally {
+        setBrowserBusyByBot((prev) => {
+          if (prev[targetBotId] !== 'sign-in') return prev
+          const next = { ...prev }
+          delete next[targetBotId]
+          return next
+        })
+      }
+    },
+    [loadBrowserStatus]
+  )
+
+  const clearBrowserSession = useCallback(
+    async (targetBotId: string) => {
+      if (!targetBotId || targetBotId !== selectedIdRef.current) return
+      setBrowserBusyByBot((prev) => ({ ...prev, [targetBotId]: 'clear' }))
+      setActionError(null)
+      setNotice(null)
+      try {
+        await window.beacon.daemon.write(botBrowserSessionPath(targetBotId), undefined, 'DELETE')
+        if (selectedIdRef.current !== targetBotId) return
+        setConfirmClearBrowserBotId(null)
+        setNotice(`Cleared browser profile and cookies for ${targetBotId}.`)
+        await loadBrowserStatus(targetBotId)
+      } catch (err) {
+        if (selectedIdRef.current !== targetBotId) return
+        if (isAuthError(err)) {
+          setAuthError(true)
+          return
+        }
+        setActionError(parseBotErrorMessage(err))
+      } finally {
+        setBrowserBusyByBot((prev) => {
+          if (prev[targetBotId] !== 'clear') return prev
+          const next = { ...prev }
+          delete next[targetBotId]
+          return next
+        })
+      }
+    },
+    [loadBrowserStatus]
+  )
 
   useEffect(() => {
     clearBotTransientState()
@@ -1638,6 +1735,117 @@ export function BotsPanel({
                   {detail.bot.workspace && (
                     <div style={{ fontSize: 11, color: 'var(--c-text-faint)' }}>
                       Workspace: <span style={monoStyle}>{detail.bot.workspace}</span>
+                    </div>
+                  )}
+                  {detail.bot.browser.enabled && (
+                    <div
+                      data-testid="bot-browser-session"
+                      style={{
+                        padding: 10,
+                        borderRadius: 8,
+                        border: '1px solid var(--line)',
+                        background: 'var(--paper)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--c-text)' }}>
+                            Browser profile
+                          </span>
+                          <Badge
+                            label={
+                              !detail.bot.browser.persistent
+                                ? 'Ephemeral session'
+                                : browserStatus?.sign_in_active
+                                  ? 'Sign-in window open'
+                                  : browserStatus?.has_session_data
+                                    ? 'Logged-in profile ready'
+                                    : 'Not signed in yet'
+                            }
+                            tone={
+                              !detail.bot.browser.persistent
+                                ? 'muted'
+                                : browserStatus?.sign_in_active
+                                  ? 'warn'
+                                  : browserStatus?.has_session_data
+                                    ? 'ok'
+                                    : 'muted'
+                            }
+                          />
+                        </div>
+                        {detail.bot.browser.persistent && (() => {
+                          const botBrowserBusy = Boolean(browserBusyByBot[detail.bot.id])
+                          const signInDisabled =
+                            botBrowserBusy ||
+                            browserStatus?.sign_in_active === true ||
+                            browserStatus?.playwright_available === false
+                          return (
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                disabled={signInDisabled}
+                                style={btnStyle(signInDisabled, 'primary')}
+                                title={
+                                  browserStatus?.playwright_available === false
+                                    ? 'Install Playwright on the Prometheus host to enable browser sign-in'
+                                    : 'Open a headed Chromium window on the Prometheus host to sign in manually'
+                                }
+                                onClick={() => void startBrowserSignIn(detail.bot.id)}
+                              >
+                                {browserBusyByBot[detail.bot.id] === 'sign-in'
+                                  ? 'Opening…'
+                                  : browserStatus?.sign_in_active
+                                    ? 'Sign-in open'
+                                    : 'Sign in as owner…'}
+                              </button>
+                              {confirmClearBrowserBotId === detail.bot.id ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={botBrowserBusy}
+                                    style={btnStyle(botBrowserBusy, 'danger')}
+                                    onClick={() => void clearBrowserSession(detail.bot.id)}
+                                  >
+                                    {browserBusyByBot[detail.bot.id] === 'clear' ? 'Clearing…' : 'Confirm clear cookies'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={botBrowserBusy}
+                                    style={btnStyle(botBrowserBusy)}
+                                    onClick={() => setConfirmClearBrowserBotId(null)}
+                                  >
+                                    Cancel
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={botBrowserBusy}
+                                  style={btnStyle(botBrowserBusy)}
+                                  onClick={() => setConfirmClearBrowserBotId(detail.bot.id)}
+                                >
+                                  Clear session
+                                </button>
+                              )}
+                            </div>
+                          )
+                        })()}
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                        <span style={{ fontSize: 11, color: 'var(--c-text-faint)' }}>Allowed HTTPS domains:</span>
+                        {detail.bot.browser.allowed_domains.map((dom) => (
+                          <Badge key={dom} label={dom} tone="muted" />
+                        ))}
+                      </div>
+                      {browserStatus?.playwright_available === false && (
+                        <div style={{ fontSize: 11, color: 'var(--c-amber-text)' }}>
+                          Playwright is not installed on this Prometheus host yet (install with{' '}
+                          <span style={monoStyle}>pip install playwright &amp;&amp; playwright install chromium</span>).
+                        </div>
+                      )}
                     </div>
                   )}
                   {detail.bot.soul_text && (

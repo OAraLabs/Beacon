@@ -16,6 +16,8 @@ import {
   BOT_STARTER_ARCHETYPES,
   UNGROUPED_FILTER,
   botBudgetTone,
+  botBrowserSessionPath,
+  botBrowserSignInPath,
   botDetailPath,
   botDisablePath,
   botDraftFromArchetype,
@@ -49,6 +51,8 @@ import {
   isLocalBotBackend,
   isValidBotId,
   mergeBotVisualTags,
+  normalizeBrowserDomain,
+  parseBotBrowserSessionStatus,
   parseBotConfirmChallenge,
   parseBotDetail,
   parseBotErrorMessage,
@@ -57,6 +61,7 @@ import {
   parseBotRunResult,
   parseBotVisualsFromTags,
   parseBotsRoster,
+  parseBrowserDomainsText,
   parseCsvList,
   slugifyBotId,
   validateBotFormDraft
@@ -70,7 +75,7 @@ function assert(cond: boolean, label: string): void {
   if (!cond) failures++
 }
 
-const EXPECTED = 47
+const EXPECTED = 51
 process.on('exit', () => {
   if (checks !== EXPECTED) {
     console.error(`[bots-smoke] FAIL — ran ${checks} checks, expected ${EXPECTED}`)
@@ -642,6 +647,9 @@ assert(
     panelSrc.includes('revokeBotGrants(detail.bot.id)') &&
     panelSrc.includes('pendingGrantPromote') &&
     panelSrc.includes('botGrantRunModePath') &&
+    panelSrc.includes('botBrowserSessionPath') &&
+    panelSrc.includes('botBrowserSignInPath') &&
+    panelSrc.includes('browserBusyByBot') &&
     panelSrc.includes('pendingEnable') &&
     panelSrc.includes('pendingPurge') &&
     editorSrc.includes('parseBotConfirmChallenge') &&
@@ -649,4 +657,87 @@ assert(
     restSrc.includes('isBotsConfirmablePath') &&
     restSrc.includes('isBotRunPath'),
   'BotsPanel, BotEditorForm, and rest.ts enforce server confirm_token flows, per-bot async scoping, grant run-mode confirm gate, and bot run timeouts'
+)
+
+// Phase 4: Bot browser domain validation, session path checks, status parsing & backward-compatible payload emission
+assert(
+  isAllowedDaemonPath(botBrowserSessionPath('webbot')) &&
+    isAllowedDaemonPath(botBrowserSignInPath('webbot')) &&
+    botBrowserSessionPath('WebBot') === '/api/bots/webbot/browser-session' &&
+    botBrowserSignInPath('WebBot') === '/api/bots/webbot/browser-session/sign-in',
+  'bot browser-session and sign-in paths are normalized and pass isAllowedDaemonPath'
+)
+
+const domParsed = parseBrowserDomainsText('GitHub.com, *.linear.app, github.com')
+assert(
+  domParsed.valid.join(',') === 'github.com,*.linear.app' &&
+    domParsed.invalid.length === 0 &&
+    normalizeBrowserDomain('localhost') === null &&
+    normalizeBrowserDomain('127.0.0.1') === null &&
+    normalizeBrowserDomain('127.0.0.0x1') === null &&
+    normalizeBrowserDomain('0x7f.0x0.0x0.0x1') === null &&
+    normalizeBrowserDomain('169.254.169.0xfe') === null &&
+    normalizeBrowserDomain('169.254.169.254') === null &&
+    normalizeBrowserDomain('https://github.com') === null &&
+    normalizeBrowserDomain('*.com') === null &&
+    normalizeBrowserDomain('printer.local') === null,
+  'normalizeBrowserDomain and parseBrowserDomainsText enforce strict public domain fencing'
+)
+
+const botWithBrowser = parseBotSummary({
+  ...botWithMcp,
+  browser: { enabled: true, persistent: true, allowed_domains: ['GitHub.com', 'localhost', '*.linear.app'] }
+})
+const bStatus = parseBotBrowserSessionStatus({
+  bot_id: 'mail-triage',
+  enabled: true,
+  persistent: true,
+  allowed_domains: ['github.com'],
+  profile_exists: true,
+  has_session_data: true,
+  playwright_available: true,
+  sign_in_active: false
+})
+assert(
+  botWithBrowser !== null &&
+    botWithBrowser.browser.enabled === true &&
+    botWithBrowser.browser.persistent === true &&
+    botWithBrowser.browser.allowed_domains.join(',') === 'github.com,*.linear.app' &&
+    bStatus !== null &&
+    bStatus.has_session_data === true,
+  'parseBotSummary and parseBotBrowserSessionStatus parse browser config and session status cleanly'
+)
+
+const noBrowserPayload = buildBotPayload({ ...internalDraft, browserEnabled: false }, 'create')
+const onBrowserPayload = buildBotPayload(
+  {
+    ...internalDraft,
+    browserEnabled: true,
+    browserPersistent: true,
+    browserDomainsText: 'github.com, *.linear.app'
+  },
+  'create'
+)
+const disableBrowserPayload = buildBotPayload(
+  { ...internalDraft, browserEnabled: false, browserPersistent: false, browserDomainsText: '' },
+  'edit',
+  { initialBrowserEnabled: true }
+)
+assert(
+  !('browser' in noBrowserPayload) &&
+    typeof onBrowserPayload.browser === 'object' &&
+    onBrowserPayload.browser !== null &&
+    (onBrowserPayload.browser as { enabled?: boolean; persistent?: boolean; allowed_domains?: string[] }).enabled === true &&
+    (onBrowserPayload.browser as { persistent?: boolean }).persistent === true &&
+    (onBrowserPayload.browser as { allowed_domains?: string[] }).allowed_domains?.join(',') === 'github.com,*.linear.app' &&
+    (disableBrowserPayload.browser as { enabled?: boolean })?.enabled === false &&
+    validateBotFormDraft(
+      { ...internalDraft, browserEnabled: true, browserDomainsText: '' },
+      'create'
+    )?.includes('at least one allowed public HTTPS domain') === true &&
+    validateBotFormDraft(
+      { ...draft, exposure: 'internet-facing', profile: 'minimal', browserEnabled: true, browserDomainsText: 'github.com' },
+      'create'
+    )?.includes('Internet-facing bots cannot enable browser') === true,
+  'buildBotPayload emits browser cleanly, omits when disabled for older daemons, and validateBotFormDraft enforces domain fence & internal-only rule'
 )

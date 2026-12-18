@@ -42,6 +42,58 @@ export function botGrantRunModePath(botId: string, grantId: string): string {
   return `/api/bots/${normBotId(botId)}/grants/${encodeURIComponent(grantId.trim())}/run-mode`
 }
 
+export function botBrowserSessionPath(botId: string): string {
+  return `/api/bots/${normBotId(botId)}/browser-session`
+}
+
+export function botBrowserSignInPath(botId: string): string {
+  return `/api/bots/${normBotId(botId)}/browser-session/sign-in`
+}
+
+export const MAX_BOT_BROWSER_DOMAINS = 32
+const DNS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+const NUMERIC_OR_HEX_LABEL_RE = /^(?:\d+|0x[0-9a-f]+)$/i
+const LOCAL_DOMAIN_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa', '.localdomain']
+
+export function normalizeBrowserDomain(raw: string): string | null {
+  const s = raw.trim().toLowerCase()
+  if (!s || s.length > 253) return null
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]
+    if (s.charCodeAt(i) <= 32 || '/\\:@?#%[]'.includes(ch)) return null
+  }
+  const wildcard = s.startsWith('*.')
+  const base = wildcard ? s.slice(2) : s
+  if (!base || base.includes('*') || base.startsWith('.') || base.endsWith('.') || base.includes('..')) {
+    return null
+  }
+  const labels = base.split('.')
+  if (labels.length < 2) return null
+  if (labels.some((lbl) => !DNS_LABEL_RE.test(lbl))) return null
+  if (NUMERIC_OR_HEX_LABEL_RE.test(labels[labels.length - 1])) return null
+  if (labels.every((lbl) => NUMERIC_OR_HEX_LABEL_RE.test(lbl))) return null
+  if (base === 'localhost' || LOCAL_DOMAIN_SUFFIXES.some((sfx) => base.endsWith(sfx))) return null
+  return wildcard ? `*.${base}` : base
+}
+
+export function parseBrowserDomainsText(raw: string): { valid: string[]; invalid: string[] } {
+  const seen = new Set<string>()
+  const valid: string[] = []
+  const invalid: string[] = []
+  for (const part of raw.split(/[\s,]+/)) {
+    const clean = part.trim()
+    if (!clean) continue
+    const norm = normalizeBrowserDomain(clean)
+    if (!norm) {
+      invalid.push(clean)
+    } else if (!seen.has(norm)) {
+      seen.add(norm)
+      valid.push(norm)
+    }
+  }
+  return { valid, invalid }
+}
+
 export function botSessionId(botId: string, suffix = 'main'): string {
   const cleanId = botId.trim().toLowerCase()
   const cleanSuffix = suffix.trim() || 'main'
@@ -97,6 +149,23 @@ export interface BotRoutineDTO {
   prompt?: string
 }
 
+export interface BotBrowserDTO {
+  enabled: boolean
+  persistent: boolean
+  allowed_domains: string[]
+}
+
+export interface BotBrowserSessionStatusDTO {
+  bot_id: string
+  enabled: boolean
+  persistent: boolean
+  allowed_domains: string[]
+  profile_exists: boolean
+  has_session_data: boolean
+  playwright_available: boolean
+  sign_in_active: boolean
+}
+
 export interface BotSummaryDTO {
   id: string
   name: string
@@ -118,6 +187,7 @@ export interface BotSummaryDTO {
   grants_count: number
   allowed_tools: string[]
   mcp_tools: string[]
+  browser: BotBrowserDTO
   extra_critical: BotExtraCriticalDTO
   routines: BotRoutineDTO[]
   soul?: string
@@ -242,6 +312,11 @@ export function parseBotSummary(raw: unknown): BotSummaryDTO | null {
   const rawModel = isRecord(raw.model) ? raw.model : {}
   const rawLimits = isRecord(raw.limits) ? raw.limits : {}
   const rawExtra = isRecord(raw.extra_critical) ? raw.extra_critical : {}
+  const rawBrowser = isRecord(raw.browser) ? raw.browser : {}
+  const browserEnabled = bool(rawBrowser.enabled, false)
+  const browserDomains = strList(rawBrowser.allowed_domains)
+    .map((d) => normalizeBrowserDomain(d))
+    .filter((d): d is string => d !== null)
   const rawRoutines = Array.isArray(raw.routines) ? raw.routines : []
   const routines: BotRoutineDTO[] = rawRoutines
     .filter(isRecord)
@@ -294,6 +369,11 @@ export function parseBotSummary(raw: unknown): BotSummaryDTO | null {
     grants_count: Math.max(0, Math.round(num(raw.grants_count, 0))),
     allowed_tools: strList(raw.allowed_tools),
     mcp_tools: strList(raw.mcp_tools),
+    browser: {
+      enabled: browserEnabled,
+      persistent: browserEnabled && bool(rawBrowser.persistent, false),
+      allowed_domains: Array.from(new Set(browserDomains))
+    },
     extra_critical: {
       tools: strList(rawExtra.tools),
       commands: strList(rawExtra.commands),
@@ -302,6 +382,24 @@ export function parseBotSummary(raw: unknown): BotSummaryDTO | null {
     routines,
     ...(typeof raw.soul === 'string' ? { soul: raw.soul } : {}),
     ...(typeof raw.soul_text === 'string' ? { soul_text: raw.soul_text } : {})
+  }
+}
+
+export function parseBotBrowserSessionStatus(raw: unknown): BotBrowserSessionStatusDTO | null {
+  if (!isRecord(raw)) return null
+  const botId = str(raw.bot_id).trim()
+  if (!botId) return null
+  return {
+    bot_id: botId,
+    enabled: bool(raw.enabled, false),
+    persistent: bool(raw.persistent, false),
+    allowed_domains: strList(raw.allowed_domains)
+      .map((d) => normalizeBrowserDomain(d))
+      .filter((d): d is string => d !== null),
+    profile_exists: bool(raw.profile_exists, false),
+    has_session_data: bool(raw.has_session_data, false),
+    playwright_available: bool(raw.playwright_available, false),
+    sign_in_active: bool(raw.sign_in_active, false)
   }
 }
 
@@ -848,6 +946,9 @@ export interface BotFormDraft {
   maxTurnsPerRun: string
   allowedToolsText: string
   mcpTools: string[]
+  browserEnabled: boolean
+  browserPersistent: boolean
+  browserDomainsText: string
   extraCriticalToolsText: string
   extraCriticalCommandsText: string
   extraCriticalPathsText: string
@@ -960,6 +1061,9 @@ export function emptyBotFormDraft(): BotFormDraft {
     maxTurnsPerRun: '12',
     allowedToolsText: '',
     mcpTools: [],
+    browserEnabled: false,
+    browserPersistent: false,
+    browserDomainsText: '',
     extraCriticalToolsText: '',
     extraCriticalCommandsText: '',
     extraCriticalPathsText: '',
@@ -1006,6 +1110,9 @@ export function botFormDraftFromSummary(bot: BotSummaryDTO): BotFormDraft {
     maxTurnsPerRun: String(bot.limits.max_turns_per_run || 12),
     allowedToolsText: bot.allowed_tools.join(', '),
     mcpTools: [...bot.mcp_tools],
+    browserEnabled: exposure === 'internet-facing' ? false : bot.browser.enabled,
+    browserPersistent: exposure === 'internet-facing' ? false : bot.browser.persistent,
+    browserDomainsText: exposure === 'internet-facing' ? '' : bot.browser.allowed_domains.join(', '),
     extraCriticalToolsText: bot.extra_critical.tools.join(', '),
     extraCriticalCommandsText: bot.extra_critical.commands.join(', '),
     extraCriticalPathsText: bot.extra_critical.paths.join(', '),
@@ -1060,6 +1167,21 @@ export function validateBotFormDraft(
   if (draft.exposure === 'internet-facing' && draft.mcpTools.length > 0) {
     return 'Internet-facing bots cannot use MCP connector tools.'
   }
+  if (draft.exposure === 'internet-facing' && draft.browserEnabled) {
+    return 'Internet-facing bots cannot enable browser automation or persistent browser profiles.'
+  }
+  if (draft.browserEnabled) {
+    const parsedDomains = parseBrowserDomainsText(draft.browserDomainsText)
+    if (parsedDomains.invalid.length > 0) {
+      return `Invalid browser domain: "${parsedDomains.invalid[0]}". Use public domains like github.com or *.linear.app.`
+    }
+    if (parsedDomains.valid.length === 0) {
+      return 'Browser automation requires at least one allowed public HTTPS domain (e.g. github.com).'
+    }
+    if (parsedDomains.valid.length > MAX_BOT_BROWSER_DOMAINS) {
+      return `Browser allowed domains may contain at most ${MAX_BOT_BROWSER_DOMAINS} entries.`
+    }
+  }
   if (!draft.modelBackend.trim()) {
     return 'Model backend is required (e.g. local, anthropic, openai).'
   }
@@ -1096,7 +1218,11 @@ export function validateBotFormDraft(
 export function buildBotPayload(
   draft: BotFormDraft,
   mode: 'create' | 'edit',
-  opts?: { initialSoulText?: string; initialMcpTools?: readonly string[] }
+  opts?: {
+    initialSoulText?: string
+    initialMcpTools?: readonly string[]
+    initialBrowserEnabled?: boolean
+  }
 ): Record<string, unknown> {
   const memory: BotMemoryMode = draft.exposure === 'internet-facing' ? 'isolated' : draft.memory
   const groupClean = draft.group.trim()
@@ -1132,6 +1258,23 @@ export function buildBotPayload(
             draft.exposure === 'internal'
               ? Array.from(new Set(draft.mcpTools.map((t) => t.trim()).filter(Boolean)))
               : []
+        }
+      : {}),
+    ...((draft.exposure === 'internal' && draft.browserEnabled) ||
+    (mode === 'edit' && opts?.initialBrowserEnabled === true)
+      ? {
+          browser:
+            draft.exposure === 'internal' && draft.browserEnabled
+              ? {
+                  enabled: true,
+                  persistent: Boolean(draft.browserPersistent),
+                  allowed_domains: parseBrowserDomainsText(draft.browserDomainsText).valid
+                }
+              : {
+                  enabled: false,
+                  persistent: false,
+                  allowed_domains: []
+                }
         }
       : {}),
     extra_critical: {
