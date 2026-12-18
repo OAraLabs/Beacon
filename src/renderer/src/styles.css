@@ -3604,6 +3604,20 @@ body.is-resizing-panel {
 .pill.is-active .pill-n {
   color: var(--sang-text);
 }
+.subnav-sep {
+  align-self: center;
+  width: 1px;
+  height: 14px;
+  background: var(--line);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+.pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
 /* R3: the dock group — three segments in one brass-tinted well, in the thread header. */
 .dock-group {
   display: inline-flex;

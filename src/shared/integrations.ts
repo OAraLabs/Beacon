@@ -381,3 +381,39 @@ export interface IntegrationStatus {
   problem: ManifestProblem | null
   health: IntegrationHealth | { state: 'unreachable'; detail: string }
 }
+
+/** A connected, healthy integration that advertises a valid `type: "embed"` workspace,
+ *  promoted into Workspace's top pill row and ⌘K palette for one-click full-bleed access. */
+export interface PromotedEmbedWorkspace {
+  id: string
+  name: string
+  viewTitle: string
+  view: ManifestView
+  healthState: 'ok' | 'degraded'
+}
+
+export function promotedEmbedWorkspaces(
+  statuses: readonly IntegrationStatus[] | null | undefined
+): PromotedEmbedWorkspace[] {
+  if (!statuses || !Array.isArray(statuses)) return []
+  const out: PromotedEmbedWorkspace[] = []
+  for (const s of statuses as readonly IntegrationStatus[]) {
+    if (!s?.entry?.enabled || !s.manifest) continue
+    if (s.health.state !== 'ok' && s.health.state !== 'degraded') continue
+    const allowRemote = s.entry.options?.allowRemoteEmbed === true
+    if (!isAllowedEmbedUpstream(s.entry.baseUrl, allowRemote)) continue
+    const embedView = s.manifest.views.find(
+      (v: ManifestView) => v.type === 'embed' && buildEmbedSrc(s.entry.id, v) !== null
+    )
+    if (!embedView) continue
+    out.push({
+      id: s.entry.id,
+      name: s.entry.name,
+      viewTitle: embedView.title,
+      view: embedView,
+      healthState: s.health.state
+    })
+  }
+  out.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id))
+  return out
+}

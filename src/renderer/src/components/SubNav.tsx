@@ -1,5 +1,6 @@
 import { NAV_VIEWS, subNavForView, type ViewId } from '@shared/views'
 import { navTreeFor } from '@shared/ui-mode'
+import type { PromotedEmbedWorkspace } from '@shared/integrations'
 import { useUiMode } from '../ui-mode-store'
 
 // Second-level navigation (design handoff 2026-09-03, R2): lives at the top of the surface it
@@ -25,17 +26,30 @@ const SUBNAV_HINT: Partial<Record<ViewId, string>> = {
 export function SubNav({
   view,
   onSelect,
-  counts
+  counts,
+  embeddedWorkspaces,
+  activeEmbedId,
+  onSelectEmbed
 }: {
   view: ViewId
   onSelect: (v: ViewId) => void
   /** Per-view counts, where a count means something. Absent → the pill shows its label alone. */
   counts?: Partial<Record<ViewId, number | string>>
+  /** Connected, healthy extensions that advertise an embedded workspace (promoted in Workspace). */
+  embeddedWorkspaces?: readonly PromotedEmbedWorkspace[]
+  /** Active promoted extension id when viewing its full-bleed workspace directly. */
+  activeEmbedId?: string | null
+  onSelectEmbed?: (id: string) => void
 }) {
   // The pills are the mode's (@shared/ui-mode): everyday mode's Workspace has four, not eight.
   const group = subNavForView(view, navTreeFor(useUiMode()))
   if (!group) return null
-  const hint = SUBNAV_HINT[view]
+  const showEmbeds =
+    group.id === 'grp:workspace' &&
+    group.children.includes('integrations') &&
+    Boolean(embeddedWorkspaces && embeddedWorkspaces.length > 0 && onSelectEmbed)
+  const activeEmbed = showEmbeds && activeEmbedId ? embeddedWorkspaces?.find((w) => w.id === activeEmbedId) ?? null : null
+  const hint = activeEmbed ? activeEmbed.viewTitle : SUBNAV_HINT[view]
   return (
     <header className="subnav" data-testid="subnav">
       <div className="subnav-top">
@@ -44,7 +58,7 @@ export function SubNav({
       </div>
       <nav className="subnav-pills" aria-label={`${group.label} sections`}>
         {group.children.map((id) => {
-          const active = id === view
+          const active = id === view && !activeEmbedId
           const n = counts?.[id]
           return (
             <button
@@ -58,6 +72,31 @@ export function SubNav({
             </button>
           )
         })}
+        {showEmbeds ? (
+          <>
+            <span className="subnav-sep" aria-hidden="true" />
+            {embeddedWorkspaces!.map((w) => {
+              const active = activeEmbedId === w.id
+              return (
+                <button
+                  key={`embed:${w.id}`}
+                  className={`pill${active ? ' is-active' : ''}`}
+                  onClick={() => onSelectEmbed!(w.id)}
+                  aria-current={active ? 'page' : undefined}
+                  data-testid={`subnav-embed-${w.id}`}
+                  title={w.viewTitle}
+                >
+                  {w.name}
+                  <span
+                    className="pill-dot"
+                    style={{ background: w.healthState === 'ok' ? 'var(--online)' : 'var(--c-warn)' }}
+                    aria-hidden="true"
+                  />
+                </button>
+              )
+            })}
+          </>
+        ) : null}
       </nav>
     </header>
   )

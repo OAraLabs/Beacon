@@ -187,7 +187,14 @@ function refusalWords(e: unknown, fallback: string): string {
   return settingsRefusal(errorBody(e)) ?? ipcErrorMessage(e, fallback)
 }
 
-export function VoiceSection() {
+export function VoiceSection({
+  collapsible = false,
+  defaultExpanded = true
+}: {
+  collapsible?: boolean
+  defaultExpanded?: boolean
+} = {}) {
+  const [expanded, setExpanded] = useState(defaultExpanded)
   const [route, setRoute] = useState<VoiceRoute>('prometheus')
   const [health, setHealth] = useState<SpeechHealth | null>(null)
   const [healthErr, setHealthErr] = useState<string | null>(null)
@@ -400,25 +407,47 @@ export function VoiceSection() {
   const has = (c: VoiceControl): boolean => !!settings && !!settings.wire[c]
   const isFixed = (c: VoiceControl): boolean => !!settings && settings.fixed.includes(c)
   const synthOk = deviceVoices !== null && deviceVoices > 0
+  const showBody = !collapsible || expanded
+  const compactSummary = [
+    onRoute ? 'Prometheus (speech route)' : 'Legacy bridge',
+    settings?.voice ? `voice ${settings.voice}` : null
+  ].filter(Boolean).join(' · ')
 
   return (
     <div style={card} data-testid="voice-section">
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <span style={{ ...cardTitle, flex: 1 }}>Voice — through Prometheus</span>
-        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--c-text-dim)' }}>
-          Route
-          <select
-            style={{ ...selectStyle, minWidth: 0 }}
-            value={route}
-            onChange={(e) => flipRoute(parseVoiceRoute(e.target.value))}
-            data-testid="voice-route-select"
-            title="The legacy direct bridge stays available until the old voice stack is retired"
+        {!showBody ? (
+          <span style={{ ...dim, fontSize: 11.5 }}>{compactSummary}</span>
+        ) : (
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--c-text-dim)' }}>
+            Route
+            <select
+              style={{ ...selectStyle, minWidth: 0 }}
+              value={route}
+              onChange={(e) => flipRoute(parseVoiceRoute(e.target.value))}
+              data-testid="voice-route-select"
+              title="The legacy direct bridge stays available until the old voice stack is retired"
+            >
+              <option value="prometheus">Prometheus (speech route)</option>
+              <option value="bridge">Legacy bridge (direct)</option>
+            </select>
+          </label>
+        )}
+        {collapsible ? (
+          <button
+            type="button"
+            style={{ ...btn(), fontSize: 11, padding: '3px 9px' }}
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={showBody}
+            data-testid="voice-section-toggle"
           >
-            <option value="prometheus">Prometheus (speech route)</option>
-            <option value="bridge">Legacy bridge (direct)</option>
-          </select>
-        </label>
+            {showBody ? 'Hide' : 'Configure'}
+          </button>
+        ) : null}
       </div>
+      {showBody ? (
+      <>
       <div style={dim}>
         {onRoute
           ? 'Voice goes through Prometheus only — the daemon owns the voice box. The choices marked “this computer” are kept for this Prometheus only.'
@@ -591,6 +620,8 @@ export function VoiceSection() {
       {settings?.warnings.map((w, i) => <div key={i} style={{ color: 'var(--c-warn)', fontSize: 12 }}>{w}</div>)}
       {saveErr ? <div style={errText} data-testid="voice-save-error">{saveErr}</div> : null}
       {previewErr ? <div style={errText} data-testid="voice-preview-error">{previewErr}</div> : null}
+      </>
+      ) : null}
     </div>
   )
 }
