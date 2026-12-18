@@ -31,6 +31,8 @@ export interface McpToolInfo {
   /** The server's readOnlyHint (#315: undeclared = NOT read-only; a non-read-only call needs
    * approval at the gate). Rendered as a small marker so the operator can see which is which. */
   readOnlyHint?: boolean
+  /** Exact registered tool name in Prometheus's registry (e.g. `mcp__gmail__list_messages`). */
+  registeredAs?: string
 }
 
 export interface McpServer {
@@ -54,6 +56,11 @@ export interface McpServer {
    * explicitly). An array — even an empty one — is authoritative: [] means "none".
    */
   allowedTools: string[] | null
+  /**
+   * Raw tool names explicitly permitted during unattended / bot runs (`unattended_safe_tools`).
+   * Fail closed: absent or empty means zero tools from this server are exposed to bots.
+   */
+  unattendedSafeTools: string[]
   /** NAMES of the headers the daemon sends this server (its `header_names`). The values are the
    *  sign-in secret: the daemon never returns them, and this model has no field that could hold one. */
   headerNames: string[]
@@ -128,6 +135,8 @@ export function parseMcpServers(raw: unknown): McpServer[] {
               if (name) {
                 const info: McpToolInfo = { name, description: asStr(to.description) }
                 if (typeof to.read_only_hint === 'boolean') info.readOnlyHint = to.read_only_hint
+                const regAs = asStr(to.registered_as) ?? asStr(to.registeredAs)
+                if (regAs) info.registeredAs = regAs
                 return info
               }
             }
@@ -137,6 +146,10 @@ export function parseMcpServers(raw: unknown): McpServer[] {
       : []
     const rawAllowed = (o.allowed_tools ?? o.allowedTools) as unknown
     const allowedTools = Array.isArray(rawAllowed) ? rawAllowed.filter((x): x is string => typeof x === 'string') : null
+    const rawUnattended = (o.unattended_safe_tools ?? o.unattendedSafeTools) as unknown
+    const unattendedSafeTools = Array.isArray(rawUnattended)
+      ? Array.from(new Set(rawUnattended.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)))
+      : []
     const oauth = parseMcpOAuth(o.oauth)
     out.push({
       id,
@@ -150,6 +163,7 @@ export function parseMcpServers(raw: unknown): McpServer[] {
       healthDetail: healthDetail || (healthState && health === 'failed' ? healthState : undefined),
       tools,
       allowedTools,
+      unattendedSafeTools,
       headerNames: Array.isArray(o.header_names) ? o.header_names.filter((x): x is string => typeof x === 'string') : [],
       ...(oauth ? { oauth } : {})
     })
@@ -175,6 +189,51 @@ export function toggleTool(allowedTools: string[] | null, inventory: McpToolInfo
   const next = current.includes(toolName) ? current.filter((n) => n !== toolName) : [...current, toolName]
   const coversAll = all.length > 0 && all.every((n) => next.includes(n))
   return coversAll ? null : next
+}
+
+/** True iff `toolName` is explicitly marked safe for unattended / bot runs (fail closed). */
+export function toolUnattendedSafe(unattendedSafeTools: string[], toolName: string): boolean {
+  return unattendedSafeTools.includes(toolName)
+}
+
+/** Toggle one raw tool name in a server's `unattended_safe_tools` allowlist. */
+export function toggleUnattendedTool(unattendedSafeTools: string[], toolName: string): string[] {
+  if (unattendedSafeTools.includes(toolName)) {
+    return unattendedSafeTools.filter((n) => n !== toolName)
+  }
+  return [...unattendedSafeTools, toolName]
+}
+
+/** Add every allowed, explicitly read-only (`readOnlyHint === true`) tool on a server into
+ *  `unattended_safe_tools` without adding any write or unannotated tool. */
+export function enableReadOnlyForBots(
+  unattendedSafeTools: string[],
+  inventory: McpToolInfo[],
+  allowedTools: string[] | null
+): string[] {
+  const next = new Set(unattendedSafeTools)
+  for (const t of inventory) {
+    if (t.readOnlyHint === true && toolAllowed(allowedTools, t.name)) {
+      next.add(t.name)
+    }
+  }
+  return Array.from(next)
+}
+
+/** Canonical registry name for an MCP tool (`mcp__<server>__<tool>`). Prefers the daemon's
+ *  own `registered_as` value when present so sanitized/suffixed names stay exact. */
+export function mcpToolRegistryName(serverName: string, tool: McpToolInfo): string {
+  if (tool.registeredAs && tool.registeredAs.startsWith('mcp__')) return tool.registeredAs
+  return `mcp__${serverName}__${tool.name}`
+}
+
+/** Format `mcp__server__tool` into a clean display pair `{ server, tool }`. */
+export function splitMcpRegistryName(regName: string): { server: string; tool: string } | null {
+  if (!regName.startsWith('mcp__')) return null
+  const rest = regName.slice(5)
+  const sep = rest.indexOf('__')
+  if (sep <= 0 || sep + 2 >= rest.length) return null
+  return { server: rest.slice(0, sep), tool: rest.slice(sep + 2) }
 }
 
 /** One sentence per health state — the card never shows a bare enum value. */

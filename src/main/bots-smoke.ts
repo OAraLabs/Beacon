@@ -71,7 +71,7 @@ function assert(cond: boolean, label: string): void {
   if (!cond) failures++
 }
 
-const EXPECTED = 48
+const EXPECTED = 51
 process.on('exit', () => {
   if (checks !== EXPECTED) {
     console.error(`[bots-smoke] FAIL — ran ${checks} checks, expected ${EXPECTED}`)
@@ -574,6 +574,58 @@ const apiZeroRejected =
 assert(
   allArchetypesValid && apiZeroRejected,
   'all starter archetypes pass create validation with safe isolated defaults and API bots require positive USD cap'
+)
+
+// Per-bot mcp_tools parsing, validation, and backward-compatible payload emission
+const botWithMcp = parseBotSummary({
+  id: 'mail-triage',
+  name: 'Mail Triage',
+  exposure: 'internal',
+  memory: 'isolated',
+  profile: 'research',
+  enabled: true,
+  workspace: '/tmp/ws',
+  model: { backend: 'local', plan: 'local', model: null },
+  limits: { spend_daily_usd: 5, max_turns_per_run: 12 },
+  allowed_tools: [],
+  mcp_tools: ['mcp__gmail__list_messages'],
+  extra_critical: { tools: [], commands: [], paths: [] },
+  routines: []
+})
+assert(
+  botWithMcp !== null && botWithMcp.mcp_tools.join(',') === 'mcp__gmail__list_messages',
+  'parseBotSummary parses mcp_tools cleanly'
+)
+const internalDraft = { ...draft, exposure: 'internal' as const }
+const mcpCreatePayload = buildBotPayload(
+  { ...internalDraft, mcpTools: ['mcp__gmail__list_messages', 'mcp__gmail__list_messages'] },
+  'create'
+)
+const noMcpCreatePayload = buildBotPayload({ ...internalDraft, mcpTools: [] }, 'create')
+const clearMcpEditPayload = buildBotPayload({ ...internalDraft, mcpTools: [] }, 'edit', {
+  initialMcpTools: ['mcp__gmail__list_messages']
+})
+const switchExposureClearPayload = buildBotPayload(
+  { ...draft, exposure: 'internet-facing', mcpTools: [] },
+  'edit',
+  { initialMcpTools: ['mcp__gmail__list_messages'] }
+)
+assert(
+  Array.isArray(mcpCreatePayload.mcp_tools) &&
+    (mcpCreatePayload.mcp_tools as string[]).join(',') === 'mcp__gmail__list_messages' &&
+    !('mcp_tools' in noMcpCreatePayload) &&
+    Array.isArray(clearMcpEditPayload.mcp_tools) &&
+    (clearMcpEditPayload.mcp_tools as string[]).length === 0 &&
+    Array.isArray(switchExposureClearPayload.mcp_tools) &&
+    (switchExposureClearPayload.mcp_tools as string[]).length === 0,
+  'buildBotPayload emits deduplicated mcp_tools when assigned, omits when empty for older daemons, and sends [] when clearing or switching to internet-facing'
+)
+assert(
+  validateBotFormDraft(
+    { ...draft, exposure: 'internet-facing', profile: 'minimal', mcpTools: ['mcp__gmail__list_messages'] },
+    'create'
+  )?.includes('MCP connector tools') === true,
+  'validateBotFormDraft refuses MCP connector tools on internet-facing bots'
 )
 
 // Phase 2: approval_mode, pending_approvals_count, always_ask / unattended approval push

@@ -7,7 +7,7 @@ export const BOTS_RELOAD_PATH = '/api/bots/reload'
 const BOT_ID_RE = /^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$/
 
 export const INTERNET_FACING_ALLOWED_PROFILES = ['minimal', 'research', 'coder'] as const
-export const BOT_PROFILE_SUGGESTIONS = ['minimal', 'research', 'coder', 'default'] as const
+export const BOT_PROFILE_SUGGESTIONS = ['minimal', 'research', 'coder', 'assistant', 'full'] as const
 export const UNGROUPED_FILTER = '__ungrouped__'
 
 function normBotId(botId: string): string {
@@ -120,6 +120,7 @@ export interface BotSummaryDTO {
   grants_count: number
   pending_approvals_count: number
   allowed_tools: string[]
+  mcp_tools: string[]
   extra_critical: BotExtraCriticalDTO
   routines: BotRoutineDTO[]
   soul?: string
@@ -299,6 +300,7 @@ export function parseBotSummary(raw: unknown): BotSummaryDTO | null {
     grants_count: Math.max(0, Math.round(num(raw.grants_count, 0))),
     pending_approvals_count: Math.max(0, Math.round(num(raw.pending_approvals_count, 0))),
     allowed_tools: strList(raw.allowed_tools),
+    mcp_tools: strList(raw.mcp_tools),
     extra_critical: {
       tools: strList(rawExtra.tools),
       commands: strList(rawExtra.commands),
@@ -859,6 +861,7 @@ export interface BotFormDraft {
   spendDailyUsd: string
   maxTurnsPerRun: string
   allowedToolsText: string
+  mcpTools: string[]
   extraCriticalToolsText: string
   extraCriticalCommandsText: string
   extraCriticalPathsText: string
@@ -971,6 +974,7 @@ export function emptyBotFormDraft(): BotFormDraft {
     spendDailyUsd: '5.00',
     maxTurnsPerRun: '12',
     allowedToolsText: '',
+    mcpTools: [],
     extraCriticalToolsText: '',
     extraCriticalCommandsText: '',
     extraCriticalPathsText: '',
@@ -1017,6 +1021,7 @@ export function botFormDraftFromSummary(bot: BotSummaryDTO): BotFormDraft {
     spendDailyUsd: String(bot.limits.spend_daily_usd),
     maxTurnsPerRun: String(bot.limits.max_turns_per_run || 12),
     allowedToolsText: bot.allowed_tools.join(', '),
+    mcpTools: [...bot.mcp_tools],
     extraCriticalToolsText: bot.extra_critical.tools.join(', '),
     extraCriticalCommandsText: bot.extra_critical.commands.join(', '),
     extraCriticalPathsText: bot.extra_critical.paths.join(', '),
@@ -1071,6 +1076,9 @@ export function validateBotFormDraft(
   ) {
     return `Internet-facing bots require a restricted profile (${INTERNET_FACING_ALLOWED_PROFILES.join(', ')}).`
   }
+  if (draft.exposure === 'internet-facing' && draft.mcpTools.length > 0) {
+    return 'Internet-facing bots cannot use MCP connector tools.'
+  }
   if (!draft.modelBackend.trim()) {
     return 'Model backend is required (e.g. local, anthropic, openai).'
   }
@@ -1107,7 +1115,7 @@ export function validateBotFormDraft(
 export function buildBotPayload(
   draft: BotFormDraft,
   mode: 'create' | 'edit',
-  opts?: { initialSoulText?: string; initialApprovalMode?: BotApprovalMode }
+  opts?: { initialSoulText?: string; initialApprovalMode?: BotApprovalMode; initialMcpTools?: readonly string[] }
 ): Record<string, unknown> {
   const memory: BotMemoryMode = draft.exposure === 'internet-facing' ? 'isolated' : draft.memory
   const groupClean = draft.group.trim()
@@ -1140,6 +1148,15 @@ export function buildBotPayload(
       max_turns_per_run: Number(draft.maxTurnsPerRun)
     },
     allowed_tools: parseCsvList(draft.allowedToolsText),
+    ...((draft.exposure === 'internal' && draft.mcpTools.length > 0) ||
+    (mode === 'edit' && (opts?.initialMcpTools?.length ?? 0) > 0)
+      ? {
+          mcp_tools:
+            draft.exposure === 'internal'
+              ? Array.from(new Set(draft.mcpTools.map((t) => t.trim()).filter(Boolean)))
+              : []
+        }
+      : {}),
     extra_critical: {
       tools: parseCsvList(draft.extraCriticalToolsText),
       commands: parseCsvList(draft.extraCriticalCommandsText),
