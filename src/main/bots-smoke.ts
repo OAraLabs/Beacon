@@ -35,8 +35,10 @@ import {
   botTagsList,
   botThreadKindAndLabel,
   botThreadsForBot,
+  botTriggersPath,
   fmtApprovalModeBadge,
   parseBotSummary,
+  parseBotTriggersStatus,
   buildBotPayload,
   effectiveBotGeometry,
   effectiveBotPigment,
@@ -89,7 +91,7 @@ function assert(cond: boolean, label: string): void {
   if (!cond) failures++
 }
 
-const EXPECTED = 74
+const EXPECTED = 78
 process.on('exit', () => {
   if (checks !== EXPECTED) {
     console.error(`[bots-smoke] FAIL — ran ${checks} checks, expected ${EXPECTED}`)
@@ -747,12 +749,15 @@ assert(
     panelSrc.includes('botBrowserSessionPath') &&
     panelSrc.includes('botBrowserSignInPath') &&
     panelSrc.includes('browserBusyByBot') &&
+    panelSrc.includes('botTriggersPath') &&
     panelSrc.includes('pendingEnable') &&
     panelSrc.includes('pendingPurge') &&
     panelSrc.includes('pendingSkillAttach') &&
     panelSrc.includes('bot-teach-drawer') &&
     editorSrc.includes('parseBotConfirmChallenge') &&
     editorSrc.includes('confirm_token') &&
+    editorSrc.includes('bot-triggers-editor') &&
+    editorSrc.includes('bot-delegation-editor') &&
     restSrc.includes('isBotsConfirmablePath') &&
     restSrc.includes('isBotRunPath'),
   'BotsPanel, BotEditorForm, and rest.ts enforce server confirm_token flows, per-bot async scoping, grant run-mode confirm gate, and bot run timeouts'
@@ -1211,4 +1216,141 @@ assert(
     mainViewSrc.includes("window.beacon?.session.setActive(active ?? '')") &&
     mainViewSrc.includes('currentDictateTarget'),
   'BotsPanel keeps hooks before authError return, defaults to embedded ChatShell with send guards, and syncs active session & surface-pinned dictation in MainView'
+)
+
+// Phase 5: Bot triggers & scoped delegates_to validation, parsing, and backward-compatible payload emission
+assert(
+  isAllowedDaemonPath(botTriggersPath('triage')) && botTriggersPath('Triage') === '/api/bots/triage/triggers',
+  'botTriggersPath normalizes bot_id and passes isAllowedDaemonPath'
+)
+
+const botWithPhase5 = parseBotSummary({
+  ...botWithMcp,
+  delegates_to: ['researcher', 'mail-triage', 'INVALID ID'],
+  triggers: [
+    {
+      id: 'gh-issues',
+      kind: 'webhook',
+      enabled: true,
+      secret_env: 'GITHUB_WEBHOOK_SECRET',
+      signature_header: 'X-Hub-Signature-256',
+      prompt_template: 'Triage issue.',
+      rate_limit_per_minute: 12,
+      allowed_events: ['issues.opened']
+    }
+  ]
+})
+const trigStatus = parseBotTriggersStatus({
+  bot_id: 'mail-triage',
+  triggers: [
+    {
+      id: 'gh-issues',
+      kind: 'webhook',
+      enabled: true,
+      secret_env: 'GITHUB_WEBHOOK_SECRET',
+      webhook_path: '/api/bots/mail-triage/triggers/gh-issues',
+      secret_configured: true,
+      prompt_template: 'Triage issue.',
+      rate_limit_per_minute: 12
+    }
+  ],
+  recent: [
+    {
+      event_id: 'ev1',
+      bot_id: 'mail-triage',
+      trigger_id: 'gh-issues',
+      kind: 'webhook',
+      event_type: 'issues.opened',
+      ts: 1700000000,
+      status: 'completed'
+    }
+  ]
+})
+assert(
+  botWithPhase5 !== null &&
+    botWithPhase5.delegates_to.join(',') === 'researcher' &&
+    botWithPhase5.triggers.length === 1 &&
+    trigStatus !== null &&
+    trigStatus.triggers[0].secret_configured === true &&
+    trigStatus.recent.length === 1,
+  'parseBotSummary and parseBotTriggersStatus parse delegates_to and triggers cleanly and drop self/invalid targets'
+)
+
+const noP5Payload = buildBotPayload({ ...internalDraft, delegatesTo: [], triggers: [] }, 'create')
+const p5Payload = buildBotPayload(
+  {
+    ...internalDraft,
+    delegatesTo: ['researcher'],
+    triggers: [
+      {
+        id: 'gh-hook',
+        kind: 'webhook',
+        enabled: true,
+        promptTemplate: 'Triage incoming webhook.',
+        rateLimitPerMinute: '10',
+        secretEnv: 'GH_HOOK_SECRET',
+        signatureHeader: 'X-Hub-Signature-256',
+        replayWindowSeconds: '300',
+        requireTimestamp: true,
+        allowedEventsText: 'issues.opened',
+        platform: 'slack',
+        channelId: '',
+        senderAllowlistText: '',
+        mentionOnly: true,
+        prefix: ''
+      }
+    ]
+  },
+  'create'
+)
+const clearP5Payload = buildBotPayload({ ...internalDraft, delegatesTo: [], triggers: [] }, 'edit', {
+  initialDelegatesTo: ['researcher'],
+  initialTriggersCount: 1
+})
+assert(
+  !('delegates_to' in noP5Payload) &&
+    !('triggers' in noP5Payload) &&
+    Array.isArray(p5Payload.delegates_to) &&
+    (p5Payload.delegates_to as string[]).join(',') === 'researcher' &&
+    Array.isArray(p5Payload.triggers) &&
+    (p5Payload.triggers as unknown[]).length === 1 &&
+    Array.isArray(clearP5Payload.delegates_to) &&
+    (clearP5Payload.delegates_to as unknown[]).length === 0 &&
+    Array.isArray(clearP5Payload.triggers) &&
+    (clearP5Payload.triggers as unknown[]).length === 0,
+  'buildBotPayload emits delegates_to and triggers cleanly, omits when empty on create, and sends [] when clearing on edit'
+)
+assert(
+  validateBotFormDraft(
+    { ...draft, exposure: 'internet-facing', profile: 'minimal', delegatesTo: ['researcher'] },
+    'create'
+  )?.includes('delegate') === true &&
+    validateBotFormDraft({ ...internalDraft, id: 'alpha', delegatesTo: ['alpha'] }, 'create')?.includes('itself') ===
+      true &&
+    validateBotFormDraft(
+      {
+        ...internalDraft,
+        triggers: [
+          {
+            id: 'bad-secret',
+            kind: 'webhook',
+            enabled: true,
+            promptTemplate: 'hi',
+            rateLimitPerMinute: '10',
+            secretEnv: 'PROMETHEUS_API_TOKEN',
+            signatureHeader: 'X-Prometheus-Signature-256',
+            replayWindowSeconds: '300',
+            requireTimestamp: false,
+            allowedEventsText: '',
+            platform: 'slack',
+            channelId: '',
+            senderAllowlistText: '',
+            mentionOnly: true,
+            prefix: ''
+          }
+        ]
+      },
+      'create'
+    )?.includes('core/provider credential') === true,
+  'validateBotFormDraft enforces internal-only delegation, no self-delegation, and rejects core credentials as webhook secret_env'
 )

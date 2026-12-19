@@ -28,6 +28,7 @@ import {
   botTagsList,
   botThreadKindAndLabel,
   botThreadsForBot,
+  botTriggersPath,
   effectiveBotGeometry,
   effectiveBotPigment,
   emptyBotFormDraft,
@@ -53,6 +54,7 @@ import {
   parseBotGrantRunModeResult,
   parseBotRunResult,
   parseBotSessionId,
+  parseBotTriggersStatus,
   parseBotVisualsFromTags,
   parseBotWorkspaceFileRead,
   parseBotWorkspaceFiles,
@@ -61,6 +63,7 @@ import {
   type BotConfirmChallengeDTO,
   type BotDeleteResultDTO,
   type BotDetailDTO,
+  type BotTriggersStatusDTO,
   type BotGrantDTO,
   type BotRevokeGrantsResultDTO,
   type BotRunResultDTO,
@@ -554,6 +557,7 @@ export function BotsPanel({
 
   const [grantBusyKey, setGrantBusyKey] = useState<string | null>(null)
   const [pendingGrantPromote, setPendingGrantPromote] = useState<PendingGrantPromoteConfirm | null>(null)
+  const [triggersStatus, setTriggersStatus] = useState<BotTriggersStatusDTO | null>(null)
 
   // SkillForge -> Bots: Teach this bot inline drawer state (scoped per botId)
   const [teachOpenBotId, setTeachOpenBotId] = useState<string | null>(null)
@@ -610,6 +614,7 @@ export function BotsPanel({
     setTeachUrlInput('')
     setConfirmClearBrowserBotId(null)
     setBrowserStatus(null)
+    setTriggersStatus(null)
     setActionError(null)
     setRunPrompt('')
     setRunAttended(false)
@@ -640,6 +645,21 @@ export function BotsPanel({
       const parsed = parseBotDetail(raw)
       if (!parsed || parsed.bot.id !== botId) throw new Error('Unexpected bot detail response')
       setDetail(parsed)
+      if (parsed.bot.triggers.length > 0) {
+        window.beacon.daemon
+          .get(botTriggersPath(botId))
+          .then((tRaw) => {
+            if (reqId !== detailReqRef.current || selectedIdRef.current !== botId) return
+            const tParsed = parseBotTriggersStatus(tRaw)
+            if (tParsed && tParsed.bot_id === botId) setTriggersStatus(tParsed)
+          })
+          .catch(() => {
+            if (reqId !== detailReqRef.current || selectedIdRef.current !== botId) return
+            setTriggersStatus(null)
+          })
+      } else {
+        setTriggersStatus(null)
+      }
     } catch (err) {
       if (reqId !== detailReqRef.current || selectedIdRef.current !== botId) return
       if (isAuthError(err)) {
@@ -1880,6 +1900,7 @@ export function BotsPanel({
                 mode="create"
                 initialDraft={createInitialDraft}
                 initialArchetypeKey={createArchetype?.key ?? null}
+                availablePeerBots={roster?.bots.map((b) => ({ id: b.id, name: b.name })) ?? []}
                 onAuthError={() => setAuthError(true)}
                 onCancel={() => {
                   setCreateArchetype(null)
@@ -1900,6 +1921,7 @@ export function BotsPanel({
                 key={`edit:${detail.bot.id}`}
                 mode="edit"
                 initialDraft={editInitialDraft}
+                availablePeerBots={roster?.bots.map((b) => ({ id: b.id, name: b.name })) ?? []}
                 onAuthError={() => setAuthError(true)}
                 onCancel={() => setEditorMode(null)}
                 onSaved={(saved, msg) => {
@@ -3005,6 +3027,89 @@ export function BotsPanel({
                         <div style={{ fontSize: 11, color: 'var(--c-amber-text)' }}>
                           Playwright is not installed on this Prometheus host yet (install with{' '}
                           <span style={monoStyle}>pip install playwright &amp;&amp; playwright install chromium</span>).
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {(detail.bot.triggers.length > 0 || detail.bot.delegates_to.length > 0) && (
+                    <div
+                      data-testid="bot-triggers-and-delegation"
+                      style={{
+                        padding: 10,
+                        borderRadius: 8,
+                        border: '1px solid var(--line)',
+                        background: 'var(--paper)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8
+                      }}
+                    >
+                      {detail.bot.delegates_to.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                          <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--c-text)' }}>
+                            Can hand off to:
+                          </span>
+                          {detail.bot.delegates_to.map((peerId) => (
+                            <Badge key={peerId} label={peerId} tone="ok" />
+                          ))}
+                        </div>
+                      )}
+                      {detail.bot.triggers.length > 0 && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--c-text)' }}>
+                            Event triggers ({detail.bot.triggers.length})
+                          </div>
+                          {(triggersStatus?.bot_id === detail.bot.id
+                            ? triggersStatus.triggers
+                            : detail.bot.triggers
+                          ).map((tr) => (
+                            <div
+                              key={tr.id}
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                gap: 8,
+                                flexWrap: 'wrap',
+                                fontSize: 11,
+                                color: 'var(--c-text-dim)'
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <Badge label={tr.kind} tone="muted" />
+                                <span style={{ ...monoStyle, color: 'var(--c-text)' }}>{tr.id}</span>
+                                {!tr.enabled && <Badge label="disabled" tone="muted" />}
+                                {tr.kind === 'webhook' ? (
+                                  <span style={monoStyle}>
+                                    POST {tr.webhook_path ?? `/api/bots/${detail.bot.id}/triggers/${tr.id}`}
+                                  </span>
+                                ) : (
+                                  <span style={monoStyle}>
+                                    {tr.platform}:{tr.channel_id}
+                                    {tr.prefix ? ` (${tr.prefix})` : ''}
+                                  </span>
+                                )}
+                              </div>
+                              {tr.kind === 'webhook' && tr.secret_env && (
+                                <Badge
+                                  label={
+                                    tr.secret_configured === true
+                                      ? `${tr.secret_env} ready`
+                                      : tr.secret_configured === false
+                                        ? `Set ${tr.secret_env}`
+                                        : tr.secret_env
+                                  }
+                                  tone={
+                                    tr.secret_configured === true
+                                      ? 'ok'
+                                      : tr.secret_configured === false
+                                        ? 'warn'
+                                        : 'muted'
+                                  }
+                                />
+                              )}
+                            </div>
+                          ))}
                         </div>
                       )}
                     </div>

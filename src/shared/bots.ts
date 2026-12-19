@@ -180,6 +180,41 @@ export function parseBrowserDomainsText(raw: string): { valid: string[]; invalid
   return { valid, invalid }
 }
 
+export function botTriggersPath(botId: string): string {
+  return `/api/bots/${normBotId(botId)}/triggers`
+}
+
+export const MAX_BOT_TRIGGERS = 16
+export const MAX_BOT_DELEGATES = 8
+const TRIGGER_ID_RE = /^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$/
+const SECRET_ENV_RE = /^[A-Z][A-Z0-9_]{1,63}$/
+const SIGNATURE_HEADER_RE = /^[A-Za-z0-9-]{3,64}$/
+const FORBIDDEN_SECRET_ENVS = new Set([
+  'PROMETHEUS_API_TOKEN',
+  'PROMETHEUS_TELEGRAM_TOKEN',
+  'PROMETHEUS_SLACK_BOT_TOKEN',
+  'PROMETHEUS_SLACK_APP_TOKEN',
+  'PROMETHEUS_DISCORD_TOKEN',
+  'ANTHROPIC_API_KEY',
+  'OPENAI_API_KEY',
+  'GEMINI_API_KEY',
+  'GOOGLE_API_KEY',
+  'XAI_API_KEY',
+  'DEEPSEEK_API_KEY',
+  'OPENROUTER_API_KEY',
+  'MOONSHOT_API_KEY',
+  'ZAI_API_KEY',
+  'MIMO_API_KEY',
+  'QWEN_API_KEY',
+  'DASHSCOPE_API_KEY',
+  'TELEGRAM_BOT_TOKEN',
+  'SLACK_BOT_TOKEN',
+  'SLACK_APP_TOKEN',
+  'DISCORD_BOT_TOKEN'
+])
+const FORBIDDEN_SIG_HEADERS = new Set(['authorization', 'cookie', 'host', 'content-type', 'content-length'])
+export const BOT_TRIGGER_PLATFORMS = ['slack', 'telegram', 'discord'] as const
+
 export function botSessionId(botId: string, suffix = 'main'): string {
   const cleanId = botId.trim().toLowerCase()
   const cleanSuffix = suffix.trim() || 'main'
@@ -441,6 +476,45 @@ export interface BotBrowserSessionStatusDTO {
   sign_in_active: boolean
 }
 
+export type BotTriggerKind = 'webhook' | 'channel'
+export type BotTriggerPlatform = 'slack' | 'telegram' | 'discord'
+
+export interface BotTriggerDTO {
+  id: string
+  kind: BotTriggerKind
+  enabled: boolean
+  prompt_template: string
+  rate_limit_per_minute: number
+  secret_env?: string
+  signature_header?: string
+  replay_window_seconds?: number
+  require_timestamp?: boolean
+  allowed_events?: string[]
+  webhook_path?: string
+  secret_configured?: boolean
+  platform?: BotTriggerPlatform
+  channel_id?: string
+  sender_allowlist?: string[]
+  mention_only?: boolean
+  prefix?: string
+}
+
+export interface BotTriggerDispatchDTO {
+  event_id: string
+  bot_id: string
+  trigger_id: string
+  kind: string
+  event_type: string
+  ts: number
+  status: string
+}
+
+export interface BotTriggersStatusDTO {
+  bot_id: string
+  triggers: BotTriggerDTO[]
+  recent: BotTriggerDispatchDTO[]
+}
+
 export interface BotSummaryDTO {
   id: string
   name: string
@@ -466,6 +540,8 @@ export interface BotSummaryDTO {
   mcp_tools: string[]
   skills: string[]
   browser: BotBrowserDTO
+  delegates_to: string[]
+  triggers: BotTriggerDTO[]
   extra_critical: BotExtraCriticalDTO
   routines: BotRoutineDTO[]
   watch_folders: BotWatchFolderDTO[]
@@ -579,6 +655,77 @@ const bool = (v: unknown, fallback = false): boolean => (typeof v === 'boolean' 
 const strList = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
 
+export function parseBotTrigger(raw: unknown): BotTriggerDTO | null {
+  if (!isRecord(raw)) return null
+  const id = str(raw.id).trim()
+  if (!id || !TRIGGER_ID_RE.test(id)) return null
+  const kind: BotTriggerKind | null =
+    raw.kind === 'webhook' ? 'webhook' : raw.kind === 'channel' ? 'channel' : null
+  if (!kind) return null
+  const base: BotTriggerDTO = {
+    id,
+    kind,
+    enabled: bool(raw.enabled, true),
+    prompt_template: str(raw.prompt_template),
+    rate_limit_per_minute: Math.max(1, Math.min(60, Math.round(num(raw.rate_limit_per_minute, 10))))
+  }
+  if (kind === 'webhook') {
+    const secretEnv = str(raw.secret_env).trim()
+    const sigHdr = str(raw.signature_header, 'X-Prometheus-Signature-256').trim()
+    const events = strList(raw.allowed_events)
+    return {
+      ...base,
+      ...(secretEnv ? { secret_env: secretEnv } : {}),
+      signature_header: sigHdr || 'X-Prometheus-Signature-256',
+      replay_window_seconds: Math.max(30, Math.min(3600, Math.round(num(raw.replay_window_seconds, 300)))),
+      require_timestamp: bool(raw.require_timestamp, false),
+      ...(events.length > 0 ? { allowed_events: events } : {}),
+      ...(typeof raw.webhook_path === 'string' && raw.webhook_path.trim()
+        ? { webhook_path: raw.webhook_path.trim() }
+        : {}),
+      ...(typeof raw.secret_configured === 'boolean' ? { secret_configured: raw.secret_configured } : {})
+    }
+  }
+  const platRaw = str(raw.platform).trim().toLowerCase()
+  const platform: BotTriggerPlatform | undefined =
+    platRaw === 'slack' || platRaw === 'telegram' || platRaw === 'discord' ? platRaw : undefined
+  const channelId = str(raw.channel_id).trim()
+  const senders = strList(raw.sender_allowlist)
+  const prefix = str(raw.prefix).trim()
+  return {
+    ...base,
+    ...(platform ? { platform } : {}),
+    ...(channelId ? { channel_id: channelId } : {}),
+    mention_only: bool(raw.mention_only, true),
+    ...(senders.length > 0 ? { sender_allowlist: senders } : {}),
+    ...(prefix ? { prefix } : {})
+  }
+}
+
+export function parseBotTriggersStatus(raw: unknown): BotTriggersStatusDTO | null {
+  if (!isRecord(raw)) return null
+  const botId = str(raw.bot_id).trim()
+  if (!botId || !BOT_ID_RE.test(botId)) return null
+  const triggers = Array.isArray(raw.triggers)
+    ? raw.triggers.map(parseBotTrigger).filter((t): t is BotTriggerDTO => t !== null)
+    : []
+  const recent: BotTriggerDispatchDTO[] = Array.isArray(raw.recent)
+    ? raw.recent
+        .filter(isRecord)
+        .map((r) => ({
+          event_id: str(r.event_id),
+          bot_id: str(r.bot_id, botId),
+          trigger_id: str(r.trigger_id),
+          kind: str(r.kind),
+          event_type: str(r.event_type),
+          ts: num(r.ts, 0),
+          status: str(r.status)
+        }))
+        .filter((r) => r.event_id.length > 0)
+    : []
+  return { bot_id: botId, triggers, recent }
+}
+
 export function parseBotSummary(raw: unknown): BotSummaryDTO | null {
   if (!isRecord(raw)) return null
   const id = str(raw.id).trim()
@@ -687,6 +834,12 @@ export function parseBotSummary(raw: unknown): BotSummaryDTO | null {
       persistent: browserEnabled && bool(rawBrowser.persistent, false),
       allowed_domains: Array.from(new Set(browserDomains))
     },
+    delegates_to: strList(raw.delegates_to)
+      .map((d) => d.trim().toLowerCase())
+      .filter((d) => BOT_ID_RE.test(d) && d !== id),
+    triggers: Array.isArray(raw.triggers)
+      ? raw.triggers.map(parseBotTrigger).filter((t): t is BotTriggerDTO => t !== null)
+      : [],
     extra_critical: {
       tools: strList(rawExtra.tools),
       commands: strList(rawExtra.commands),
@@ -1343,6 +1496,26 @@ export interface BotFormWatchFolder {
   cooldownSeconds: string
 }
 
+export interface BotFormTrigger {
+  id: string
+  kind: BotTriggerKind
+  enabled: boolean
+  promptTemplate: string
+  rateLimitPerMinute: string
+  // Webhook fields
+  secretEnv: string
+  signatureHeader: string
+  replayWindowSeconds: string
+  requireTimestamp: boolean
+  allowedEventsText: string
+  // Channel fields
+  platform: BotTriggerPlatform
+  channelId: string
+  senderAllowlistText: string
+  mentionOnly: boolean
+  prefix: string
+}
+
 export interface BotFormDraft {
   id: string
   name: string
@@ -1368,6 +1541,8 @@ export interface BotFormDraft {
   browserEnabled: boolean
   browserPersistent: boolean
   browserDomainsText: string
+  delegatesTo: string[]
+  triggers: BotFormTrigger[]
   extraCriticalToolsText: string
   extraCriticalCommandsText: string
   extraCriticalPathsText: string
@@ -1486,6 +1661,8 @@ export function emptyBotFormDraft(): BotFormDraft {
     browserEnabled: false,
     browserPersistent: false,
     browserDomainsText: '',
+    delegatesTo: [],
+    triggers: [],
     extraCriticalToolsText: '',
     extraCriticalCommandsText: '',
     extraCriticalPathsText: '',
@@ -1538,6 +1715,24 @@ export function botFormDraftFromSummary(bot: BotSummaryDTO): BotFormDraft {
     browserEnabled: exposure === 'internet-facing' ? false : bot.browser.enabled,
     browserPersistent: exposure === 'internet-facing' ? false : bot.browser.persistent,
     browserDomainsText: exposure === 'internet-facing' ? '' : bot.browser.allowed_domains.join(', '),
+    delegatesTo: exposure === 'internet-facing' ? [] : [...bot.delegates_to],
+    triggers: bot.triggers.map((t) => ({
+      id: t.id,
+      kind: t.kind,
+      enabled: t.enabled,
+      promptTemplate: t.prompt_template,
+      rateLimitPerMinute: String(t.rate_limit_per_minute || 10),
+      secretEnv: t.secret_env ?? '',
+      signatureHeader: t.signature_header ?? 'X-Prometheus-Signature-256',
+      replayWindowSeconds: String(t.replay_window_seconds ?? 300),
+      requireTimestamp: Boolean(t.require_timestamp),
+      allowedEventsText: (t.allowed_events ?? []).join(', '),
+      platform: t.platform ?? 'slack',
+      channelId: t.channel_id ?? '',
+      senderAllowlistText: (t.sender_allowlist ?? []).join(', '),
+      mentionOnly: t.mention_only ?? true,
+      prefix: t.prefix ?? ''
+    })),
     extraCriticalToolsText: bot.extra_critical.tools.join(', '),
     extraCriticalCommandsText: bot.extra_critical.commands.join(', '),
     extraCriticalPathsText: bot.extra_critical.paths.join(', '),
@@ -1621,6 +1816,64 @@ export function validateBotFormDraft(
     }
     if (parsedDomains.valid.length > MAX_BOT_BROWSER_DOMAINS) {
       return `Browser allowed domains may contain at most ${MAX_BOT_BROWSER_DOMAINS} entries.`
+    }
+  }
+  if (draft.exposure === 'internet-facing' && draft.delegatesTo.length > 0) {
+    return 'Internet-facing bots cannot delegate to other bots.'
+  }
+  const selfId = draft.id.trim().toLowerCase()
+  if (draft.delegatesTo.length > MAX_BOT_DELEGATES) {
+    return `A bot can delegate to at most ${MAX_BOT_DELEGATES} peer bots.`
+  }
+  for (const target of draft.delegatesTo) {
+    const cleanTarget = target.trim().toLowerCase()
+    if (!BOT_ID_RE.test(cleanTarget)) {
+      return `Invalid delegation target bot ID: ${target}`
+    }
+    if (selfId && cleanTarget === selfId) {
+      return 'A bot cannot delegate to itself.'
+    }
+  }
+  if (draft.triggers.length > MAX_BOT_TRIGGERS) {
+    return `A bot can define at most ${MAX_BOT_TRIGGERS} triggers.`
+  }
+  const triggerIds = new Set<string>()
+  for (const t of draft.triggers) {
+    const tid = t.id.trim().toLowerCase()
+    if (!tid || !TRIGGER_ID_RE.test(tid)) {
+      return `Trigger ID "${t.id || '(blank)'}" must be a lowercase slug (letters, digits, hyphens, or underscores).`
+    }
+    if (triggerIds.has(tid)) return `Duplicate trigger ID: ${tid}`
+    triggerIds.add(tid)
+    if (!t.promptTemplate.trim()) return `Trigger "${tid}" requires prompt instructions.`
+    const rpm = Number(t.rateLimitPerMinute)
+    if (!Number.isInteger(rpm) || rpm < 1 || rpm > 60) {
+      return `Trigger "${tid}" rate limit must be an integer between 1 and 60 per minute.`
+    }
+    if (t.kind === 'webhook') {
+      const envName = t.secretEnv.trim()
+      if (!SECRET_ENV_RE.test(envName)) {
+        return `Webhook trigger "${tid}" requires an uppercase env var name (e.g. GITHUB_WEBHOOK_SECRET) — never paste a raw secret.`
+      }
+      if (FORBIDDEN_SECRET_ENVS.has(envName)) {
+        return `Webhook trigger "${tid}" cannot reuse core/provider credential ${envName}.`
+      }
+      const hdr = t.signatureHeader.trim() || 'X-Prometheus-Signature-256'
+      if (!SIGNATURE_HEADER_RE.test(hdr) || FORBIDDEN_SIG_HEADERS.has(hdr.toLowerCase())) {
+        return `Webhook trigger "${tid}" has an invalid signature header name.`
+      }
+      const win = Number(t.replayWindowSeconds)
+      if (!Number.isInteger(win) || win < 30 || win > 3600) {
+        return `Webhook trigger "${tid}" replay window must be between 30 and 3600 seconds.`
+      }
+    } else {
+      if (!(BOT_TRIGGER_PLATFORMS as readonly string[]).includes(t.platform)) {
+        return `Channel trigger "${tid}" must use slack, telegram, or discord.`
+      }
+      const ch = t.channelId.trim()
+      if (!ch || ch.length > 128 || /\s/.test(ch)) {
+        return `Channel trigger "${tid}" requires a channel/chat ID without spaces.`
+      }
     }
   }
   if (!draft.modelBackend.trim()) {
@@ -1708,6 +1961,8 @@ export function buildBotPayload(
     initialSkills?: readonly string[]
     initialBrowserEnabled?: boolean
     initialWatchFoldersCount?: number
+    initialDelegatesTo?: readonly string[]
+    initialTriggersCount?: number
   }
 ): Record<string, unknown> {
   const memory: BotMemoryMode = draft.exposure === 'internet-facing' ? 'isolated' : draft.memory
@@ -1717,6 +1972,46 @@ export function buildBotPayload(
     plan: draft.modelPlan.trim(),
     ...(draft.modelName.trim() ? { model: draft.modelName.trim() } : { model: null })
   }
+  const cleanDelegates =
+    draft.exposure === 'internal'
+      ? Array.from(
+          new Set(
+            draft.delegatesTo
+              .map((d) => d.trim().toLowerCase())
+              .filter((d) => BOT_ID_RE.test(d) && d !== draft.id.trim().toLowerCase())
+          )
+        )
+      : []
+  const builtTriggers = draft.triggers.map((t) => {
+    const base: Record<string, unknown> = {
+      id: t.id.trim().toLowerCase(),
+      kind: t.kind,
+      enabled: t.enabled,
+      prompt_template: t.promptTemplate.trim(),
+      rate_limit_per_minute: Number(t.rateLimitPerMinute) || 10
+    }
+    if (t.kind === 'webhook') {
+      const events = parseCsvList(t.allowedEventsText)
+      return {
+        ...base,
+        secret_env: t.secretEnv.trim(),
+        signature_header: t.signatureHeader.trim() || 'X-Prometheus-Signature-256',
+        replay_window_seconds: Number(t.replayWindowSeconds) || 300,
+        require_timestamp: t.requireTimestamp,
+        ...(events.length > 0 ? { allowed_events: events } : {})
+      }
+    }
+    const senders = parseCsvList(t.senderAllowlistText)
+    const pfx = t.prefix.trim()
+    return {
+      ...base,
+      platform: t.platform,
+      channel_id: t.channelId.trim(),
+      mention_only: t.mentionOnly,
+      ...(senders.length > 0 ? { sender_allowlist: senders } : {}),
+      ...(pfx ? { prefix: pfx } : {})
+    }
+  })
   const payload: Record<string, unknown> = {
     ...(mode === 'create' ? { id: draft.id.trim().toLowerCase() } : {}),
     name: draft.name.trim(),
@@ -1766,6 +2061,12 @@ export function buildBotPayload(
                   allowed_domains: []
                 }
         }
+      : {}),
+    ...(cleanDelegates.length > 0 || (mode === 'edit' && (opts?.initialDelegatesTo?.length ?? 0) > 0)
+      ? { delegates_to: cleanDelegates }
+      : {}),
+    ...(builtTriggers.length > 0 || (mode === 'edit' && (opts?.initialTriggersCount ?? 0) > 0)
+      ? { triggers: builtTriggers }
       : {}),
     extra_critical: {
       tools: parseCsvList(draft.extraCriticalToolsText),
