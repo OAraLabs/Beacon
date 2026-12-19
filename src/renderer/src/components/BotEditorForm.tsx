@@ -516,6 +516,8 @@ export function BotEditorForm({
         next.memory = 'isolated'
         next.approvalMode = 'fail'
         next.mcpTools = []
+        next.browserEnabled = false
+        next.browserPersistent = false
         if (!(INTERNET_FACING_ALLOWED_PROFILES as readonly string[]).includes(next.profile.trim())) {
           next.profile = 'minimal'
         }
@@ -681,7 +683,8 @@ export function BotEditorForm({
             initialSoulText: mode === 'edit' ? initialDraft.soulText : undefined,
             initialApprovalMode: mode === 'edit' ? initialDraft.approvalMode : undefined,
             initialMcpTools: mode === 'edit' ? initialDraft.mcpTools : undefined,
-            initialSkills: mode === 'edit' ? initialDraft.skills : undefined
+            initialSkills: mode === 'edit' ? initialDraft.skills : undefined,
+            initialBrowserEnabled: mode === 'edit' ? initialDraft.browserEnabled : undefined
           })
 
       const seq = ++submitSeqRef.current
@@ -713,7 +716,18 @@ export function BotEditorForm({
         if (mountedRef.current && seq === submitSeqRef.current) setSaving(false)
       }
     },
-    [draft, initialDraft.approvalMode, initialDraft.id, initialDraft.mcpTools, initialDraft.skills, initialDraft.soulText, mode, onAuthError, onSaved]
+    [
+      draft,
+      initialDraft.approvalMode,
+      initialDraft.browserEnabled,
+      initialDraft.id,
+      initialDraft.mcpTools,
+      initialDraft.skills,
+      initialDraft.soulText,
+      mode,
+      onAuthError,
+      onSaved
+    ]
   )
 
   const internetFacing = draft.exposure === 'internet-facing'
@@ -1600,6 +1614,77 @@ export function BotEditorForm({
             </div>
           )
         })()}
+      </section>
+
+      {/* Row 4.8: Persistent Browser Profile & Domain Fence (Phase 4) */}
+      <section style={cardStyle}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <div>
+            <h4 style={sectionTitleStyle}>Browser automation &amp; persistent login</h4>
+            <div style={{ fontSize: 11, color: 'var(--c-text-faint)', marginTop: 2 }}>
+              Give this bot a domain-fenced Chromium browser with an isolated OS-floored login profile (internal bots only).
+            </div>
+          </div>
+          {!internetFacing && draft.browserEnabled && (
+            <PostureBadge
+              label={draft.browserPersistent ? 'Persistent profile' : 'Ephemeral browser'}
+              tone="ok"
+            />
+          )}
+        </div>
+
+        {internetFacing ? (
+          <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
+            Disabled for internet-facing bots. Switch exposure to Internal to enable domain-fenced browser profiles.
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--c-text)', cursor: saving ? 'not-allowed' : 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={draft.browserEnabled}
+                disabled={saving}
+                onChange={(e) => {
+                  const enabled = e.target.checked
+                  patch({
+                    browserEnabled: enabled,
+                    ...(enabled ? {} : { browserPersistent: false })
+                  })
+                }}
+              />
+              <span>Enable headless browser automation for this bot</span>
+            </label>
+
+            {draft.browserEnabled && (
+              <>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--c-text)', cursor: saving ? 'not-allowed' : 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={draft.browserPersistent}
+                    disabled={saving}
+                    onChange={(e) => patch({ browserPersistent: e.target.checked })}
+                  />
+                  <span>Keep login cookies across runs (isolated OS-floored profile; sign in once as owner)</span>
+                </label>
+
+                <label style={labelStyle}>
+                  <span>Allowed HTTPS domains (required, comma-separated)</span>
+                  <input
+                    type="text"
+                    value={draft.browserDomainsText}
+                    disabled={saving}
+                    placeholder="github.com, *.linear.app, x.com"
+                    style={fieldStyle(saving, true)}
+                    onChange={(e) => patch({ browserDomainsText: e.target.value })}
+                  />
+                  <span style={{ fontSize: 11, color: 'var(--c-text-faint)' }}>
+                    Strict HTTPS-only fence — redirects outside these domains, plaintext HTTP, localhost, and private/LAN IPs are blocked.
+                  </span>
+                </label>
+              </>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Row 5: Safety, Isolation & Advanced (always-visible plain-English summary + collapsible controls) */}
