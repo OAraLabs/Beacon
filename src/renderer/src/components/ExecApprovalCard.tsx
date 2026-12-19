@@ -321,7 +321,13 @@ export function ExecApprovalCard({
           <path d="M12 17h.01" />
         </svg>
         <span style={{ fontSize: 11.5, color: 'var(--lapis-text)' }}>
-          {worker ? worker.title : approval.botId ? `Bot ${approval.botId} needs permission` : 'Permission needed'}
+          {worker
+            ? worker.title
+            : approval.botId
+              ? approval.unattended
+                ? `Scheduled bot ${approval.botId} paused for approval`
+                : `Bot ${approval.botId} needs permission`
+              : 'Permission needed'}
           {worker?.where ? <span style={{ color: 'var(--ink3)' }}> · {worker.where}</span> : null}
         </span>
         {/* The TOOL, not a re-worded "scope". `extents` describes what each verb WOULD grant if
@@ -346,6 +352,11 @@ export function ExecApprovalCard({
             styled divs: these ARE name/value pairs, and a screen reader should say so. */}
         {/* BEFORE the arguments and outside the part that scrolls: when anything was cut, masked or left out the person is
             told first, in the error tint, that they are not seeing the whole call. It does not say anything was kept safe. */}
+        {approval.alwaysAsk ? (
+          <div style={argsWarning} role="note" data-testid="approval-always-ask">
+            Always-ask action — requires fresh approval every time and cannot be remembered.
+          </div>
+        ) : null}
         {claimMismatchLine(approval.extensionClaim) ? (
           <div style={argsWarning} role="note" data-testid="approval-claim-mismatch">
             {claimMismatchLine(approval.extensionClaim)}

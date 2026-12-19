@@ -122,6 +122,7 @@ export function isBotsApiPath(path: string): boolean {
 export type BotDeployment = 'light' | 'heavy'
 export type BotExposure = 'internal' | 'internet-facing' | 'unknown'
 export type BotMemoryMode = 'isolated' | 'read_main'
+export type BotApprovalMode = 'fail' | 'ask'
 export type BotGrantRunMode = 'attended' | 'unattended'
 export type BotTone = 'ok' | 'warn' | 'err' | 'muted'
 
@@ -172,6 +173,7 @@ export interface BotSummaryDTO {
   deployment: BotDeployment
   exposure: BotExposure
   memory: BotMemoryMode
+  approval_mode: BotApprovalMode
   can_read_main_memory: boolean
   can_write_main_memory: boolean
   profile: string
@@ -185,6 +187,7 @@ export interface BotSummaryDTO {
   spent_today_usd: number
   remaining_usd: number
   grants_count: number
+  pending_approvals_count: number
   allowed_tools: string[]
   mcp_tools: string[]
   browser: BotBrowserDTO
@@ -309,6 +312,8 @@ export function parseBotSummary(raw: unknown): BotSummaryDTO | null {
         ? 'internal'
         : 'unknown'
   const memory: BotMemoryMode = raw.memory === 'read_main' ? 'read_main' : 'isolated'
+  const approvalMode: BotApprovalMode =
+    exposure === 'internal' && raw.approval_mode === 'ask' ? 'ask' : 'fail'
   const rawModel = isRecord(raw.model) ? raw.model : {}
   const rawLimits = isRecord(raw.limits) ? raw.limits : {}
   const rawExtra = isRecord(raw.extra_critical) ? raw.extra_critical : {}
@@ -346,6 +351,7 @@ export function parseBotSummary(raw: unknown): BotSummaryDTO | null {
     deployment,
     exposure,
     memory,
+    approval_mode: approvalMode,
     can_read_main_memory: bool(raw.can_read_main_memory, false),
     // Invariant B-3: bots never write main memory.
     can_write_main_memory: bool(raw.can_write_main_memory, false),
@@ -367,6 +373,7 @@ export function parseBotSummary(raw: unknown): BotSummaryDTO | null {
     spent_today_usd: spent,
     remaining_usd: remaining,
     grants_count: Math.max(0, Math.round(num(raw.grants_count, 0))),
+    pending_approvals_count: Math.max(0, Math.round(num(raw.pending_approvals_count, 0))),
     allowed_tools: strList(raw.allowed_tools),
     mcp_tools: strList(raw.mcp_tools),
     browser: {
@@ -606,6 +613,12 @@ export function fmtDeploymentBadge(deployment: BotDeployment): { label: string; 
   return deployment === 'heavy'
     ? { label: 'Heavy · dedicated', tone: 'warn' }
     : { label: 'Light · shared', tone: 'muted' }
+}
+
+export function fmtApprovalModeBadge(mode: BotApprovalMode): { label: string; tone: BotTone } {
+  return mode === 'ask'
+    ? { label: 'Unattended: Pause & ask', tone: 'ok' }
+    : { label: 'Unattended: Fail closed', tone: 'muted' }
 }
 
 export function fmtExposureBadge(exposure: BotExposure): { label: string; tone: BotTone } {
@@ -937,6 +950,7 @@ export interface BotFormDraft {
   deployment: BotDeployment
   exposure: 'internal' | 'internet-facing'
   memory: BotMemoryMode
+  approvalMode: BotApprovalMode
   profile: string
   enabled: boolean
   modelBackend: string
@@ -1052,6 +1066,7 @@ export function emptyBotFormDraft(): BotFormDraft {
     deployment: 'light',
     exposure: 'internal',
     memory: 'isolated',
+    approvalMode: 'fail',
     profile: 'minimal',
     enabled: true,
     modelBackend: 'local',
@@ -1101,6 +1116,7 @@ export function botFormDraftFromSummary(bot: BotSummaryDTO): BotFormDraft {
     deployment: bot.deployment,
     exposure,
     memory: exposure === 'internet-facing' ? 'isolated' : bot.memory,
+    approvalMode: exposure === 'internet-facing' ? 'fail' : bot.approval_mode,
     profile: bot.profile || 'minimal',
     enabled: bot.enabled,
     modelBackend: bot.model.backend || 'local',
@@ -1157,6 +1173,9 @@ export function validateBotFormDraft(
   }
   if (draft.exposure === 'internet-facing' && draft.memory === 'read_main') {
     return 'Internet-facing bots must use isolated memory.'
+  }
+  if (draft.exposure === 'internet-facing' && draft.approvalMode === 'ask') {
+    return 'Internet-facing bots must fail closed on unattended approvals.'
   }
   if (
     draft.exposure === 'internet-facing' &&
@@ -1220,6 +1239,7 @@ export function buildBotPayload(
   mode: 'create' | 'edit',
   opts?: {
     initialSoulText?: string
+    initialApprovalMode?: BotApprovalMode
     initialMcpTools?: readonly string[]
     initialBrowserEnabled?: boolean
   }
@@ -1239,6 +1259,10 @@ export function buildBotPayload(
     deployment: draft.deployment,
     exposure: draft.exposure,
     memory,
+    ...((draft.exposure === 'internal' && draft.approvalMode === 'ask') ||
+    (mode === 'edit' && opts?.initialApprovalMode === 'ask')
+      ? { approval_mode: draft.exposure === 'internal' ? draft.approvalMode : 'fail' }
+      : {}),
     profile: draft.profile.trim() || 'minimal',
     enabled: draft.enabled,
     model: modelObj,

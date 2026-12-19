@@ -26,6 +26,7 @@ import {
   emptyBotFormDraft,
   extraCriticalCount,
   filterBots,
+  fmtApprovalModeBadge,
   fmtDeploymentBadge,
   fmtExposureBadge,
   fmtGrantRunModeBadge,
@@ -399,6 +400,10 @@ function BotRowCard({
         <Badge label={dep.label} tone={dep.tone} />
         <Badge label={exp.label} tone={exp.tone} />
         <Badge label={mem.label} tone={mem.tone} />
+        {bot.approval_mode === 'ask' && <Badge label="Pause & ask" tone="ok" />}
+        {bot.pending_approvals_count > 0 && (
+          <Badge label={`Waiting for approval (${bot.pending_approvals_count})`} tone="warn" />
+        )}
         {!bot.enabled && <Badge label="Disabled" tone="muted" />}
         {bot.paused && <Badge label="Paused" tone="warn" />}
       </div>
@@ -1600,6 +1605,22 @@ export function BotsPanel({
                         <div style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)' }}>
                           id: {detail.bot.id} · profile: {detail.bot.profile}
                         </div>
+                        {(detail.bot.pending_approvals_count > 0 || detail.bot.approval_mode === 'ask') && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 2 }}>
+                            {detail.bot.pending_approvals_count > 0 && (
+                              <Badge
+                                label={`Waiting for approval (${detail.bot.pending_approvals_count})`}
+                                tone="warn"
+                              />
+                            )}
+                            {detail.bot.approval_mode === 'ask' && (
+                              <Badge
+                                label={fmtApprovalModeBadge(detail.bot.approval_mode).label}
+                                tone={fmtApprovalModeBadge(detail.bot.approval_mode).tone}
+                              />
+                            )}
+                          </div>
+                        )}
                         {(() => {
                           const userTags = parseBotVisualsFromTags(detail.bot.tags).userTags
                           return (detail.bot.group || userTags.length > 0) && (
