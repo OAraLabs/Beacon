@@ -531,6 +531,29 @@ export function MainView() {
   const [micLevel, setMicLevel] = useState(0)
   const [voiceTranscript, setVoiceTranscript] = useState('')
   const [focusBotId, setFocusBotId] = useState<string | null>(null)
+  const [activeBotSessionId, setActiveBotSessionId] = useState<string | null>(null)
+  const activeBotSessionRef = useRef<string | null>(null)
+  activeBotSessionRef.current = activeBotSessionId
+  const onBotsVisibleSessionChange = useCallback((sid: string | null) => {
+    const prev = activeBotSessionRef.current
+    activeBotSessionRef.current = sid
+    setActiveBotSessionId(sid)
+    const b = window.beacon
+    if (prev && prev !== sid && b) {
+      const prevSession = sessionsRef.current.find((x) => x.id === prev)
+      if (prevSession && typeof prevSession.watermark === 'number') {
+        void b.settings.set(`viewed:${prev}`, String(prevSession.watermark)).catch(() => undefined)
+      }
+    }
+    if (!sid) return
+    setUnread((prevUnread) => (prevUnread[sid] ? { ...prevUnread, [sid]: false } : prevUnread))
+    announced.current.delete(sid)
+    if (!b) return
+    const s = sessionsRef.current.find((x) => x.id === sid)
+    if (s && typeof s.watermark === 'number') {
+      void b.settings.set(`viewed:${sid}`, String(s.watermark)).catch(() => undefined)
+    }
+  }, [])
   /** `Hold to talk`: while held, a pause does NOT end the turn — the utterance is stashed and
    *  goes on release. This is the control for the case the VAD gets wrong: thinking mid-sentence. */
   const [holding, setHolding] = useState(false)
@@ -696,12 +719,18 @@ export function MainView() {
   // ChatShell (key={active}) and would drop a dictation mid-flight.
   const [dictateState, setDictateState] = useState<'idle' | 'recording' | 'processing'>('idle')
   const dictateCaptureRef = useRef<VoiceCapture | null>(null)
-  /** The session the dictation was STARTED in. A transcript belongs to that
+  /** The surface + session the dictation was STARTED in. A transcript belongs to that
    * draft, not to whatever is on screen when it comes back. */
-  const dictateForRef = useRef<ChatTarget>(null)
-  /** Handed to ChatShell to append. The counter makes each delivery distinct,
-   * so dictating the same words twice inserts twice — a boolean would not. */
-  const [dictated, setDictated] = useState<{ text: string; n: number } | null>(null)
+  const dictateForRef = useRef<string | null>(null)
+  const currentDictateTarget = (): string | null => {
+    if (viewRef.current === 'chat') return activeRef.current ?? '__home__'
+    if (viewRef.current === 'bots') return activeBotSessionRef.current ? `bots:${activeBotSessionRef.current}` : null
+    return null
+  }
+  /** Handed to ChatShell/ChatHome to append. The counter makes each delivery distinct,
+   * so dictating the same words twice inserts twice — a boolean would not. `target` pins
+   * the surface + session so a transcript never crosses Chats ↔ Bots or Bot A → Bot B. */
+  const [dictated, setDictated] = useState<{ text: string; n: number; target: string } | null>(null)
   const dictateSeqRef = useRef(0)
 
   const onDictateToggle = useCallback(async () => {
@@ -717,16 +746,17 @@ export function MainView() {
         const b64 = pcm16ToBase64(float32ToPcm16At16k(samples, contextRate))
         const res = await b.voice.dictate(b64)
         const outcome: DictationOutcome = parseDictationOutcome(res)
+        const nowTarget = currentDictateTarget()
         if (outcome.kind !== 'text') {
           setVoiceNotice(outcome.notice)
-        } else if (!dictationLanded(dictateForRef.current, active)) {
+        } else if (!nowTarget || !dictationLanded(dictateForRef.current, nowTarget)) {
           // Refusing to insert is the correct behaviour, but it MUST be said —
           // a silently dropped transcript is indistinguishable from a mic that
           // never worked.
           setVoiceNotice(DICTATION_MOVED_NOTICE)
         } else {
           dictateSeqRef.current += 1
-          setDictated({ text: outcome.text, n: dictateSeqRef.current })
+          setDictated({ text: outcome.text, n: dictateSeqRef.current, target: nowTarget })
           setVoiceNotice('')
         }
       } catch (err) {
@@ -738,6 +768,8 @@ export function MainView() {
     }
     if (dictateState === 'idle') {
       if (voiceCheckingRef.current) return
+      const startTarget = currentDictateTarget()
+      if (!startTarget) return
       voiceCheckingRef.current = true
       try {
         // The integration first, the microphone last — the same rule as Voice (@shared/voice-gate).
@@ -750,7 +782,7 @@ export function MainView() {
         }
         setVoiceNotice('')
         try {
-          dictateForRef.current = active
+          dictateForRef.current = startTarget
           dictateCaptureRef.current = await startVoiceCapture()
           setDictateState('recording')
         } catch {
@@ -762,7 +794,7 @@ export function MainView() {
       }
       return
     }
-  }, [dictateState, active]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [dictateState]) // eslint-disable-line react-hooks/exhaustive-deps
   /**
    * WHICH request has its grant options revealed — never a boolean, and NEVER
    * persisted. A new request has a different id, so it is closed by
@@ -1367,9 +1399,18 @@ export function MainView() {
   )
   // Notifications skip the session you are looking at. A placeholder is not looking at it.
   useEffect(() => {
+    if (view === 'bots') {
+      window.beacon?.session.setActive(activeBotSessionId ?? '')
+      return
+    }
     if (activePopped) window.beacon?.session.setActive('')
-    else if (active) window.beacon?.session.setActive(active)
-  }, [active, activePopped])
+    else window.beacon?.session.setActive(active ?? '')
+  }, [view, activeBotSessionId, active, activePopped])
+
+  useEffect(() => {
+    if (handsFreeRef.current.phase !== 'off') return
+    setVoiceNotice('')
+  }, [activeBotSessionId])
   // Mirror the session list into a ref so the async forget() reads the current list after its
   // confirm dialog (the callback closes over refs only — no stale `sessions`/`active`).
   const sessionsRef = useRef(sessions)
@@ -1419,12 +1460,22 @@ export function MainView() {
         // themselves from the gateway stream (see the onGateway handler), so a genuinely new
         // arrival is not lost by requiring a watermark here.
         const seenBefore = lv > 0
-        return [s.id, seenBefore && (s.watermark ?? 0) > lv, title ?? '', s.pinned === true || local === '1'] as const
+        const viewingInBots = viewRef.current === 'bots' && activeBotSessionRef.current === s.id
+        if (viewingInBots && (s.watermark ?? 0) > lv) {
+          void b.settings.set(`viewed:${s.id}`, String(s.watermark ?? 0)).catch(() => undefined)
+        }
+        return [s.id, !viewingInBots && seenBefore && (s.watermark ?? 0) > lv, title ?? '', s.pinned === true || local === '1'] as const
       })
     )
     setUnread((prev) => {
       const next = { ...prev }
-      for (const [id, u] of entries) next[id] = id === activeRef.current || poppedRef.current.has(id) || onScreenRef.current.has(id) ? false : next[id] || u
+      const botVisible = viewRef.current === 'bots' ? activeBotSessionRef.current : null
+      for (const [id, u] of entries) {
+        next[id] =
+          id === activeRef.current || id === botVisible || poppedRef.current.has(id) || onScreenRef.current.has(id)
+            ? false
+            : next[id] || u
+      }
       // A reply that landed in a conversation you are NOT looking at is the canonical
       // not-visible-on-this-surface event — "a background run finished while you were
       // elsewhere". One toast per session per arrival: `announced` is what stops the poll from
@@ -1434,7 +1485,7 @@ export function MainView() {
       // titles up to the daemon and emptied that map, so every toast fell through to the raw id.
       const served = new Map(list.map((s) => [s.id, s.title]))
       for (const [id, u] of entries) {
-        if (!u || id === activeRef.current || prev[id] || announced.current.has(id)) continue
+        if (!u || id === activeRef.current || id === botVisible || prev[id] || announced.current.has(id)) continue
         announced.current.add(id)
         raiseToast({ kind: 'ok', message: replyToastMessage(served.get(id), titlesRef.current[id], id), actionLabel: 'Dismiss' })
       }
@@ -1843,7 +1894,8 @@ export function MainView() {
       // filtered copy one component down.
       daemonLastSeen.current = Date.now()
       const sid = 'sessionId' in f ? f.sessionId : undefined
-      if (sid && sid !== activeRef.current && !poppedRef.current.has(sid) && !onScreenRef.current.has(sid) && (f.kind === 'done' || f.kind === 'message' || f.kind === 'delta')) {
+      const viewingInBots = viewRef.current === 'bots' && sid !== undefined && activeBotSessionRef.current === sid
+      if (sid && sid !== activeRef.current && !viewingInBots && !poppedRef.current.has(sid) && !onScreenRef.current.has(sid) && (f.kind === 'done' || f.kind === 'message' || f.kind === 'delta')) {
         // Idempotent: a delta arrives ~30 times a second per streaming session, and a fresh object
         // when the flag is already set re-renders MainView and the whole sidebar for nothing.
         // Returning `prev` lets React skip the commit; the dot is already on.
@@ -2270,7 +2322,7 @@ export function MainView() {
                 key={a.requestId}
                 approval={a}
                 critical={approvalCardOnly(a.requestId)}
-                activeSessionId={view === 'chat' ? active : null}
+                activeSessionId={view === 'chat' ? active : view === 'bots' ? activeBotSessionId : null}
                 error={approvalErrors[a.requestId] || null}
                 cannotApprove={cannotApprove[a.requestId] ?? notWaiting[a.requestId] ?? null}
                 disclosureOpen={isDisclosureOpen(disclosedFor, a.requestId)}
@@ -2391,7 +2443,7 @@ export function MainView() {
                   onHandsFreeToggle={voiceOffered ? () => void onHandsFreeToggle() : undefined}
                   dictateState={dictateState}
                   onDictateToggle={dictationOffered ? onDictateToggle : undefined}
-                  dictated={dictated}
+                  dictated={dictated?.target === '__home__' ? dictated : null}
                   onDictationConsumed={() => setDictated(null)}
                   voiceNotice={voiceNotice}
                   onManagePrompts={(draft) => setPromptsDialog({ draft })}
@@ -2435,7 +2487,7 @@ export function MainView() {
                   voiceNotice={focused ? voiceNotice : undefined}
                   dictateState={focused ? dictateState : undefined}
                   onDictateToggle={focused && dictationOffered ? onDictateToggle : undefined}
-                  dictated={focused ? dictated : null}
+                  dictated={focused && dictated?.target === target ? dictated : null}
                   onDictationConsumed={() => setDictated(null)}
                   insert={focused ? composerInsert : null}
                   onInsertConsumed={onInsertConsumed}
@@ -2562,6 +2614,18 @@ export function MainView() {
           ) : view === 'bots' ? (
             <BotsPanel
               initialSelectedId={focusBotId}
+              sessions={sessions}
+              unread={unread}
+              popped={popped}
+              onFocusPopped={(id) => void window.beacon?.sessionWindows.open(id)}
+              onReturnPopped={returnHere}
+              onVisibleSessionChange={onBotsVisibleSessionChange}
+              daemonLastSeen={() => daemonLastSeen.current}
+              voiceNotice={voiceNotice}
+              dictateState={dictateState}
+              onDictateToggle={dictationOffered ? onDictateToggle : undefined}
+              dictated={activeBotSessionId && dictated?.target === `bots:${activeBotSessionId}` ? dictated : null}
+              onDictationConsumed={() => setDictated(null)}
               onOpenSession={(id) => {
                 void select(id)
                 setView('chat')

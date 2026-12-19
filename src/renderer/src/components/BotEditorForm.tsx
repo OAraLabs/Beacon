@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { isAuthError } from '@shared/daemon-api'
+import { asList, isAuthError, type SkillDTO } from '@shared/daemon-api'
 import { MODELS_CATALOG_PATH } from '@shared/model-auth'
 import {
   BOTS_LIST_PATH,
@@ -8,8 +8,13 @@ import {
   BOT_PROFILE_SUGGESTIONS,
   BOT_SOUL_BOUNDARY_CHIPS,
   BOT_STARTER_ARCHETYPES,
+  DEFAULT_ROUTINE_MISSED_WINDOW_HOURS,
+  DEFAULT_WATCH_COOLDOWN_SECONDS,
   BOT_TRIGGER_PLATFORMS,
   INTERNET_FACING_ALLOWED_PROFILES,
+  MAX_BOT_WATCH_FOLDERS,
+  MAX_WATCH_COOLDOWN_SECONDS,
+  MIN_WATCH_COOLDOWN_SECONDS,
   botDetailPath,
   botDraftFromArchetype,
   buildBotPayload,
@@ -31,8 +36,10 @@ import {
   type BotDeployment,
   type BotFormDraft,
   type BotFormRoutine,
+  type BotFormWatchFolder,
   type BotFormTrigger,
   type BotMemoryMode,
+  type BotRoutineMissedPolicy,
   type BotStarterArchetype,
   type BotSummaryDTO,
   type BotTone,
@@ -403,6 +410,7 @@ export function BotEditorForm({
         initialDraft.memory === 'read_main' ||
         initialDraft.approvalMode === 'ask' ||
         initialDraft.routines.length > 0 ||
+        initialDraft.watchFolders.length > 0 ||
         initialDraft.triggers.length > 0 ||
         initialDraft.delegatesTo.length > 0 ||
         Boolean(initialDraft.allowedToolsText.trim()))
@@ -410,6 +418,8 @@ export function BotEditorForm({
   const [customBackendOpen, setCustomBackendOpen] = useState(false)
   const [backendChoices, setBackendChoices] = useState<BackendChoice[]>(() => buildBackendChoicesFromCatalog(null))
   const [mcpServers, setMcpServers] = useState<McpServer[]>([])
+  const [availableSkills, setAvailableSkills] = useState<SkillDTO[]>([])
+  const [skillFilter, setSkillFilter] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pendingConfirm, setPendingConfirm] = useState<PendingWideningConfirm | null>(null)
@@ -468,6 +478,7 @@ export function BotEditorForm({
     setSelectedArchetype(initialArchetypeKey ?? null)
     setSlugTouched(mode === 'edit' || Boolean(next.id))
     setEditingSlug(false)
+    setSkillFilter('')
     setError(null)
     setPendingConfirm(null)
   }, [initialIdentityKey, initialArchetypeKey, mode])
@@ -496,6 +507,7 @@ export function BotEditorForm({
     setSelectedArchetype(archetype.key)
     setSlugTouched(false)
     setEditingSlug(false)
+    setSkillFilter('')
     setError(null)
     setPendingConfirm(null)
     setPulseKey((k) => k + 1)
@@ -506,6 +518,7 @@ export function BotEditorForm({
     setSelectedArchetype(null)
     setSlugTouched(false)
     setEditingSlug(false)
+    setSkillFilter('')
     setError(null)
     setPendingConfirm(null)
     setPulseKey((k) => k + 1)
@@ -518,6 +531,9 @@ export function BotEditorForm({
         next.memory = 'isolated'
         next.approvalMode = 'fail'
         next.mcpTools = []
+        next.browserEnabled = false
+        next.browserPersistent = false
+        next.watchFolders = []
         next.delegatesTo = []
         if (!(INTERNET_FACING_ALLOWED_PROFILES as readonly string[]).includes(next.profile.trim())) {
           next.profile = 'minimal'
@@ -569,7 +585,14 @@ export function BotEditorForm({
       ...prev,
       routines: [
         ...prev.routines,
-        { id: `routine-${prev.routines.length + 1}`, schedule: '0 9 * * *', prompt: '', enabled: true }
+        {
+          id: `routine-${prev.routines.length + 1}`,
+          schedule: '0 9 * * *',
+          prompt: '',
+          enabled: true,
+          missedPolicy: 'skip',
+          missedWindowHours: String(DEFAULT_ROUTINE_MISSED_WINDOW_HOURS)
+        }
       ]
     }))
     setError(null)
@@ -589,6 +612,43 @@ export function BotEditorForm({
     setDraft((prev) => ({
       ...prev,
       routines: prev.routines.filter((_, i) => i !== index)
+    }))
+    setError(null)
+    setPendingConfirm(null)
+  }, [])
+
+  const addWatchFolder = useCallback(() => {
+    setDraft((prev) => ({
+      ...prev,
+      watchFolders: [
+        ...prev.watchFolders,
+        {
+          id: `watch-${prev.watchFolders.length + 1}`,
+          path: '',
+          glob: '*',
+          prompt: '',
+          cooldownSeconds: String(DEFAULT_WATCH_COOLDOWN_SECONDS),
+          enabled: true
+        }
+      ]
+    }))
+    setError(null)
+    setPendingConfirm(null)
+  }, [])
+
+  const updateWatchFolder = useCallback((index: number, delta: Partial<BotFormWatchFolder>) => {
+    setDraft((prev) => ({
+      ...prev,
+      watchFolders: prev.watchFolders.map((w, i) => (i === index ? { ...w, ...delta } : w))
+    }))
+    setError(null)
+    setPendingConfirm(null)
+  }, [])
+
+  const removeWatchFolder = useCallback((index: number) => {
+    setDraft((prev) => ({
+      ...prev,
+      watchFolders: prev.watchFolders.filter((_, i) => i !== index)
     }))
     setError(null)
     setPendingConfirm(null)
@@ -675,6 +735,35 @@ export function BotEditorForm({
     setPendingConfirm(null)
   }, [])
 
+  useEffect(() => {
+    let active = true
+    void window.beacon.daemon
+      .get('/api/skills')
+      .then((raw) => {
+        if (!active || !mountedRef.current) return
+        setAvailableSkills(asList<SkillDTO>(raw))
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const toggleSkill = useCallback((skillName: string) => {
+    const targetLower = skillName.trim().toLowerCase()
+    setDraft((prev) => {
+      const exists = prev.skills.some((s) => s.trim().toLowerCase() === targetLower)
+      return {
+        ...prev,
+        skills: exists
+          ? prev.skills.filter((s) => s.trim().toLowerCase() !== targetLower)
+          : [...prev.skills, skillName.trim()]
+      }
+    })
+    setError(null)
+    setPendingConfirm(null)
+  }, [])
+
   const submit = useCallback(
     async (confirmChallenge?: PendingWideningConfirm) => {
       const targetId = mode === 'create' ? draft.id.trim().toLowerCase() : initialDraft.id
@@ -693,6 +782,8 @@ export function BotEditorForm({
           validationErr.includes('isolated') ||
           validationErr.includes('routine') ||
           validationErr.includes('Routine') ||
+          validationErr.includes('folder trigger') ||
+          validationErr.includes('Folder trigger') ||
           validationErr.includes('unattended approvals') ||
           validationErr.includes('Trigger') ||
           validationErr.includes('trigger') ||
@@ -716,6 +807,9 @@ export function BotEditorForm({
             initialSoulText: mode === 'edit' ? initialDraft.soulText : undefined,
             initialApprovalMode: mode === 'edit' ? initialDraft.approvalMode : undefined,
             initialMcpTools: mode === 'edit' ? initialDraft.mcpTools : undefined,
+            initialSkills: mode === 'edit' ? initialDraft.skills : undefined,
+            initialBrowserEnabled: mode === 'edit' ? initialDraft.browserEnabled : undefined,
+            initialWatchFoldersCount: mode === 'edit' ? initialDraft.watchFolders.length : undefined,
             initialDelegatesTo: mode === 'edit' ? initialDraft.delegatesTo : undefined,
             initialTriggersCount: mode === 'edit' ? initialDraft.triggers.length : undefined
           })
@@ -752,11 +846,14 @@ export function BotEditorForm({
     [
       draft,
       initialDraft.approvalMode,
+      initialDraft.browserEnabled,
       initialDraft.delegatesTo,
       initialDraft.id,
       initialDraft.mcpTools,
+      initialDraft.skills,
       initialDraft.soulText,
       initialDraft.triggers.length,
+      initialDraft.watchFolders.length,
       mode,
       onAuthError,
       onSaved
@@ -1527,6 +1624,199 @@ export function BotEditorForm({
         </section>
       )}
 
+      {/* Row 4.5: Assigned Skills (SkillForge -> Bots) */}
+      <section style={cardStyle}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <div>
+            <h4 style={sectionTitleStyle}>Assigned skills</h4>
+            <div style={{ fontSize: 11, color: 'var(--c-text-faint)', marginTop: 2 }}>
+              Choose saved or recorded skills this bot can load. Bots can only see skills explicitly assigned here.
+            </div>
+          </div>
+          {draft.skills.length > 0 && (
+            <PostureBadge
+              label={`${draft.skills.length} skill${draft.skills.length === 1 ? '' : 's'}`}
+              tone="ok"
+            />
+          )}
+        </div>
+
+        {availableSkills.length > 6 && (
+          <input
+            type="text"
+            value={skillFilter}
+            disabled={saving}
+            placeholder="Filter skills…"
+            aria-label="Filter assignable skills"
+            style={fieldStyle(saving)}
+            onChange={(e) => setSkillFilter(e.target.value)}
+          />
+        )}
+
+        {(() => {
+          const installedLower = new Set(availableSkills.map((s) => s.name.trim().toLowerCase()))
+          const missingAssigned = draft.skills.filter((s) => !installedLower.has(s.trim().toLowerCase()))
+          const q = skillFilter.trim().toLowerCase()
+          const filteredInstalled = availableSkills.filter((s) => {
+            if (!q) return true
+            return `${s.name} ${s.description ?? ''} ${s.source ?? ''}`.toLowerCase().includes(q)
+          })
+          if (filteredInstalled.length === 0 && missingAssigned.length === 0) {
+            return (
+              <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
+                {availableSkills.length === 0
+                  ? 'No installed skills found yet. After saving, click "Teach this bot" to record a task or import a walkthrough video.'
+                  : 'No skills match your filter.'}
+              </div>
+            )
+          }
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 220, overflowY: 'auto' }}>
+              {missingAssigned.map((sk) => (
+                <label
+                  key={`missing:${sk}`}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: 8,
+                    padding: '6px 8px',
+                    borderRadius: 'var(--r-2)',
+                    border: '1px solid var(--line)',
+                    background: 'var(--paper)',
+                    cursor: saving ? 'not-allowed' : 'pointer',
+                    fontSize: 12
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked
+                    disabled={saving}
+                    onChange={() => toggleSkill(sk)}
+                    style={{ marginTop: 2 }}
+                  />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--c-text)' }}>
+                      {sk} <span style={{ color: 'var(--c-warn-text)', fontSize: 11 }}>(not installed on disk)</span>
+                    </div>
+                  </div>
+                </label>
+              ))}
+              {filteredInstalled.map((sk) => {
+                const checked = draft.skills.some((s) => s.trim().toLowerCase() === sk.name.trim().toLowerCase())
+                return (
+                  <label
+                    key={sk.name}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 8,
+                      padding: '6px 8px',
+                      borderRadius: 'var(--r-2)',
+                      border: `1px solid ${checked ? 'var(--sang)' : 'var(--line)'}`,
+                      background: 'var(--paper)',
+                      cursor: saving ? 'not-allowed' : 'pointer',
+                      fontSize: 12
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={saving}
+                      onChange={() => toggleSkill(sk.name)}
+                      style={{ marginTop: 2 }}
+                    />
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, fontWeight: 600, color: 'var(--c-text)' }}>
+                          {sk.name}
+                        </span>
+                        {sk.source && (
+                          <span style={{ fontSize: 10, color: 'var(--c-text-faint)' }}>{sk.source}</span>
+                        )}
+                      </div>
+                      {sk.description && (
+                        <div style={{ fontSize: 11, color: 'var(--c-text-dim)', marginTop: 2 }}>{sk.description}</div>
+                      )}
+                    </div>
+                  </label>
+                )
+              })}
+            </div>
+          )
+        })()}
+      </section>
+
+      {/* Row 4.8: Persistent Browser Profile & Domain Fence (Phase 4) */}
+      <section style={cardStyle}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <div>
+            <h4 style={sectionTitleStyle}>Browser automation &amp; persistent login</h4>
+            <div style={{ fontSize: 11, color: 'var(--c-text-faint)', marginTop: 2 }}>
+              Give this bot a domain-fenced Chromium browser with an isolated OS-floored login profile (internal bots only).
+            </div>
+          </div>
+          {!internetFacing && draft.browserEnabled && (
+            <PostureBadge
+              label={draft.browserPersistent ? 'Persistent profile' : 'Ephemeral browser'}
+              tone="ok"
+            />
+          )}
+        </div>
+
+        {internetFacing ? (
+          <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
+            Disabled for internet-facing bots. Switch exposure to Internal to enable domain-fenced browser profiles.
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--c-text)', cursor: saving ? 'not-allowed' : 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={draft.browserEnabled}
+                disabled={saving}
+                onChange={(e) => {
+                  const enabled = e.target.checked
+                  patch({
+                    browserEnabled: enabled,
+                    ...(enabled ? {} : { browserPersistent: false })
+                  })
+                }}
+              />
+              <span>Enable headless browser automation for this bot</span>
+            </label>
+
+            {draft.browserEnabled && (
+              <>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--c-text)', cursor: saving ? 'not-allowed' : 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={draft.browserPersistent}
+                    disabled={saving}
+                    onChange={(e) => patch({ browserPersistent: e.target.checked })}
+                  />
+                  <span>Keep login cookies across runs (isolated OS-floored profile; sign in once as owner)</span>
+                </label>
+
+                <label style={labelStyle}>
+                  <span>Allowed HTTPS domains (required, comma-separated)</span>
+                  <input
+                    type="text"
+                    value={draft.browserDomainsText}
+                    disabled={saving}
+                    placeholder="github.com, *.linear.app, x.com"
+                    style={fieldStyle(saving, true)}
+                    onChange={(e) => patch({ browserDomainsText: e.target.value })}
+                  />
+                  <span style={{ fontSize: 11, color: 'var(--c-text-faint)' }}>
+                    Strict HTTPS-only fence — redirects outside these domains, plaintext HTTP, localhost, and private/LAN IPs are blocked.
+                  </span>
+                </label>
+              </>
+            )}
+          </div>
+        )}
+      </section>
+
       {/* Row 5: Safety, Isolation & Advanced (always-visible plain-English summary + collapsible controls) */}
       <section style={cardStyle}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -1541,6 +1831,12 @@ export function BotEditorForm({
               {draft.routines.length > 0 && (
                 <PostureBadge
                   label={`${draft.routines.length} routine${draft.routines.length === 1 ? '' : 's'}`}
+                  tone="muted"
+                />
+              )}
+              {draft.watchFolders.length > 0 && (
+                <PostureBadge
+                  label={`${draft.watchFolders.length} folder trigger${draft.watchFolders.length === 1 ? '' : 's'}`}
                   tone="muted"
                 />
               )}
@@ -1817,6 +2113,41 @@ export function BotEditorForm({
                           Remove
                         </button>
                       </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8, alignItems: 'end' }}>
+                        <label style={labelStyle}>
+                          <span>If computer was asleep</span>
+                          <select
+                            value={r.missedPolicy ?? 'skip'}
+                            disabled={saving}
+                            style={selectStyle(saving)}
+                            onChange={(e) =>
+                              updateRoutine(idx, {
+                                missedPolicy: (e.target.value === 'run_once' ? 'run_once' : 'skip') as BotRoutineMissedPolicy,
+                                missedWindowHours:
+                                  r.missedWindowHours?.trim() || String(DEFAULT_ROUTINE_MISSED_WINDOW_HOURS)
+                              })
+                            }
+                          >
+                            <option value="skip">Skip missed runs (default)</option>
+                            <option value="run_once">Run once on wake</option>
+                          </select>
+                        </label>
+                        {(r.missedPolicy ?? 'skip') === 'run_once' && (
+                          <label style={labelStyle}>
+                            <span>Catch-up window (1–72 hrs)</span>
+                            <input
+                              type="number"
+                              min="1"
+                              max="72"
+                              step="1"
+                              value={r.missedWindowHours ?? String(DEFAULT_ROUTINE_MISSED_WINDOW_HOURS)}
+                              disabled={saving}
+                              style={fieldStyle(saving, true)}
+                              onChange={(e) => updateRoutine(idx, { missedWindowHours: e.target.value })}
+                            />
+                          </label>
+                        )}
+                      </div>
                       <label style={labelStyle}>
                         <span>Prompt</span>
                         <textarea
@@ -1826,6 +2157,130 @@ export function BotEditorForm({
                           placeholder="What should this routine do when triggered?"
                           style={{ ...fieldStyle(saving), resize: 'vertical' }}
                           onChange={(e) => updateRoutine(idx, { prompt: e.target.value })}
+                        />
+                      </label>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Local Folder / File-Drop Triggers */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <h5 style={sectionTitleStyle}>Local folder triggers ({draft.watchFolders.length})</h5>
+                {!internetFacing && (
+                  <button
+                    type="button"
+                    disabled={saving || draft.watchFolders.length >= MAX_BOT_WATCH_FOLDERS}
+                    style={btnStyle(saving || draft.watchFolders.length >= MAX_BOT_WATCH_FOLDERS)}
+                    onClick={addWatchFolder}
+                  >
+                    + Add folder trigger
+                  </button>
+                )}
+              </div>
+              {internetFacing ? (
+                <div style={{ fontSize: 12, color: 'var(--c-amber-text)' }}>
+                  Local folder triggers are disabled for internet-facing bots (internal bots only).
+                </div>
+              ) : draft.watchFolders.length === 0 ? (
+                <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
+                  No local folder triggers configured. Watch a local drop folder (e.g. <span style={monoStyle}>~/Downloads/receipts</span>) to wake this bot automatically when new files land.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ fontSize: 11, color: 'var(--c-amber-text)' }}>
+                    Dropped filenames and contents are untrusted input — Prometheus isolates metadata in a nonce-tagged block and refuses symlinks, system paths, and shared data folders.
+                  </div>
+                  {draft.watchFolders.map((w, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        padding: 10,
+                        borderRadius: 'var(--r-2)',
+                        background: 'var(--paper)',
+                        border: '1px solid var(--line)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8
+                      }}
+                    >
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto auto', gap: 8, alignItems: 'end' }}>
+                        <label style={labelStyle}>
+                          <span>Trigger ID</span>
+                          <input
+                            type="text"
+                            value={w.id}
+                            disabled={saving}
+                            style={fieldStyle(saving, true)}
+                            onChange={(e) => updateWatchFolder(idx, { id: e.target.value })}
+                          />
+                        </label>
+                        <label style={labelStyle}>
+                          <span>Filename glob</span>
+                          <input
+                            type="text"
+                            value={w.glob}
+                            disabled={saving}
+                            placeholder="*.pdf"
+                            style={fieldStyle(saving, true)}
+                            onChange={(e) => updateWatchFolder(idx, { glob: e.target.value })}
+                          />
+                        </label>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, paddingBottom: 6 }}>
+                          <input
+                            type="checkbox"
+                            checked={w.enabled}
+                            disabled={saving}
+                            onChange={(e) => updateWatchFolder(idx, { enabled: e.target.checked })}
+                          />
+                          <span>Enabled</span>
+                        </label>
+                        <button
+                          type="button"
+                          disabled={saving}
+                          style={btnStyle(saving, 'danger')}
+                          onClick={() => removeWatchFolder(idx)}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 8, alignItems: 'end' }}>
+                        <label style={labelStyle}>
+                          <span>Folder path (absolute or ~/...)</span>
+                          <input
+                            type="text"
+                            value={w.path}
+                            disabled={saving}
+                            placeholder="~/Downloads/invoices"
+                            style={fieldStyle(saving, true)}
+                            onChange={(e) => updateWatchFolder(idx, { path: e.target.value })}
+                          />
+                        </label>
+                        <label style={labelStyle}>
+                          <span>Cooldown ({MIN_WATCH_COOLDOWN_SECONDS}–{MAX_WATCH_COOLDOWN_SECONDS} sec)</span>
+                          <input
+                            type="number"
+                            min={MIN_WATCH_COOLDOWN_SECONDS}
+                            max={MAX_WATCH_COOLDOWN_SECONDS}
+                            step="1"
+                            value={w.cooldownSeconds}
+                            disabled={saving}
+                            style={fieldStyle(saving, true)}
+                            onChange={(e) => updateWatchFolder(idx, { cooldownSeconds: e.target.value })}
+                          />
+                        </label>
+                      </div>
+                      <label style={labelStyle}>
+                        <span>Prompt</span>
+                        <textarea
+                          rows={2}
+                          value={w.prompt}
+                          disabled={saving}
+                          placeholder="What should this bot do when matching files appear?"
+                          style={{ ...fieldStyle(saving), resize: 'vertical' }}
+                          onChange={(e) => updateWatchFolder(idx, { prompt: e.target.value })}
                         />
                       </label>
                     </div>
