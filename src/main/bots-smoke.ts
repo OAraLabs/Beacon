@@ -49,7 +49,10 @@ import {
   isBotsRouteMissing,
   isLocalBotBackend,
   isValidBotId,
+  isValidBotSkillName,
+  mergeBotSkill,
   mergeBotVisualTags,
+  normalizeBotSkills,
   parseBotConfirmChallenge,
   parseBotDetail,
   parseBotErrorMessage,
@@ -71,7 +74,7 @@ function assert(cond: boolean, label: string): void {
   if (!cond) failures++
 }
 
-const EXPECTED = 51
+const EXPECTED = 55
 process.on('exit', () => {
   if (checks !== EXPECTED) {
     console.error(`[bots-smoke] FAIL — ran ${checks} checks, expected ${EXPECTED}`)
@@ -728,9 +731,57 @@ assert(
     panelSrc.includes('botGrantRunModePath') &&
     panelSrc.includes('pendingEnable') &&
     panelSrc.includes('pendingPurge') &&
+    panelSrc.includes('pendingSkillAttach') &&
+    panelSrc.includes('bot-teach-drawer') &&
     editorSrc.includes('parseBotConfirmChallenge') &&
     editorSrc.includes('confirm_token') &&
     restSrc.includes('isBotsConfirmablePath') &&
     restSrc.includes('isBotRunPath'),
   'BotsPanel, BotEditorForm, and rest.ts enforce server confirm_token flows, per-bot async scoping, grant run-mode confirm gate, and bot run timeouts'
+)
+
+// Phase 3: Bot skills parsing, validation, merging, and v0.10.4-compatible payload emission
+const skillsBot = parseBotSummary({
+  ...roster.bots[0],
+  skills: ['triage-pr', 'Triage-PR', ' ', 'deploy-staging']
+})
+assert(
+  skillsBot !== null &&
+    skillsBot.skills.join(',') === 'triage-pr,deploy-staging' &&
+    normalizeBotSkills(['a', 'A', 'b']).join(',') === 'a,b' &&
+    mergeBotSkill(['triage-pr'], 'TRIAGE-PR').join(',') === 'triage-pr' &&
+    mergeBotSkill(['triage-pr'], 'commit').join(',') === 'triage-pr,commit',
+  'parseBotSummary, normalizeBotSkills, and mergeBotSkill deduplicate bot skills case-insensitively'
+)
+
+assert(
+  isValidBotSkillName('triage-pr') &&
+    isValidBotSkillName('Deploy Staging') &&
+    !isValidBotSkillName('../etc/passwd') &&
+    !isValidBotSkillName('sub/skill') &&
+    !isValidBotSkillName('line1\nline2') &&
+    validateBotFormDraft({ ...draft, skills: ['../bad'] }, 'create')?.includes('Invalid skill name') === true &&
+    validateBotFormDraft(
+      { ...draft, skills: Array.from({ length: 65 }, (_, i) => `skill-${i}`) },
+      'create'
+    )?.includes('at most 64 skills') === true,
+  'validateBotFormDraft enforces strict skill name rules and 64-skill cap'
+)
+
+const createNoSkills = buildBotPayload({ ...draft, skills: [] }, 'create')
+const createWithSkills = buildBotPayload({ ...draft, skills: ['commit', 'Commit', 'triage-pr'] }, 'create')
+assert(
+  !('skills' in createNoSkills) &&
+    Array.isArray(createWithSkills.skills) &&
+    (createWithSkills.skills as string[]).join(',') === 'commit,triage-pr',
+  'buildBotPayload omits empty skills on create (v0.10.4 compat) and emits deduplicated skills when selected'
+)
+
+const editUnchangedEmpty = buildBotPayload({ ...draft, skills: [] }, 'edit', { initialSkills: [] })
+const editClearedSkills = buildBotPayload({ ...draft, skills: [] }, 'edit', { initialSkills: ['commit'] })
+assert(
+  !('skills' in editUnchangedEmpty) &&
+    Array.isArray(editClearedSkills.skills) &&
+    (editClearedSkills.skills as string[]).length === 0,
+  'buildBotPayload omits empty skills on edit when unchanged, and sends skills: [] when clearing previously assigned skills'
 )
