@@ -1979,7 +1979,13 @@ export function BotsPanel({
                           >
                             <span>{t.label}</span>
                             {t.messageCount > 0 && (
-                              <span style={{ opacity: 0.72, fontFamily: 'var(--font-mono)', fontSize: 10 }}>
+                              <span
+                                style={{
+                                  color: 'var(--c-text-faint)',
+                                  fontFamily: 'var(--font-mono)',
+                                  fontSize: 10
+                                }}
+                              >
                                 {t.messageCount}
                               </span>
                             )}
