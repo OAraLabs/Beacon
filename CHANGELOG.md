@@ -4,6 +4,10 @@ Beacon's releases, newest first. Installers for each published version are on th
 [Releases](https://github.com/OAraLabs/beacon/releases) page, which is also the update feed: Beacon 0.3.0 and
 later update themselves.
 
+## 0.6.7 (2026-12-17)
+
+- **Embedded integrations get their own place in Workspace (`#160`).** A connected integration that offers an embedded view now appears as its own tab in Workspace's top bar and opens full height there, and `⌘K` gets an "Open <integration>" command for each one. Workspace → Integrations is shorter: Voice folds into a one-line summary with a Configure toggle, Capabilities into a one-line strip with Details, and each such integration's row has an "Open workspace" button.
+
 ## 0.6.6 (2026-12-16)
 
 - **Browse Extensions lists only published extensions.**
