@@ -22,6 +22,8 @@ import {
   botDisablePath,
   botDraftFromArchetype,
   botEnablePath,
+  botFileReadPath,
+  botFilesPath,
   botFormDraftFromSummary,
   botGrantRunModePath,
   botGrantsPath,
@@ -43,6 +45,7 @@ import {
   filterBots,
   fmtDeploymentBadge,
   fmtExposureBadge,
+  fmtFileSize,
   fmtGrantRunModeBadge,
   fmtMemoryBadge,
   fmtUsd,
@@ -55,6 +58,7 @@ import {
   isLocalBotBackend,
   isValidBotId,
   isValidBotSkillName,
+  isValidWatchFolderGlob,
   mergeBotSkill,
   mergeBotVisualTags,
   normalizeBotSkills,
@@ -68,6 +72,8 @@ import {
   parseBotRunResult,
   parseBotSessionId,
   parseBotVisualsFromTags,
+  parseBotWorkspaceFileRead,
+  parseBotWorkspaceFiles,
   parseBotsRoster,
   parseBrowserDomainsText,
   parseCsvList,
@@ -83,7 +89,7 @@ function assert(cond: boolean, label: string): void {
   if (!cond) failures++
 }
 
-const EXPECTED = 65
+const EXPECTED = 74
 process.on('exit', () => {
   if (checks !== EXPECTED) {
     console.error(`[bots-smoke] FAIL — ran ${checks} checks, expected ${EXPECTED}`)
@@ -879,6 +885,245 @@ assert(
       'create'
     )?.includes('Internet-facing bots cannot enable browser') === true,
   'buildBotPayload emits browser cleanly, omits when disabled for older daemons, and validateBotFormDraft enforces domain fence & internal-only rule'
+)
+
+// Local-first bot powers: workspace files paths/parsers, folder triggers, wake catch-up & operational telemetry
+assert(
+  isAllowedDaemonPath(botFilesPath('Research_Bot')) &&
+    isAllowedDaemonPath(botFilesPath('Research_Bot', 'reports/daily summary.md')) &&
+    isAllowedDaemonPath(botFileReadPath('Research_Bot', 'reports/daily summary.md')) &&
+    isAllowedDaemonPath(botFileReadPath('Research_Bot', 'v1..v2.diff')) &&
+    !isAllowedDaemonPath(botFileReadPath('Research_Bot', '../etc/passwd')) &&
+    !isAllowedDaemonPath(botFilesPath('Research_Bot', 'sub/../../etc')) &&
+    !isAllowedDaemonPath(botFileReadPath('Research_Bot', '/etc/passwd')) &&
+    botFilesPath('Research_Bot') === '/api/bots/research_bot/files' &&
+    botFilesPath('Research_Bot', 'sub/dir') === '/api/bots/research_bot/files?path=sub%2Fdir' &&
+    botFileReadPath('Research_Bot', 'a b.txt') === '/api/bots/research_bot/files/read?path=a%20b.txt' &&
+    botFileReadPath('Research_Bot', 'v1..v2.diff') === '/api/bots/research_bot/files/read?path=v1%2E%2Ev2.diff',
+  'botFilesPath and botFileReadPath normalize bot id, encode safe filenames including .., and keep traversal blocked by isAllowedDaemonPath'
+)
+
+assert(
+  isValidWatchFolderGlob('*.pdf') &&
+    isValidWatchFolderGlob('invoice_*.csv') &&
+    !isValidWatchFolderGlob('') &&
+    !isValidWatchFolderGlob('sub/*.pdf') &&
+    !isValidWatchFolderGlob('a\\b.pdf') &&
+    !isValidWatchFolderGlob('..') &&
+    fmtFileSize(0) === '0 B' &&
+    fmtFileSize(512) === '512 B' &&
+    fmtFileSize(2048) === '2.0 KB' &&
+    fmtFileSize(2 * 1024 * 1024) === '2.0 MB',
+  'isValidWatchFolderGlob rejects path separators/traversal and fmtFileSize formats byte counts cleanly'
+)
+
+const wsFiles = parseBotWorkspaceFiles({
+  workspace: '/tmp/ws',
+  path: 'reports',
+  truncated: false,
+  entries: [
+    { name: 'archive', type: 'dir', size: 0, mtime: 100 },
+    { name: 'summary.md', type: 'file', size: 1234, mtime: 200 },
+    { name: '..', type: 'dir', size: 0, mtime: 0 },
+    { name: 'bad/name', type: 'file', size: 10, mtime: 0 },
+    { name: '', type: 'file', size: 10, mtime: 0 }
+  ]
+})
+const wsRead = parseBotWorkspaceFileRead({
+  path: 'reports/summary.md',
+  size: 1234,
+  binary: false,
+  truncated: true,
+  content: '# Daily Summary'
+})
+const wsBinary = parseBotWorkspaceFileRead({
+  path: 'reports/chart.png',
+  size: 4096,
+  binary: true,
+  truncated: false,
+  content: ''
+})
+assert(
+  wsFiles !== null &&
+    wsFiles.path === 'reports' &&
+    wsFiles.entries.length === 2 &&
+    wsFiles.entries[0].type === 'dir' &&
+    wsFiles.entries[1].size === 1234 &&
+    wsRead !== null &&
+    wsRead.truncated === true &&
+    wsRead.content === '# Daily Summary' &&
+    wsBinary !== null &&
+    wsBinary.binary === true &&
+    parseBotWorkspaceFiles(null) === null &&
+    parseBotWorkspaceFileRead({ size: 5 }) === null,
+  'parseBotWorkspaceFiles and parseBotWorkspaceFileRead parse valid responses and reject malformed payloads'
+)
+
+const rosterWithTelemetry = parseBotsRoster({
+  bots: [],
+  local_queue: { interactive_active: 1, background_active: 1, background_waiting: 2, max_concurrent_bg: 1 },
+  runs_summary: {
+    window_hours: 24,
+    total: 5,
+    completed: 4,
+    failed: 1,
+    timed_out: 0,
+    budget_exceeded: 0,
+    cancelled: 0,
+    paused: 0,
+    catch_up: 2,
+    cost_usd: 0.125
+  }
+})
+const rosterLegacy = parseBotsRoster({ bots: [] })
+assert(
+  rosterWithTelemetry.local_queue?.background_waiting === 2 &&
+    rosterWithTelemetry.local_queue?.interactive_active === 1 &&
+    rosterWithTelemetry.runs_summary?.total === 5 &&
+    rosterWithTelemetry.runs_summary?.catch_up === 2 &&
+    rosterLegacy.local_queue === undefined &&
+    rosterLegacy.runs_summary === undefined,
+  'parseBotsRoster parses local_queue and runs_summary while staying undefined on older daemons'
+)
+
+const detailWithPower = parseBotDetail({
+  bot: {
+    ...botWithMcp,
+    routines: [
+      { id: 'morning', schedule: '0 9 * * *', prompt: 'Brief me', enabled: true, missed_policy: 'run_once', missed_window_hours: 12 }
+    ],
+    watch_folders: [
+      { id: 'drop', path: '/tmp/drop', glob: '*.pdf', prompt: 'Triage PDF', cooldown_seconds: 45, enabled: true }
+    ]
+  },
+  grants: [],
+  recent_spend: [],
+  recent_runs: [
+    {
+      bot_id: 'mail-triage',
+      run_id: 'run-1',
+      routine_id: 'morning',
+      status: 'completed',
+      catch_up: true,
+      cost_usd: 0,
+      started_at: 1797650000,
+      finished_at: 1797650060
+    }
+  ]
+})
+assert(
+  detailWithPower !== null &&
+    detailWithPower.bot.routines[0].missed_policy === 'run_once' &&
+    detailWithPower.bot.routines[0].missed_window_hours === 12 &&
+    detailWithPower.bot.watch_folders.length === 1 &&
+    detailWithPower.bot.watch_folders[0].cooldown_seconds === 45 &&
+    detailWithPower.recent_runs.length === 1 &&
+    detailWithPower.recent_runs[0].catch_up === true,
+  'parseBotDetail parses routine wake catch-up, watch_folders, and recent_runs cleanly'
+)
+
+const skipRoutinePayload = buildBotPayload(
+  {
+    ...internalDraft,
+    routines: [{ id: 'daily', schedule: '0 9 * * *', prompt: 'Hi', enabled: true, missedPolicy: 'skip', missedWindowHours: '6' }]
+  },
+  'create'
+)
+const wakeRoutinePayload = buildBotPayload(
+  {
+    ...internalDraft,
+    routines: [{ id: 'daily', schedule: '0 9 * * *', prompt: 'Hi', enabled: true, missedPolicy: 'run_once', missedWindowHours: '12' }]
+  },
+  'create'
+)
+const badWakeWindowErr = validateBotFormDraft(
+  {
+    ...internalDraft,
+    routines: [{ id: 'daily', schedule: '0 9 * * *', prompt: 'Hi', enabled: true, missedPolicy: 'run_once', missedWindowHours: '99' }]
+  },
+  'create'
+)
+const skipRoutineOut = (skipRoutinePayload.routines as Record<string, unknown>[])[0]
+const wakeRoutineOut = (wakeRoutinePayload.routines as Record<string, unknown>[])[0]
+assert(
+  !('missed_policy' in skipRoutineOut) &&
+    !('missed_window_hours' in skipRoutineOut) &&
+    wakeRoutineOut.missed_policy === 'run_once' &&
+    wakeRoutineOut.missed_window_hours === 12 &&
+    badWakeWindowErr?.includes('1 and 72') === true,
+  'routine missed_policy omits skip default for older daemons, emits run_once + window, and validates 1..72 range'
+)
+
+const noWatchPayload = buildBotPayload({ ...internalDraft, watchFolders: [] }, 'create')
+const withWatchPayload = buildBotPayload(
+  {
+    ...internalDraft,
+    watchFolders: [
+      { id: 'receipts', path: '~/Downloads/receipts', glob: '*.pdf', prompt: 'Log receipt', cooldownSeconds: '60', enabled: true }
+    ]
+  },
+  'create'
+)
+const clearedWatchPayload = buildBotPayload({ ...internalDraft, watchFolders: [] }, 'edit', {
+  initialWatchFoldersCount: 1
+})
+assert(
+  !('watch_folders' in noWatchPayload) &&
+    Array.isArray(withWatchPayload.watch_folders) &&
+    (withWatchPayload.watch_folders as Record<string, unknown>[]).length === 1 &&
+    Array.isArray(clearedWatchPayload.watch_folders) &&
+    (clearedWatchPayload.watch_folders as unknown[]).length === 0,
+  'buildBotPayload omits empty watch_folders on create, emits configured triggers, and sends [] when clearing on edit'
+)
+
+assert(
+  validateBotFormDraft(
+    {
+      ...draft,
+      exposure: 'internet-facing',
+      profile: 'minimal',
+      watchFolders: [{ id: 'drop', path: '/tmp/drop', glob: '*', prompt: 'Check', cooldownSeconds: '30', enabled: true }]
+    },
+    'create'
+  )?.includes('Internet-facing bots cannot use local folder triggers') === true &&
+    validateBotFormDraft(
+      {
+        ...internalDraft,
+        watchFolders: [{ id: 'drop', path: 'relative/path', glob: '*', prompt: 'Check', cooldownSeconds: '30', enabled: true }]
+      },
+      'create'
+    )?.includes('absolute path (or start with ~)') === true &&
+    validateBotFormDraft(
+      {
+        ...internalDraft,
+        watchFolders: [{ id: 'drop', path: '/tmp/drop', glob: '../bad', prompt: 'Check', cooldownSeconds: '30', enabled: true }]
+      },
+      'create'
+    )?.includes('filename-only pattern') === true &&
+    validateBotFormDraft(
+      {
+        ...internalDraft,
+        watchFolders: [{ id: 'drop', path: '/tmp/drop', glob: '*', prompt: 'Check', cooldownSeconds: '2', enabled: true }]
+      },
+      'create'
+    )?.includes('10 and 86400') === true,
+  'validateBotFormDraft enforces internal-only watch_folders, absolute/~/ paths, safe globs, and cooldown bounds'
+)
+
+const authGuardIdx = panelSrc.indexOf('if (authError) return <NotAuthorized what="bots" />')
+const afterAuthGuard = authGuardIdx >= 0 ? panelSrc.slice(authGuardIdx) : ''
+assert(
+  panelSrc.includes('filesReqRef') &&
+    panelSrc.includes('previewReqRef') &&
+    panelSrc.includes('bot-workspace-files-card') &&
+    panelSrc.includes('bot-watch-folders-card') &&
+    panelSrc.includes('bots-operational-telemetry') &&
+    panelSrc.includes('bot-recent-runs-card') &&
+    editorSrc.includes('missedPolicy') &&
+    editorSrc.includes('watchFolders') &&
+    authGuardIdx > 0 &&
+    !/\buse(State|Effect|Memo|Callback|Ref)\s*\(/.test(afterAuthGuard),
+  'BotsPanel and BotEditorForm wire files/watch-folders/wake-catch-up/telemetry cleanly and keep all React hooks before authError return'
 )
 
 // Embedded Bot Chat: session parsing, thread classification, ordering, isolation, and UI wiring invariants
