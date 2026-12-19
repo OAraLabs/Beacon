@@ -28,10 +28,13 @@ import {
   botGrantRunModePath,
   botGrantsPath,
   botGroupsList,
+  botModelSummaryLabel,
   botRunPath,
   botSessionId,
   botSpendPct,
   botTagsList,
+  botThreadKindAndLabel,
+  botThreadsForBot,
   fmtApprovalModeBadge,
   parseBotSummary,
   buildBotPayload,
@@ -67,6 +70,7 @@ import {
   parseBotGrant,
   parseBotGrantRunModeResult,
   parseBotRunResult,
+  parseBotSessionId,
   parseBotVisualsFromTags,
   parseBotWorkspaceFileRead,
   parseBotWorkspaceFiles,
@@ -85,7 +89,7 @@ function assert(cond: boolean, label: string): void {
   if (!cond) failures++
 }
 
-const EXPECTED = 68
+const EXPECTED = 74
 process.on('exit', () => {
   if (checks !== EXPECTED) {
     console.error(`[bots-smoke] FAIL — ran ${checks} checks, expected ${EXPECTED}`)
@@ -1120,4 +1124,91 @@ assert(
     authGuardIdx > 0 &&
     !/\buse(State|Effect|Memo|Callback|Ref)\s*\(/.test(afterAuthGuard),
   'BotsPanel and BotEditorForm wire files/watch-folders/wake-catch-up/telemetry cleanly and keep all React hooks before authError return'
+)
+
+// Embedded Bot Chat: session parsing, thread classification, ordering, isolation, and UI wiring invariants
+assert(
+  parseBotSessionId('bot:distribution-ops:main')?.botId === 'distribution-ops' &&
+    parseBotSessionId('bot:distribution-ops:main')?.suffix === 'main' &&
+    parseBotSessionId('bot:ops:routine-morning-scoreboard')?.suffix === 'routine-morning-scoreboard' &&
+    parseBotSessionId('bot:ops:trigger-gh-1')?.suffix === 'trigger-gh-1' &&
+    parseBotSessionId('bot:ops-2:main')?.botId === 'ops-2' &&
+    parseBotSessionId('bot:ops:') === null &&
+    parseBotSessionId('bot::main') === null &&
+    parseBotSessionId('bot:../bad:main') === null &&
+    parseBotSessionId('normal-session-123') === null,
+  'parseBotSessionId strictly parses bot:<id>:<suffix> and rejects malformed or non-bot session ids'
+)
+
+assert(
+  botThreadKindAndLabel('main').kind === 'main' &&
+    botThreadKindAndLabel('main').label === 'Main chat' &&
+    botThreadKindAndLabel('routine-morning-scoreboard').kind === 'routine' &&
+    botThreadKindAndLabel('routine-morning-scoreboard').label === 'Routine · morning-scoreboard' &&
+    botThreadKindAndLabel('trigger-webhook-1').kind === 'trigger' &&
+    botThreadKindAndLabel('trigger-webhook-1').label === 'Trigger · webhook-1' &&
+    botThreadKindAndLabel('handoff-abc').kind === 'handoff' &&
+    botThreadKindAndLabel('handoff-abc').label === 'Handoff · abc' &&
+    botThreadKindAndLabel('custom-thread').kind === 'other' &&
+    botThreadKindAndLabel('custom-thread').label === 'custom-thread',
+  'botThreadKindAndLabel classifies main, routine, trigger, handoff, and custom bot suffixes cleanly'
+)
+
+const threads = botThreadsForBot('ops', [
+  { id: 'bot:ops-2:main', messageCount: 99, lastActive: 1_766_100_000_000 },
+  { id: 'bot:ops:routine-older', messageCount: 4, lastActive: 1_766_000_000_000 },
+  { id: 'bot:ops:trigger-newer', messageCount: 2, lastActive: 1_766_050_000_000 },
+  { id: 'bot:ops:main', messageCount: 7, lastActive: 1_765_900_000_000 },
+  { id: 'normal-chat', messageCount: 12, lastActive: 1_766_200_000_000 }
+])
+const emptyThreads = botThreadsForBot('fresh-bot', [])
+assert(
+  threads.length === 3 &&
+    threads[0].sessionId === 'bot:ops:main' &&
+    threads[0].messageCount === 7 &&
+    threads[1].sessionId === 'bot:ops:trigger-newer' &&
+    threads[2].sessionId === 'bot:ops:routine-older' &&
+    emptyThreads.length === 1 &&
+    emptyThreads[0].sessionId === 'bot:fresh-bot:main' &&
+    emptyThreads[0].label === 'Main chat' &&
+    botThreadsForBot('', []).length === 0 &&
+    botThreadsForBot('../bad', []).length === 0,
+  'botThreadsForBot puts Main chat first, sorts non-main threads by lastActive recency, isolates prefix-colliding bot ids, and rejects invalid ids'
+)
+
+const isoThreads = botThreadsForBot('ops', [
+  { id: 'bot:ops:routine-b', messageCount: 1, updatedAt: '2026-12-18T09:00:00Z' },
+  { id: 'bot:ops:routine-a', messageCount: 1, updatedAt: '2026-12-19T08:00:00Z' }
+])
+assert(
+  isoThreads.length === 3 &&
+    isoThreads[1].sessionId === 'bot:ops:routine-a' &&
+    isoThreads[2].sessionId === 'bot:ops:routine-b',
+  'botThreadsForBot also supports updatedAt ISO timestamps as a recency fallback'
+)
+
+assert(
+  botModelSummaryLabel({ model: { backend: 'local', plan: 'local', model: 'OAra-Armilla-9B-v0.1' } }) ===
+    'local · OAra-Armilla-9B-v0.1' &&
+    botModelSummaryLabel({ model: { backend: 'anthropic', plan: 'api', model: null } }) === 'anthropic' &&
+    botModelSummaryLabel({ model: { backend: '', plan: '', model: null } }) === 'local',
+  'botModelSummaryLabel formats configured bot backend and model cleanly'
+)
+
+const chatShellSrc = readFileSync('src/renderer/src/components/ChatShell.tsx', 'utf8')
+const mainViewSrc = readFileSync('src/renderer/src/components/MainView.tsx', 'utf8')
+const authReturnIdx = panelSrc.indexOf('if (authError) return <NotAuthorized what="bots" />')
+const lastHookIdx = Math.max(panelSrc.lastIndexOf('useMemo('), panelSrc.lastIndexOf('useEffect('))
+assert(
+  authReturnIdx > lastHookIdx &&
+    panelSrc.includes("useState<'chat' | 'config'>('chat')") &&
+    panelSrc.includes('bot-embedded-chat') &&
+    panelSrc.includes('embeddedBot={embeddedBotContext}') &&
+    panelSrc.includes('onVisibleSessionChange') &&
+    chatShellSrc.includes('if (embeddedBot?.disabledReason) return') &&
+    mainViewSrc.includes('onVisibleSessionChange={onBotsVisibleSessionChange}') &&
+    mainViewSrc.includes("view === 'bots' ? activeBotSessionId : null") &&
+    mainViewSrc.includes("window.beacon?.session.setActive(active ?? '')") &&
+    mainViewSrc.includes('currentDictateTarget'),
+  'BotsPanel keeps hooks before authError return, defaults to embedded ChatShell with send guards, and syncs active session & surface-pinned dictation in MainView'
 )

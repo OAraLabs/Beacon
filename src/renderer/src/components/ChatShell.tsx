@@ -266,8 +266,28 @@ function applyFrame(prev: UiMessage[], f: ChatStreamFrame, now: number = Date.no
   }
 }
 
+export interface EmbeddedBotContext {
+  /** Bot display name (shown in empty state and composer placeholder). */
+  botName: string
+  /** Short model summary (e.g. "local · OAra-Armilla-9B-v0.1") — read-only, governed by bot.yaml. */
+  modelLabel?: string
+  /** Bot profile name (e.g. "full", "research"). */
+  profile?: string
+  /** One-line subtitle shown in the empty state before the first message. */
+  subtitle?: string
+  /** Non-null when sending must be blocked (disabled bot or Pause Everything). */
+  disabledReason?: string | null
+  /** Monogram shown on assistant reply avatars (defaults to first letter of botName). */
+  avatarText?: string
+  /** Human label for the active bot thread (e.g. "Main chat", "Routine · morning-scoreboard"). */
+  threadLabel?: string
+  /** Optional escape hatch to open this thread in the full Chats view. */
+  onOpenInChats?: () => void
+}
+
 export function ChatShell({
   sessionId,
+  embeddedBot,
   initialMessage,
   initialFiles,
   initialModelKey,
@@ -303,6 +323,8 @@ export function ChatShell({
   shown = true
 }: {
   sessionId: string
+  /** When mounted inside Activity › Bots, renders as a bot-tailored live chat surface without duplicate session chrome. */
+  embeddedBot?: EmbeddedBotContext
   /** False while MainView keeps this conversation mounted off screen (@shared/kept-panes): it still
    *  follows its own frames, so nothing streamed while away is lost, but it skips app-wide refreshes
    *  only a visible pane needs and catches up when it is shown again. */
@@ -834,9 +856,10 @@ export function ChatShell({
 
   // Model switcher (Composer-controls): fetch the catalog + this session's effective model on mount
   // and on reconnect. On failure, modelError → read-only fallback (never a broken dropdown).
+  const isEmbeddedBot = Boolean(embeddedBot)
   useEffect(() => {
     const b = window.beacon
-    if (!b || limited || !roleHeard) return
+    if (!b || limited || !roleHeard || isEmbeddedBot) return
     let alive = true
     const load = async (): Promise<void> => {
       try {
@@ -863,7 +886,7 @@ export function ChatShell({
       alive = false
       offModel()
     }
-  }, [sessionId, limited, roleHeard])
+  }, [sessionId, limited, roleHeard, isEmbeddedBot])
 
   /** Switch the session's model: a preset key SETS the override (POST {key}); the default/local key
    *  CLEARS it (DELETE). Both endpoints return the new effective option, which we reflect. */
@@ -871,7 +894,7 @@ export function ChatShell({
   // questions: what THIS chat runs under, and what it could run under.
   useEffect(() => {
     const b = window.beacon
-    if (!b || limited || !roleHeard) return
+    if (!b || limited || !roleHeard || isEmbeddedBot) return
     let alive = true
     void b.daemon
       .get(`/api/sessions/${encodeURIComponent(sessionId)}/profile`)
@@ -893,13 +916,13 @@ export function ChatShell({
     return () => {
       alive = false
     }
-  }, [sessionId, limited, roleHeard])
+  }, [sessionId, limited, roleHeard, isEmbeddedBot])
 
   // Where this conversation came from, if anywhere. A branch that does not say it is a branch
   // is just a conversation that mysteriously starts mid-thought.
   useEffect(() => {
     const b = window.beacon
-    if (!b) return
+    if (!b || isEmbeddedBot) return
     let alive = true
     void b.daemon
       .get(`/api/sessions/${encodeURIComponent(sessionId)}/fork`)
@@ -908,7 +931,7 @@ export function ChatShell({
     return () => {
       alive = false
     }
-  }, [sessionId])
+  }, [sessionId, isEmbeddedBot])
 
   /**
    * Edit a past message into a branch: fork the conversation at the point BEFORE it, then send
@@ -1447,6 +1470,7 @@ export function ChatShell({
   }
 
   async function send(confirmed = false): Promise<void> {
+    if (embeddedBot?.disabledReason) return
     // Telegram-bound command typed on web (P9.2): gate it HERE rather than sending it. `web:false`
     // was a CSS class with no mechanism behind it — nothing checked the flag before send. Reply
     // locally with the same boundary the daemon would, and never round-trip it.
@@ -1504,6 +1528,10 @@ export function ChatShell({
         return
       }
       if (local.command === 'model') {
+        if (embeddedBot) {
+          setExportNote('Bot models are set in the bot manifest — click Edit to change.')
+          return
+        }
         const picked = resolveModel(local.text, modelCatalog)
         if (picked.kind === 'ambiguous') {
           // NAME the matches. "Be more specific" on its own makes the user guess at what they
@@ -1577,6 +1605,7 @@ export function ChatShell({
   }
 
   async function retryLast(): Promise<void> {
+    if (embeddedBot?.disabledReason) return
     const t = lastUserText()
     if (!t || sending) return
     setSending(true)
@@ -1707,11 +1736,13 @@ export function ChatShell({
   function onDrop(e: React.DragEvent<HTMLElement>): void {
     e.preventDefault()
     setDragging(false)
+    if (embeddedBot?.disabledReason) return
     if (e.dataTransfer.files.length > 0) void addFiles(e.dataTransfer.files)
   }
 
   function onDragOver(e: React.DragEvent<HTMLElement>): void {
     e.preventDefault()
+    if (embeddedBot?.disabledReason) return
     if (!dragging) setDragging(true)
   }
 
@@ -1972,6 +2003,116 @@ export function ChatShell({
           equal weight, so none read as more important than the others: connection detail
           collapses into one chip, the model chip lives in the composer (it always did — this was
           its duplicate), and Export moves to the overflow. */}
+      {embeddedBot ? (
+        <header
+          className="topbar thread-head"
+          style={{
+            padding: '6px 16px',
+            minHeight: 36,
+            borderBottom: '1px solid var(--line)',
+            background: 'var(--paper)',
+            WebkitAppRegion: 'no-drag'
+          } as React.CSSProperties}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, fontSize: 11, color: 'var(--c-text-dim)' }}>
+            <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 500, color: 'var(--c-text)' }}>
+              {embeddedBot.threadLabel || 'Main chat'}
+            </span>
+            <span aria-hidden>·</span>
+            <span style={{ fontFamily: 'var(--font-mono)' }}>
+              {rendered.length} msg{rendered.length === 1 ? '' : 's'}
+            </span>
+            <span aria-hidden>·</span>
+            <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--c-text-faint)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={sessionId}>
+              {sessionId}
+            </span>
+          </div>
+          <div className="thread-tools">
+            {status.state !== 'connected' ? <HostChip /> : null}
+            {readAloud ? (
+              <button
+                className="thread-speak is-on"
+                onClick={() => setReadAloud(false)}
+                disabled={!speechOk}
+                aria-pressed={true}
+                title="Reading replies aloud — click to stop"
+                aria-label="Stop reading replies aloud"
+              >
+                <Icon name="speaker" size={13} />
+              </button>
+            ) : null}
+            {embeddedBot.onOpenInChats ? (
+              <button
+                type="button"
+                className="thread-more"
+                disabled={Boolean(embeddedBot.disabledReason)}
+                style={{
+                  width: 'auto',
+                  padding: '0 9px',
+                  fontSize: 11,
+                  opacity: embeddedBot.disabledReason ? 0.5 : 1,
+                  cursor: embeddedBot.disabledReason ? 'not-allowed' : 'pointer'
+                }}
+                onClick={embeddedBot.onOpenInChats}
+                title={embeddedBot.disabledReason || 'Open this bot conversation in the Chats view'}
+              >
+                Open in Chats
+              </button>
+            ) : null}
+            <div style={{ position: 'relative' }}>
+              <button
+                ref={moreButton}
+                className="thread-more"
+                onClick={() => {
+                  setExportNote('')
+                  setExportOpen((o) => !o)
+                }}
+                title="More — read aloud, tools, export"
+                aria-label="More"
+                aria-expanded={exportOpen}
+              >
+                ⋯
+              </button>
+              {exportOpen ? (
+                <div className="thread-menu" role="menu">
+                  {speechOk ? (
+                    <button
+                      className="export-choice"
+                      role="menuitemcheckbox"
+                      aria-checked={readAloud}
+                      onClick={() => {
+                        setExportOpen(false)
+                        setReadAloud((on) => !on)
+                      }}
+                    >
+                      {readAloud ? 'Stop reading replies aloud' : 'Read replies aloud'}
+                    </button>
+                  ) : null}
+                  {roleHeard ? (
+                    <button
+                      className="export-choice"
+                      role="menuitem"
+                      data-testid="menu-tools"
+                      onClick={() => {
+                        setExportOpen(false)
+                        setToolsOpen(true)
+                      }}
+                    >
+                      Tools this chat can use
+                    </button>
+                  ) : null}
+                  <button className="export-choice" role="menuitem" onClick={() => runExport('markdown')}>
+                    Export transcript — Markdown
+                  </button>
+                  <button className="export-choice" role="menuitem" onClick={() => runExport('json')}>
+                    Export transcript — JSON
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </header>
+      ) : (
       <header className="topbar thread-head">
         <div className="thread-title">
           <span className="brand-dot" />
@@ -2137,6 +2278,7 @@ export function ChatShell({
           </div>
         </div>
       </header>
+      )}
       {exportNote ? (
         <div className="export-note" role="status">
           {exportNote}
@@ -2222,13 +2364,38 @@ export function ChatShell({
           hidden region below the list instead; see @shared/live-announce for the reasoning. */}
       <main className="messages" ref={scrollerRef} onScroll={onScroll}>
         {rendered.length === 0 ? (
-          /* A new session's turn area is EMPTY (match spec, step 18.3): no hero, no tagline, no
-             session id. The composer below is the invitation; anything else is decoration the
-             user scrolls past forever.
-             NO SUGGESTION CHIPS: the spec draws three "drawn from recent commands", and nothing
-             here records recent commands — the slash catalog is static and /api/tools/recent is
-             a tool-call tail. Three fixed chips presented as recents would be a fiction. */
-          <div className="empty" />
+          embeddedBot ? (
+            <div
+              className="empty"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                textAlign: 'center',
+                gap: 6,
+                padding: '32px 24px',
+                color: 'var(--c-text-dim)'
+              }}
+            >
+              <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--c-text)' }}>
+                {embeddedBot.threadLabel && embeddedBot.threadLabel !== 'Main chat'
+                  ? `${embeddedBot.botName} · ${embeddedBot.threadLabel}`
+                  : `Chat with ${embeddedBot.botName}`}
+              </div>
+              {embeddedBot.subtitle ? (
+                <div style={{ fontSize: 12, maxWidth: 440, lineHeight: 1.5 }}>{embeddedBot.subtitle}</div>
+              ) : null}
+            </div>
+          ) : (
+            /* A new session's turn area is EMPTY (match spec, step 18.3): no hero, no tagline, no
+               session id. The composer below is the invitation; anything else is decoration the
+               user scrolls past forever.
+               NO SUGGESTION CHIPS: the spec draws three "drawn from recent commands", and nothing
+               here records recent commands — the slash catalog is static and /api/tools/recent is
+               a tool-call tail. Three fixed chips presented as recents would be a fiction. */
+            <div className="empty" />
+          )
         ) : (
           <>
             {hiddenCount > 0 ? (
@@ -2281,7 +2448,7 @@ export function ChatShell({
                       that is what made the thread read as a transcript (screen 1). */}
                   {item.m.role === 'assistant' ? (
                     <span className="msg-avatar" aria-hidden>
-                      P
+                      {embeddedBot ? (embeddedBot.avatarText || embeddedBot.botName.trim().slice(0, 1).toUpperCase() || 'B') : 'P'}
                     </span>
                   ) : null}
                   <div className="msg-col">
@@ -2397,7 +2564,7 @@ export function ChatShell({
                       {/* Edit into a branch (B4). USER rows only, and only where something durable
                           precedes them — a fork of nothing is not a fork, and the daemon 404s on
                           it, so the control says why instead of failing on click. */}
-                      {isOperatorTurn(item.m) ? (
+                      {isOperatorTurn(item.m) && !embeddedBot ? (
                         <button
                           className="msg-copy"
                           onClick={() => {
@@ -2417,12 +2584,13 @@ export function ChatShell({
                           <button
                             className="msg-copy"
                             onClick={() => void retryLast()}
-                            disabled={sending}
+                            disabled={sending || Boolean(embeddedBot?.disabledReason)}
                             title="Retry — send this message again"
                             aria-label="Retry last message"
                           >
                             <Icon name="refresh" size={12} />
                           </button>
+                          {embeddedBot ? null : (
                           <span style={{ position: 'relative', display: 'inline-flex' }}>
                             <button
                               className="msg-copy"
@@ -2482,9 +2650,11 @@ export function ChatShell({
                               </div>
                             ) : null}
                           </span>
+                          )}
                           <button
                             className="msg-copy"
                             onClick={editLast}
+                            disabled={Boolean(embeddedBot?.disabledReason)}
                             title="Edit — copy back into the composer"
                             aria-label="Edit last message"
                           >
@@ -2621,46 +2791,87 @@ export function ChatShell({
             are choosing), then which model serves it, then the one-shot search arm, then the
             window pressure right-aligned. Voice is the control's third segment, not a fourth
             glyph — see AgentChatToggle for why. */}
+        {embeddedBot?.disabledReason ? (
+          <div className="voice-notice" role="status">
+            {embeddedBot.disabledReason}
+          </div>
+        ) : null}
         <div className="composer-controls">
-          <AgentChatToggle
-            mode={mode}
-            onChange={(m) => onModeChange?.(m)}
-            chatDisabled={chatOptionDisabled(pendingFiles.length)}
-            chatDisabledReason="Attachments send in Agent mode — remove them to use Chat"
-            voicePhase={onHandsFreeToggle ? handsFreePhase : undefined}
-            onVoiceToggle={onHandsFreeToggle}
-            voiceDisabled={voiceState !== 'idle'}
-          />
-          {limited ? null : (
-            <ModelSwitcher
-              variant="composer"
-              models={modelCatalog}
-              currentKey={currentModelKey}
-              onSelect={(k) => void onSelectModel(k)}
-              onAddModel={onAddModel}
-              error={modelError}
-              defaultKey={modelDefaultKey}
-              fallbackLabel={agentInfo?.model}
-            />
-          )}
-          {limited ? null : (
-            <ProfilePicker
-              placement="composer"
-              state={profileState}
-              names={profileNames}
-              onSelect={(c) => void onSelectProfile(c)}
-              disabled={profileState.effective === null}
-            />
-          )}
-          {!roleHeard ? null : (
-            <ToolsetsChip
-              sessionId={sessionId}
-              placement="composer"
-              refreshKey={profileState.effective === null ? `${turnsEnded}` : `${turnsEnded}:${profileState.effective}`}
-              open={toolsOpen}
-              onOpenChange={setToolsOpen}
-              returnFocus={() => moreButton.current?.focus()}
-            />
+          {embeddedBot ? (
+            <>
+              <span
+                style={{
+                  fontSize: 11,
+                  fontFamily: 'var(--font-mono)',
+                  color: 'var(--c-text-dim)',
+                  padding: '2px 8px',
+                  borderRadius: 'var(--r-round)',
+                  border: '1px solid var(--line)',
+                  background: 'var(--chip-bg)',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  maxWidth: '58%'
+                }}
+                title="Governed by this bot's manifest (change in Edit)"
+              >
+                {embeddedBot.modelLabel || 'bot'}
+                {embeddedBot.profile ? ` · profile: ${embeddedBot.profile}` : ''}
+              </span>
+              {!roleHeard ? null : (
+                <ToolsetsChip
+                  sessionId={sessionId}
+                  placement="composer"
+                  refreshKey={profileState.effective === null ? `${turnsEnded}` : `${turnsEnded}:${profileState.effective}`}
+                  open={toolsOpen}
+                  onOpenChange={setToolsOpen}
+                  returnFocus={() => moreButton.current?.focus()}
+                />
+              )}
+            </>
+          ) : (
+            <>
+              <AgentChatToggle
+                mode={mode}
+                onChange={(m) => onModeChange?.(m)}
+                chatDisabled={chatOptionDisabled(pendingFiles.length)}
+                chatDisabledReason="Attachments send in Agent mode — remove them to use Chat"
+                voicePhase={onHandsFreeToggle ? handsFreePhase : undefined}
+                onVoiceToggle={onHandsFreeToggle}
+                voiceDisabled={voiceState !== 'idle'}
+              />
+              {limited ? null : (
+                <ModelSwitcher
+                  variant="composer"
+                  models={modelCatalog}
+                  currentKey={currentModelKey}
+                  onSelect={(k) => void onSelectModel(k)}
+                  onAddModel={onAddModel}
+                  error={modelError}
+                  defaultKey={modelDefaultKey}
+                  fallbackLabel={agentInfo?.model}
+                />
+              )}
+              {limited ? null : (
+                <ProfilePicker
+                  placement="composer"
+                  state={profileState}
+                  names={profileNames}
+                  onSelect={(c) => void onSelectProfile(c)}
+                  disabled={profileState.effective === null}
+                />
+              )}
+              {!roleHeard ? null : (
+                <ToolsetsChip
+                  sessionId={sessionId}
+                  placement="composer"
+                  refreshKey={profileState.effective === null ? `${turnsEnded}` : `${turnsEnded}:${profileState.effective}`}
+                  open={toolsOpen}
+                  onOpenChange={setToolsOpen}
+                  returnFocus={() => moreButton.current?.focus()}
+                />
+              )}
+            </>
           )}
           {/* NO TOOL CHIP, and NO `Search` BUTTON.
               The chip: the spec says "if the count has not resolved, do not render the chip yet",
@@ -2824,7 +3035,15 @@ export function ChatShell({
             onSelect={(e) => setAtCaret((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
-            placeholder={composerPlaceholder(instances)}
+            disabled={Boolean(embeddedBot?.disabledReason)}
+            placeholder={
+              embeddedBot
+                ? embeddedBot.disabledReason ||
+                  (embeddedBot.threadLabel && embeddedBot.threadLabel !== 'Main chat'
+                    ? `Reply to ${embeddedBot.botName} (${embeddedBot.threadLabel})…`
+                    : `Message ${embeddedBot.botName}…`)
+                : composerPlaceholder(instances)
+            }
             rows={1}
           />
           <div className="composer-actions">
@@ -2839,7 +3058,11 @@ export function ChatShell({
             <button
               className={`attach-btn${dictateState !== 'idle' ? ' voice-active' : ''}${dictateState === 'processing' ? ' is-busy' : ''}`}
               onClick={() => onDictateToggle()}
-              disabled={dictateState === 'processing' || !!dictateUnavailableReason(voiceState, sending)}
+              disabled={
+                dictateState === 'processing' ||
+                (dictateState !== 'recording' && Boolean(embeddedBot?.disabledReason)) ||
+                !!dictateUnavailableReason(voiceState, sending)
+              }
               title={
                 dictateState === 'recording'
                   ? 'Click to stop and insert the transcript'
@@ -2862,7 +3085,7 @@ export function ChatShell({
           <button
             className="attach-btn"
             onClick={() => fileInputRef.current?.click()}
-            disabled={sending || attachDisabledInMode(mode)}
+            disabled={sending || Boolean(embeddedBot?.disabledReason) || attachDisabledInMode(mode)}
             title={attachDisabledInMode(mode) ? 'Attachments send in Agent mode — switch to Agent to attach' : 'Attach files'}
             aria-label="Attach files"
           >
@@ -2871,7 +3094,7 @@ export function ChatShell({
           <button
             className="attach-btn"
             onClick={toggleShotPicker}
-            disabled={sending || attachDisabledInMode(mode)}
+            disabled={sending || Boolean(embeddedBot?.disabledReason) || attachDisabledInMode(mode)}
             title={attachDisabledInMode(mode) ? 'Attachments send in Agent mode — switch to Agent to attach' : 'Capture a screenshot'}
             aria-label="Capture a screenshot"
             aria-expanded={shotOpen}
@@ -2929,7 +3152,7 @@ export function ChatShell({
                 <button
                   className="send-btn"
                   onClick={() => void send()}
-                  disabled={sending || (draft.trim().length === 0 && pendingFiles.length === 0)}
+                  disabled={sending || Boolean(embeddedBot?.disabledReason) || (draft.trim().length === 0 && pendingFiles.length === 0)}
                 >
                   Send <span className="send-key">⏎</span>
                 </button>
