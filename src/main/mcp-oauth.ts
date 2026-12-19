@@ -348,7 +348,7 @@ export class McpOAuthFlowManager {
     this.closeAfterResponse(flow.server, res)
     sendStatic(res, 200, 'Signed in. You can close this tab and return to Beacon.')
 
-    void this.completeExchange(flow, seen.code, seen.state)
+    void this.completeExchange(flow, seen.code, seen.state, seen.iss)
   }
 
   private closeAfterResponse(server: Server, res: ServerResponse): void {
@@ -370,7 +370,7 @@ export class McpOAuthFlowManager {
     res.once('close', tearDown)
   }
 
-  private async completeExchange(flow: ActiveFlow, code: string, state: string): Promise<void> {
+  private async completeExchange(flow: ActiveFlow, code: string, state: string, iss?: string): Promise<void> {
     const resolve = flow.resolve
     flow.resolve = null
     const deliver = (r: McpOAuthConfirmResult): void => {
@@ -383,7 +383,7 @@ export class McpOAuthFlowManager {
     }
 
     const completePath = `${MCP_SERVERS_PATH}/${encodeURIComponent(flow.serverName)}/oauth/complete`
-    const payload = { code, state }
+    const payload = iss !== undefined ? { code, state, iss } : { code, state }
     try {
       const raw = (await this.deps.writeDaemon(completePath, payload, 'POST')) as Record<string, unknown> | null
       if (raw && typeof raw.error === 'string') {

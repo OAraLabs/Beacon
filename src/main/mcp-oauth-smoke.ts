@@ -98,6 +98,66 @@ async function run(): Promise<void> {
     parseOAuthCallbackUrl(`//evil.example${MCP_OAUTH_CALLBACK_PATH}?code=abc&state=expected`, 'expected', (a, b) => a === b).kind === 'not-ours',
     'protocol-relative callback path is rejected as not-ours'
   )
+  const withIss = parseOAuthCallbackUrl(
+    `${MCP_OAUTH_CALLBACK_PATH}?code=abc&state=expected&iss=${encodeURIComponent('https://id.example.com')}`,
+    'expected',
+    (a, b) => a === b
+  )
+  assert(
+    withIss.kind === 'code' && withIss.iss === 'https://id.example.com',
+    'callback with RFC 9207 iss preserves exact iss string',
+    withIss
+  )
+  assert(
+    parseOAuthCallbackUrl(
+      `${MCP_OAUTH_CALLBACK_PATH}?code=abc&state=expected&iss=${encodeURIComponent('https://id.example.com\r\nbad')}`,
+      'expected',
+      (a, b) => a === b
+    ).kind === 'not-ours',
+    'callback with control chars in iss is rejected as not-ours'
+  )
+  assert(
+    parseOAuthCallbackUrl(
+      `${MCP_OAUTH_CALLBACK_PATH}?code=abc&state=expected&iss=${encodeURIComponent('https://id.example.com')}&iss=${encodeURIComponent('https://evil.example.com')}`,
+      'expected',
+      (a, b) => a === b
+    ).kind === 'not-ours',
+    'callback with duplicate RFC 9207 iss parameters is rejected as not-ours'
+  )
+  assert(
+    parseOAuthCallbackUrl(
+      `${MCP_OAUTH_CALLBACK_PATH}?code=abc&code=def&state=expected`,
+      'expected',
+      (a, b) => a === b
+    ).kind === 'not-ours',
+    'callback with duplicate code parameters is rejected as not-ours'
+  )
+  assert(
+    parseOAuthCallbackUrl(
+      `${MCP_OAUTH_CALLBACK_PATH}?code=abc&state=expected&state=expected`,
+      'expected',
+      (a, b) => a === b
+    ).kind === 'not-ours',
+    'callback with duplicate state parameters is rejected as not-ours'
+  )
+  assert(
+    parseOAuthCallbackUrl(
+      `${MCP_OAUTH_CALLBACK_PATH}?code=abc&state=expected&iss=${'a'.repeat(2049)}`,
+      'expected',
+      (a, b) => a === b
+    ).kind === 'not-ours',
+    'callback with oversized iss (>2048 chars) is rejected as not-ours'
+  )
+  const emptyIss = parseOAuthCallbackUrl(
+    `${MCP_OAUTH_CALLBACK_PATH}?code=abc&state=expected&iss=`,
+    'expected',
+    (a, b) => a === b
+  )
+  assert(
+    emptyIss.kind === 'code' && emptyIss.iss === '',
+    'callback with empty iss= forwards empty string so daemon rejects it fail-closed',
+    emptyIss
+  )
   const scrubbedDecline = parseOAuthCallbackUrl(
     `${MCP_OAUTH_CALLBACK_PATH}?error=access_denied&error_description=${encodeURIComponent('bad\x00\x01state_secret_9999\x02code_secret_8888')}&state=state_secret_9999&code=code_secret_8888`,
     'state_secret_9999',
@@ -394,6 +454,48 @@ async function run(): Promise<void> {
     })
     const prep = await mgr.prepare('gmail', { clientId: 'cid-123', clientSecret: SECRET })
     assert(!prep.ok && !prep.detail.includes(SECRET), 'client_secret is scrubbed from /oauth/start error messages', prep)
+  }
+
+  console.log('[mcp-oauth-smoke] === 3b. RFC 9207 iss callback forwarding ===')
+  {
+    const STATE = 'st_rfc9207_0123456789abcdefghijklmnopqrstuvwxyz'
+    const CODE = 'ac_rfc9207_secret_code_5555'
+    const ISS = 'https://id.example.com'
+    const writes: Array<{ path: string; body: unknown; method?: string }> = []
+    const mgr = new McpOAuthFlowManager({
+      isConnected: () => true,
+      openExternal: async () => undefined,
+      writeDaemon: async (path, body, method) => {
+        writes.push({ path, body, method })
+        if (path.endsWith('/oauth/start')) {
+          return {
+            ok: true,
+            authorize_url: 'https://auth.example.com/oauth/authorize?response_type=code',
+            issuer: ISS,
+            state: STATE,
+            expires_in: 600
+          }
+        }
+        return { ok: true, applies: 'live', oauth: { status: 'connected', has_refresh_token: false, issuer: ISS } }
+      }
+    })
+    const prep = await mgr.prepare('linear')
+    const port = mgr.port!
+    const confirmPromise = mgr.confirm(prep.ok ? prep.flowId : '')
+    await new Promise((r) => setTimeout(r, 20))
+    const okRes = await httpGet(
+      port,
+      `${MCP_OAUTH_CALLBACK_PATH}?code=${encodeURIComponent(CODE)}&state=${encodeURIComponent(STATE)}&iss=${encodeURIComponent(ISS)}`
+    )
+    assert(okRes.status === 200, 'callback carrying RFC 9207 iss is accepted with 200')
+    const done = await confirmPromise
+    assert(done.ok === true, 'confirm() completes cleanly when callback carries RFC 9207 iss', done)
+    const completeBody = writes[1]?.body as Record<string, unknown>
+    assert(
+      completeBody?.code === CODE && completeBody?.state === STATE && completeBody?.iss === ISS,
+      'POST /oauth/complete forwards exact RFC 9207 iss alongside code and state',
+      completeBody
+    )
   }
 
   console.log('[mcp-oauth-smoke] === 4. static security guards ===')
