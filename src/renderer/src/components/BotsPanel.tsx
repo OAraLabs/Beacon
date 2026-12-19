@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { asList, httpStatusFromError, isAuthError, type SkillDTO, type SkillDraftDTO } from '@shared/daemon-api'
+import type { SessionSummary } from '@shared/ipc'
 import { formatRecordElapsed, idleSkillRecordState, type SkillRecordState } from '@shared/skill-record'
 import {
   BOTS_LIST_PATH,
@@ -18,10 +19,13 @@ import {
   botGrantRunModePath,
   botGrantsPath,
   botGroupsList,
+  botModelSummaryLabel,
   botRunPath,
   botSessionId,
   botSpendPct,
   botTagsList,
+  botThreadKindAndLabel,
+  botThreadsForBot,
   effectiveBotGeometry,
   effectiveBotPigment,
   emptyBotFormDraft,
@@ -45,6 +49,7 @@ import {
   parseBotErrorMessage,
   parseBotGrantRunModeResult,
   parseBotRunResult,
+  parseBotSessionId,
   parseBotVisualsFromTags,
   parseBotsRoster,
   type BotBrowserSessionStatusDTO,
@@ -62,6 +67,9 @@ import {
 import { splitMcpRegistryName } from '@shared/connectors'
 import { BotArmillaCanvas } from './BotArmillaCanvas'
 import { BotEditorForm } from './BotEditorForm'
+import { ChatShell } from './ChatShell'
+import { ErrorBoundary } from './ErrorBoundary'
+import { Icon } from './Icon'
 import { NotAuthorized } from './NotAuthorized'
 
 // Activity › Bots: owner-only declarative Bots management, organization, runner & grants UI (WP-X.48 Phase 3).
@@ -333,10 +341,12 @@ function LocalFreeStrip({ compact = false }: { compact?: boolean }) {
 function BotRowCard({
   bot,
   selected,
+  hasUnread = false,
   onSelect
 }: {
   bot: BotSummaryDTO
   selected: boolean
+  hasUnread?: boolean
   onSelect: () => void
 }) {
   const dep = fmtDeploymentBadge(bot.deployment)
@@ -374,18 +384,33 @@ function BotRowCard({
           ariaLabel={`${bot.name} mini-Armilla`}
         />
         <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
-          <span
-            style={{
-              fontSize: 13,
-              fontWeight: 600,
-              color: 'var(--c-text)',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap'
-            }}
-          >
-            {bot.name}
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+            <span
+              style={{
+                fontSize: 13,
+                fontWeight: 600,
+                color: 'var(--c-text)',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              {bot.name}
+            </span>
+            {hasUnread && (
+              <span
+                aria-label="Unread bot replies"
+                title="Unread messages"
+                style={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: '50%',
+                  background: 'var(--sang)',
+                  flexShrink: 0
+                }}
+              />
+            )}
+          </div>
           <span style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)' }}>
             {bot.id} · {bot.model.backend || 'local'}
           </span>
@@ -448,10 +473,34 @@ interface PendingSkillAttachConfirm {
 
 export function BotsPanel({
   onOpenSession,
-  initialSelectedId
+  initialSelectedId,
+  sessions = [],
+  unread = {},
+  popped,
+  onFocusPopped,
+  onReturnPopped,
+  onVisibleSessionChange,
+  daemonLastSeen,
+  voiceNotice,
+  dictateState,
+  onDictateToggle,
+  dictated,
+  onDictationConsumed
 }: {
   onOpenSession?: (sessionId: string) => void
   initialSelectedId?: string | null
+  sessions?: readonly SessionSummary[]
+  unread?: Readonly<Record<string, boolean>>
+  popped?: ReadonlySet<string>
+  onFocusPopped?: (sessionId: string) => void
+  onReturnPopped?: (sessionId: string) => void
+  onVisibleSessionChange?: (sessionId: string | null) => void
+  daemonLastSeen?: () => number
+  voiceNotice?: string
+  dictateState?: 'idle' | 'recording' | 'processing'
+  onDictateToggle?: () => void
+  dictated?: { text: string; n: number } | null
+  onDictationConsumed?: () => void
 } = {}) {
   const [roster, setRoster] = useState<BotsRosterDTO | null>(null)
   const [loading, setLoading] = useState(true)
@@ -477,6 +526,10 @@ export function BotsPanel({
   // Editor state ('create' | 'edit' | null)
   const [editorMode, setEditorMode] = useState<'create' | 'edit' | null>(null)
   const [createArchetype, setCreateArchetype] = useState<BotStarterArchetype | null>(null)
+
+  // Chat-first right-pane tab ('chat' default | 'config' for Soul, Routines, Grants, etc.)
+  const [detailTab, setDetailTab] = useState<'chat' | 'config'>('chat')
+  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null)
 
   // Action feedback & confirmation gates (all strictly bound to targetBotId)
   const [notice, setNotice] = useState<string | null>(null)
@@ -541,47 +594,7 @@ export function BotsPanel({
     setRunAttended(false)
     setRunMaxTurns('')
     setRunResult(null)
-  }, [])
-
-  const loadRoster = useCallback(async (mode: 'get' | 'reload' = 'get', selectBotId?: string) => {
-    const reqId = ++rosterReqRef.current
-    if (mode === 'reload') setReloading(true)
-    else setLoading(true)
-    setError(null)
-    setAuthError(false)
-    setUnsupported(false)
-    try {
-      const raw =
-        mode === 'reload'
-          ? await window.beacon.daemon.write(BOTS_RELOAD_PATH, undefined, 'POST')
-          : await window.beacon.daemon.get(BOTS_LIST_PATH)
-      if (reqId !== rosterReqRef.current) return
-      const parsed = parseBotsRoster(raw)
-      setRoster(parsed)
-      setSelectedId((prev) => {
-        const preferred = selectBotId !== undefined ? selectBotId : prev
-        const next =
-          preferred && parsed.bots.some((b) => b.id === preferred)
-            ? preferred
-            : (parsed.bots[0]?.id ?? null)
-        selectedIdRef.current = next
-        return next
-      })
-    } catch (err) {
-      if (reqId !== rosterReqRef.current) return
-      if (isAuthError(err)) {
-        setAuthError(true)
-      } else if (isBotsRouteMissing(httpStatusFromError(err))) {
-        setUnsupported(true)
-      } else {
-        setError(parseBotErrorMessage(err))
-      }
-    } finally {
-      if (reqId === rosterReqRef.current) {
-        setLoading(false)
-        setReloading(false)
-      }
-    }
+    setSelectedThreadId(null)
   }, [])
 
   const loadDetail = useCallback(async (botId: string) => {
@@ -607,6 +620,49 @@ export function BotsPanel({
       if (reqId === detailReqRef.current) setDetailLoading(false)
     }
   }, [])
+
+  const loadRoster = useCallback(async (mode: 'get' | 'reload' = 'get', selectBotId?: string) => {
+    const reqId = ++rosterReqRef.current
+    if (mode === 'reload') setReloading(true)
+    else setLoading(true)
+    setError(null)
+    setAuthError(false)
+    setUnsupported(false)
+    try {
+      const raw =
+        mode === 'reload'
+          ? await window.beacon.daemon.write(BOTS_RELOAD_PATH, undefined, 'POST')
+          : await window.beacon.daemon.get(BOTS_LIST_PATH)
+      if (reqId !== rosterReqRef.current) return
+      const parsed = parseBotsRoster(raw)
+      setRoster(parsed)
+      const preferred = selectBotId !== undefined ? selectBotId : selectedIdRef.current
+      const next =
+        preferred && parsed.bots.some((b) => b.id === preferred)
+          ? preferred
+          : (parsed.bots[0]?.id ?? null)
+      const stayedSame = next !== null && next === selectedIdRef.current
+      selectedIdRef.current = next
+      setSelectedId(next)
+      if (mode === 'reload' && stayedSame && next) {
+        void loadDetail(next)
+      }
+    } catch (err) {
+      if (reqId !== rosterReqRef.current) return
+      if (isAuthError(err)) {
+        setAuthError(true)
+      } else if (isBotsRouteMissing(httpStatusFromError(err))) {
+        setUnsupported(true)
+      } else {
+        setError(parseBotErrorMessage(err))
+      }
+    } finally {
+      if (reqId === rosterReqRef.current) {
+        setLoading(false)
+        setReloading(false)
+      }
+    }
+  }, [loadDetail])
 
   useEffect(() => {
     void loadRoster('get')
@@ -1203,15 +1259,118 @@ export function BotsPanel({
     [detail]
   )
 
-  if (authError) return <NotAuthorized what="bots" />
-
   const errorEntries = Object.entries(roster?.errors ?? {})
-  const showEmptyNoBots = roster && roster.bots.length === 0 && editorMode !== 'create'
+  const showEmptyNoBots = Boolean(roster && roster.bots.length === 0 && editorMode !== 'create')
+  const selectedBotSummary = useMemo(
+    () => (selectedId ? (roster?.bots.find((b) => b.id === selectedId) ?? null) : null),
+    [roster, selectedId]
+  )
+  const activeBot = (detail && detail.bot.id === selectedId ? detail.bot : null) ?? selectedBotSummary
   const detailBotId = detail && detail.bot.id === selectedId ? detail.bot.id : null
-  const isPaused = Boolean(detail?.paused || detail?.bot.paused || roster?.paused)
-  const isDeletingSelected = detailBotId !== null && deletingBotId === detailBotId
+  const isPaused = Boolean(
+    roster ? roster.paused || activeBot?.paused : detail?.paused || detail?.bot.paused
+  )
+  const isDeletingSelected = activeBot !== null && deletingBotId === activeBot.id
+  const isTogglingSelected = activeBot !== null && togglingBotId === activeBot.id
   const isRevokingSelected = detailBotId !== null && revokingBotId === detailBotId
   const activeRunKey = detailBotId !== null ? (runningByBot[detailBotId] ?? null) : null
+
+  const unreadByBot = useMemo(() => {
+    const map: Record<string, boolean> = {}
+    for (const [sid, flag] of Object.entries(unread)) {
+      if (!flag) continue
+      const parsed = parseBotSessionId(sid)
+      if (parsed) map[parsed.botId] = true
+    }
+    return map
+  }, [unread])
+
+  const activeThreadId = useMemo(() => {
+    if (!activeBot) return null
+    if (selectedThreadId) {
+      const parsed = parseBotSessionId(selectedThreadId)
+      if (parsed && parsed.botId === activeBot.id) return selectedThreadId
+    }
+    return botSessionId(activeBot.id, 'main')
+  }, [activeBot, selectedThreadId])
+
+  const botThreads = useMemo(() => {
+    if (!activeBot) return []
+    const base = botThreadsForBot(activeBot.id, sessions)
+    if (activeThreadId && !base.some((t) => t.sessionId === activeThreadId)) {
+      const parsed = parseBotSessionId(activeThreadId)
+      if (parsed && parsed.botId === activeBot.id) {
+        const { kind, label } = botThreadKindAndLabel(parsed.suffix)
+        return [
+          base[0],
+          {
+            sessionId: activeThreadId,
+            suffix: parsed.suffix,
+            kind,
+            label,
+            messageCount: 0
+          },
+          ...base.slice(1)
+        ]
+      }
+    }
+    return base
+  }, [activeBot, sessions, activeThreadId])
+
+  const activeThread = useMemo(
+    () => botThreads.find((t) => t.sessionId === activeThreadId) ?? botThreads[0] ?? null,
+    [botThreads, activeThreadId]
+  )
+
+  const activeThreadPopped = Boolean(activeThreadId && popped?.has(activeThreadId))
+  const visibleBotSessionId =
+    !authError &&
+    !unsupported &&
+    !error &&
+    !showEmptyNoBots &&
+    !editorMode &&
+    activeBot &&
+    detailTab === 'chat' &&
+    activeThreadId &&
+    !activeThreadPopped
+      ? activeThreadId
+      : null
+
+  useEffect(() => {
+    onVisibleSessionChange?.(visibleBotSessionId)
+  }, [onVisibleSessionChange, visibleBotSessionId])
+
+  useEffect(() => {
+    return () => onVisibleSessionChange?.(null)
+  }, [onVisibleSessionChange])
+
+  const chatDisabledReason = useMemo(() => {
+    if (!activeBot) return null
+    if (isDeletingSelected) return `Deleting ${activeBot.name}…`
+    if (isTogglingSelected) return activeBot.enabled ? `Disabling ${activeBot.name}…` : `Enabling ${activeBot.name}…`
+    if (isPaused) return 'Pause Everything is active — resume Prometheus to chat with this bot.'
+    if (!activeBot.enabled) return `${activeBot.name} is disabled — click Enable above to chat.`
+    return null
+  }, [activeBot, isDeletingSelected, isTogglingSelected, isPaused])
+
+  const embeddedBotContext = useMemo(() => {
+    if (!activeBot || !activeThreadId) return undefined
+    const modelLabel = botModelSummaryLabel(activeBot)
+    const memText = activeBot.can_read_main_memory ? 'Read-only main memory' : 'Isolated memory'
+    const costText = isLocalBot(activeBot) ? 'Local · Free' : `Daily cap ${fmtUsd(activeBot.limits.spend_daily_usd)}`
+    return {
+      botName: activeBot.name,
+      modelLabel,
+      profile: activeBot.profile,
+      subtitle: `${memText} · ${costText} · Runs with ${activeBot.name}'s Soul and workspace.`,
+      disabledReason: chatDisabledReason,
+      avatarText: activeBot.name.trim().slice(0, 1).toUpperCase() || 'B',
+      threadLabel: activeThread?.label ?? 'Main chat',
+      onOpenInChats: onOpenSession ? () => onOpenSession(activeThreadId) : undefined
+    }
+  }, [activeBot, activeThreadId, activeThread, chatDisabledReason, onOpenSession])
+
+  if (authError) return <NotAuthorized what="bots" />
 
   return (
     <div style={pageStyle}>
@@ -1379,7 +1538,7 @@ export function BotsPanel({
                     + Create a custom bot
                   </button>
                   <span style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)', alignSelf: 'center' }}>
-                    {roster.bots_dir || '~/.prometheus/bots'}
+                    {roster?.bots_dir || '~/.prometheus/bots'}
                   </span>
                 </div>
               </div>
@@ -1528,6 +1687,7 @@ export function BotsPanel({
                       key={bot.id}
                       bot={bot}
                       selected={editorMode !== 'create' && bot.id === selectedId}
+                      hasUnread={Boolean(unreadByBot[bot.id])}
                       onSelect={() => selectBot(bot.id)}
                     />
                   ))}
@@ -1539,13 +1699,27 @@ export function BotsPanel({
                   key={bot.id}
                   bot={bot}
                   selected={editorMode !== 'create' && bot.id === selectedId}
+                  hasUnread={Boolean(unreadByBot[bot.id])}
                   onSelect={() => selectBot(bot.id)}
                 />
               ))
             )}
           </aside>
 
-          <main style={detailColStyle}>
+          <main
+            style={
+              !editorMode && activeBot
+                ? {
+                    flex: 1,
+                    minWidth: 0,
+                    minHeight: 0,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    overflow: 'hidden'
+                  }
+                : detailColStyle
+            }
+          >
             {editorMode === 'create' ? (
               <BotEditorForm
                 key={`create:${createArchetype?.key ?? 'blank'}`}
@@ -1585,183 +1759,36 @@ export function BotsPanel({
                   }
                 }}
               />
-            ) : detailLoading && (!detail || detail.bot.id !== selectedId) ? (
-              <div style={{ color: 'var(--c-text-dim)', fontSize: 13 }}>Loading bot details…</div>
-            ) : detailError ? (
-              <div style={{ color: 'var(--c-err)', fontSize: 13 }}>{detailError}</div>
-            ) : !detail || detail.bot.id !== selectedId ? (
-              <div style={{ color: 'var(--c-text-dim)', fontSize: 13 }}>
-                Select a bot to inspect, run, or configure it.
-              </div>
+            ) : !activeBot ? (
+              detailLoading ? (
+                <div style={{ color: 'var(--c-text-dim)', fontSize: 13 }}>Loading bot details…</div>
+              ) : detailError ? (
+                <div style={{ color: 'var(--c-err)', fontSize: 13 }}>{detailError}</div>
+              ) : (
+                <div style={{ color: 'var(--c-text-dim)', fontSize: 13 }}>
+                  Select a bot to chat, run, or configure it.
+                </div>
+              )
             ) : (
               <>
-                {notice && (
-                  <div
-                    role="status"
-                    style={{
-                      padding: '8px 12px',
-                      borderRadius: 8,
-                      border: '1px solid var(--c-ok)',
-                      background: 'var(--c-ok-soft)',
-                      color: 'var(--c-ok-text)',
-                      fontSize: 12
-                    }}
-                  >
-                    {notice}
-                  </div>
-                )}
-
-                {actionError && (
-                  <div
-                    role="alert"
-                    style={{
-                      padding: '8px 12px',
-                      borderRadius: 8,
-                      border: '1px solid var(--c-err)',
-                      background: 'var(--c-err-soft)',
-                      color: 'var(--c-err-text)',
-                      fontSize: 12
-                    }}
-                  >
-                    {actionError}
-                  </div>
-                )}
-
-                {pendingEnable && pendingEnable.botId === detail.bot.id && (
-                  <div
-                    role="alert"
-                    data-testid="bot-enable-confirm"
-                    style={{
-                      padding: 12,
-                      borderRadius: 8,
-                      border: '1px solid var(--c-amber)',
-                      background: 'var(--c-amber-soft)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 8,
-                      fontSize: 12
-                    }}
-                  >
-                    <div style={{ fontWeight: 600, color: 'var(--c-amber)' }}>
-                      Confirm enabling {detail.bot.id}
-                    </div>
-                    <ul style={{ margin: 0, paddingLeft: 18 }}>
-                      {pendingEnable.challenge.reasons.map((r, idx) => (
-                        <li key={`${idx}-${r}`}>{r}</li>
-                      ))}
-                    </ul>
-                    <div style={{ display: 'flex', gap: 8 }}>
-                      <button
-                        type="button"
-                        disabled={togglingBotId === detail.bot.id}
-                        style={btnStyle(togglingBotId === detail.bot.id, 'warn')}
-                        onClick={() => void enableBot(detail.bot.id, pendingEnable)}
-                      >
-                        {togglingBotId === detail.bot.id ? 'Enabling…' : 'Confirm enable'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={togglingBotId === detail.bot.id}
-                        style={btnStyle(togglingBotId === detail.bot.id)}
-                        onClick={() => setPendingEnable(null)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {deleteOpenBotId === detail.bot.id && (
-                  <div
-                    role="alert"
-                    data-testid="bot-delete-confirm"
-                    style={{
-                      padding: 12,
-                      borderRadius: 8,
-                      border: '1px solid var(--c-err)',
-                      background: 'var(--c-err-soft)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 8,
-                      fontSize: 12
-                    }}
-                  >
-                    <div style={{ fontWeight: 600, color: 'var(--c-err)' }}>
-                      Delete bot {detail.bot.id}
-                    </div>
-                    <div style={{ color: 'var(--c-text)' }}>
-                      Deleting revokes strictly this bot&apos;s grants and cancels any active runs. Your
-                      bot&apos;s data folder is preserved unless you choose permanent purge.
-                    </div>
-                    {pendingPurge && pendingPurge.botId === detail.bot.id ? (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        <ul style={{ margin: 0, paddingLeft: 18, color: 'var(--c-err)' }}>
-                          {pendingPurge.challenge.reasons.map((r, idx) => (
-                            <li key={`${idx}-${r}`}>{r}</li>
-                          ))}
-                        </ul>
-                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                          <button
-                            type="button"
-                            disabled={isDeletingSelected}
-                            style={btnStyle(isDeletingSelected, 'danger')}
-                            onClick={() =>
-                              void deleteBot(detail.bot.id, { purge: true, confirmed: pendingPurge })
-                            }
-                          >
-                            {isDeletingSelected ? 'Purging…' : 'Confirm permanent purge'}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isDeletingSelected}
-                            style={btnStyle(isDeletingSelected)}
-                            onClick={() => setPendingPurge(null)}
-                          >
-                            Back
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                        <button
-                          type="button"
-                          disabled={isDeletingSelected}
-                          style={btnStyle(isDeletingSelected, 'danger')}
-                          onClick={() => void deleteBot(detail.bot.id, { purge: false })}
-                        >
-                          {isDeletingSelected ? 'Deleting…' : 'Delete manifest (keep data)'}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isDeletingSelected}
-                          style={btnStyle(isDeletingSelected, 'danger')}
-                          onClick={() => void deleteBot(detail.bot.id, { purge: true })}
-                        >
-                          Delete &amp; purge data…
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isDeletingSelected}
-                          style={btnStyle(isDeletingSelected)}
-                          onClick={() => {
-                            setDeleteOpenBotId(null)
-                            setPendingPurge(null)
-                          }}
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <section style={cardStyle}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 14, flexWrap: 'wrap' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+                <div
+                  data-testid="bot-detail-header"
+                  style={{
+                    flexShrink: 0,
+                    padding: '12px 18px',
+                    borderBottom: '1px solid var(--line)',
+                    background: 'var(--card-surface)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
                       <div
                         style={{
-                          width: 92,
-                          height: 92,
+                          width: 48,
+                          height: 48,
                           borderRadius: 'var(--r-3)',
                           border: '1px solid var(--line2)',
                           background: 'var(--paper)',
@@ -1772,81 +1799,114 @@ export function BotsPanel({
                         }}
                       >
                         <BotArmillaCanvas
-                          pigment={effectiveBotPigment(detail.bot)}
-                          geometry={effectiveBotGeometry(detail.bot)}
-                          size={82}
-                          interactive
-                          active={detail.bot.enabled && !isPaused}
-                          internetFacing={detail.bot.exposure === 'internet-facing'}
-                          ariaLabel={`${detail.bot.name} interactive mini-Armilla`}
+                          pigment={effectiveBotPigment(activeBot)}
+                          geometry={effectiveBotGeometry(activeBot)}
+                          size={44}
+                          active={activeBot.enabled && !isPaused}
+                          internetFacing={activeBot.exposure === 'internet-facing'}
+                          ariaLabel={`${activeBot.name} mini-Armilla`}
                         />
                       </div>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-                        <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>{detail.bot.name}</h3>
-                        <div style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)' }}>
-                          id: {detail.bot.id} · profile: {detail.bot.profile}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <h3 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>{activeBot.name}</h3>
+                          <Badge {...fmtExposureBadge(activeBot.exposure)} />
+                          {isLocalBot(activeBot) ? (
+                            <Badge label="Local · Free" tone="ok" />
+                          ) : (
+                            <Badge
+                              label={`${fmtUsd(activeBot.spent_today_usd)} / ${fmtUsd(activeBot.limits.spend_daily_usd)}`}
+                              tone={botBudgetTone(activeBot.spent_today_usd, activeBot.limits.spend_daily_usd)}
+                            />
+                          )}
+                          {activeBot.pending_approvals_count > 0 && (
+                            <Badge
+                              label={`Waiting for approval (${activeBot.pending_approvals_count})`}
+                              tone="warn"
+                            />
+                          )}
+                          {!activeBot.enabled && <Badge label="Disabled" tone="muted" />}
+                          {activeBot.paused && <Badge label="Paused" tone="warn" />}
                         </div>
-                        {(detail.bot.pending_approvals_count > 0 || detail.bot.approval_mode === 'ask') && (
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 2 }}>
-                            {detail.bot.pending_approvals_count > 0 && (
-                              <Badge
-                                label={`Waiting for approval (${detail.bot.pending_approvals_count})`}
-                                tone="warn"
-                              />
-                            )}
-                            {detail.bot.approval_mode === 'ask' && (
-                              <Badge
-                                label={fmtApprovalModeBadge(detail.bot.approval_mode).label}
-                                tone={fmtApprovalModeBadge(detail.bot.approval_mode).tone}
-                              />
-                            )}
-                          </div>
-                        )}
-                        {(() => {
-                          const userTags = parseBotVisualsFromTags(detail.bot.tags).userTags
-                          return (detail.bot.group || userTags.length > 0) && (
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 2 }}>
-                              {detail.bot.group && <Badge label={`Group: ${detail.bot.group}`} tone="muted" />}
-                              {userTags.map((t) => (
-                                <Badge key={t} label={`#${t}`} tone="muted" />
-                              ))}
-                            </div>
-                          )
-                        })()}
+                        <div style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)' }}>
+                          {activeBot.id} · {botModelSummaryLabel(activeBot)} · profile: {activeBot.profile}
+                        </div>
                       </div>
                     </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                      {onOpenSession && (
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <div
+                        role="tablist"
+                        aria-label="Bot workspace view"
+                        style={{
+                          display: 'inline-flex',
+                          padding: 2,
+                          borderRadius: 'var(--r-2)',
+                          border: '1px solid var(--line)',
+                          background: 'var(--paper)',
+                          gap: 2
+                        }}
+                      >
                         <button
                           type="button"
-                          disabled={isPaused || !detail.bot.enabled}
-                          style={btnStyle(isPaused || !detail.bot.enabled, 'primary')}
-                          title={
-                            isPaused
-                              ? 'Resume Prometheus before chatting with this bot'
-                              : !detail.bot.enabled
-                                ? 'Enable this bot to open its chat'
-                                : `Open ${botSessionId(detail.bot.id)} in Chat`
-                          }
-                          onClick={() => onOpenSession(botSessionId(detail.bot.id))}
+                          role="tab"
+                          aria-selected={detailTab === 'chat'}
+                          data-testid="bot-tab-chat"
+                          onClick={() => setDetailTab('chat')}
+                          style={{
+                            fontSize: 12,
+                            fontWeight: detailTab === 'chat' ? 600 : 500,
+                            padding: '5px 12px',
+                            borderRadius: 'calc(var(--r-2) - 2px)',
+                            border: 'none',
+                            background: detailTab === 'chat' ? 'var(--btn-pri-bg)' : 'transparent',
+                            color: detailTab === 'chat' ? 'var(--on-sang)' : 'var(--c-text-dim)',
+                            cursor: 'pointer',
+                            font: 'inherit'
+                          }}
                         >
-                          Open bot chat
+                          Chat
                         </button>
-                      )}
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={detailTab === 'config'}
+                          data-testid="bot-tab-config"
+                          onClick={() => setDetailTab('config')}
+                          style={{
+                            fontSize: 12,
+                            fontWeight: detailTab === 'config' ? 600 : 500,
+                            padding: '5px 12px',
+                            borderRadius: 'calc(var(--r-2) - 2px)',
+                            border: 'none',
+                            background: detailTab === 'config' ? 'var(--node)' : 'transparent',
+                            color: detailTab === 'config' ? 'var(--c-text)' : 'var(--c-text-dim)',
+                            cursor: 'pointer',
+                            font: 'inherit'
+                          }}
+                        >
+                          Config &amp; Overview
+                        </button>
+                      </div>
+
                       <button
                         type="button"
-                        style={btnStyle(false)}
+                        disabled={!detail || detail.bot.id !== activeBot.id}
+                        style={btnStyle(!detail || detail.bot.id !== activeBot.id)}
                         onClick={() => {
                           setPendingSkillAttach(null)
                           setActionError(null)
-                          setTeachOpenBotId((cur) => (cur === detail.bot.id ? null : detail.bot.id))
+                          const opening = teachOpenBotId !== activeBot.id
+                          if (opening) setDetailTab('config')
+                          setTeachOpenBotId(opening ? activeBot.id : null)
                         }}
                       >
-                        {teachOpenBotId === detail.bot.id ? 'Close teach' : 'Teach this bot'}
+                        {teachOpenBotId === activeBot.id ? 'Close teach' : 'Teach'}
                       </button>
                       <button
                         type="button"
-                        style={btnStyle(false)}
+                        disabled={!detail || detail.bot.id !== activeBot.id}
+                        style={btnStyle(!detail || detail.bot.id !== activeBot.id)}
                         onClick={() => {
                           clearBotTransientState()
                           setNotice(null)
@@ -1855,23 +1915,23 @@ export function BotsPanel({
                       >
                         Edit
                       </button>
-                      {detail.bot.enabled ? (
+                      {activeBot.enabled ? (
                         <button
                           type="button"
-                          disabled={togglingBotId === detail.bot.id}
-                          style={btnStyle(togglingBotId === detail.bot.id)}
-                          onClick={() => void disableBot(detail.bot.id)}
+                          disabled={togglingBotId === activeBot.id}
+                          style={btnStyle(togglingBotId === activeBot.id)}
+                          onClick={() => void disableBot(activeBot.id)}
                         >
-                          {togglingBotId === detail.bot.id ? 'Disabling…' : 'Disable'}
+                          {togglingBotId === activeBot.id ? 'Disabling…' : 'Disable'}
                         </button>
                       ) : (
                         <button
                           type="button"
-                          disabled={togglingBotId === detail.bot.id}
-                          style={btnStyle(togglingBotId === detail.bot.id, 'warn')}
-                          onClick={() => void enableBot(detail.bot.id)}
+                          disabled={togglingBotId === activeBot.id}
+                          style={btnStyle(togglingBotId === activeBot.id, 'warn')}
+                          onClick={() => void enableBot(activeBot.id)}
                         >
-                          {togglingBotId === detail.bot.id ? 'Checking…' : 'Enable'}
+                          {togglingBotId === activeBot.id ? 'Checking…' : 'Enable'}
                         </button>
                       )}
                       <button
@@ -1880,13 +1940,418 @@ export function BotsPanel({
                         style={btnStyle(isDeletingSelected, 'danger')}
                         onClick={() => {
                           setPendingPurge(null)
-                          setDeleteOpenBotId(detail.bot.id)
+                          setDeleteOpenBotId(activeBot.id)
                         }}
                       >
                         Delete
                       </button>
                     </div>
                   </div>
+
+                  {detailTab === 'chat' && botThreads.length > 1 && (
+                    <div
+                      data-testid="bot-threads-bar"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        flexWrap: 'wrap',
+                        paddingTop: 6,
+                        borderTop: '1px solid var(--line2)'
+                      }}
+                    >
+                      <span style={{ ...sectionTitleStyle, marginRight: 2 }}>Threads</span>
+                      {botThreads.map((t) => {
+                        const isCur = t.sessionId === activeThreadId
+                        const hasThreadUnread = Boolean(unread[t.sessionId]) && !isCur
+                        return (
+                          <button
+                            key={t.sessionId}
+                            type="button"
+                            style={{
+                              ...chipBtnStyle(isCur),
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 5
+                            }}
+                            onClick={() => setSelectedThreadId(t.sessionId)}
+                            title={t.sessionId}
+                          >
+                            <span>{t.label}</span>
+                            {t.messageCount > 0 && (
+                              <span
+                                style={{
+                                  color: 'var(--c-text-faint)',
+                                  fontFamily: 'var(--font-mono)',
+                                  fontSize: 10
+                                }}
+                              >
+                                {t.messageCount}
+                              </span>
+                            )}
+                            {hasThreadUnread && (
+                              <span
+                                aria-label="Unread thread"
+                                style={{
+                                  width: 6,
+                                  height: 6,
+                                  borderRadius: '50%',
+                                  background: 'var(--sang)'
+                                }}
+                              />
+                            )}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {(notice ||
+                  actionError ||
+                  (pendingEnable && pendingEnable.botId === activeBot.id) ||
+                  deleteOpenBotId === activeBot.id) && (
+                  <div
+                    style={{
+                      flexShrink: 0,
+                      padding: '10px 18px 0',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 10
+                    }}
+                  >
+                    {notice && (
+                      <div
+                        role="status"
+                        style={{
+                          padding: '8px 12px',
+                          borderRadius: 8,
+                          border: '1px solid var(--c-ok)',
+                          background: 'var(--c-ok-soft)',
+                          color: 'var(--c-ok-text)',
+                          fontSize: 12
+                        }}
+                      >
+                        {notice}
+                      </div>
+                    )}
+
+                    {actionError && (
+                      <div
+                        role="alert"
+                        style={{
+                          padding: '8px 12px',
+                          borderRadius: 8,
+                          border: '1px solid var(--c-err)',
+                          background: 'var(--c-err-soft)',
+                          color: 'var(--c-err-text)',
+                          fontSize: 12
+                        }}
+                      >
+                        {actionError}
+                      </div>
+                    )}
+
+                    {pendingEnable && pendingEnable.botId === activeBot.id && (
+                      <div
+                        role="alert"
+                        data-testid="bot-enable-confirm"
+                        style={{
+                          padding: 12,
+                          borderRadius: 8,
+                          border: '1px solid var(--c-amber)',
+                          background: 'var(--c-amber-soft)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                          fontSize: 12
+                        }}
+                      >
+                        <div style={{ fontWeight: 600, color: 'var(--c-amber)' }}>
+                          Confirm enabling {activeBot.id}
+                        </div>
+                        <ul style={{ margin: 0, paddingLeft: 18 }}>
+                          {pendingEnable.challenge.reasons.map((r, idx) => (
+                            <li key={`${idx}-${r}`}>{r}</li>
+                          ))}
+                        </ul>
+                        <div style={{ display: 'flex', gap: 8 }}>
+                          <button
+                            type="button"
+                            disabled={togglingBotId === activeBot.id}
+                            style={btnStyle(togglingBotId === activeBot.id, 'warn')}
+                            onClick={() => void enableBot(activeBot.id, pendingEnable)}
+                          >
+                            {togglingBotId === activeBot.id ? 'Enabling…' : 'Confirm enable'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={togglingBotId === activeBot.id}
+                            style={btnStyle(togglingBotId === activeBot.id)}
+                            onClick={() => setPendingEnable(null)}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {deleteOpenBotId === activeBot.id && (
+                      <div
+                        role="alert"
+                        data-testid="bot-delete-confirm"
+                        style={{
+                          padding: 12,
+                          borderRadius: 8,
+                          border: '1px solid var(--c-err)',
+                          background: 'var(--c-err-soft)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                          fontSize: 12
+                        }}
+                      >
+                        <div style={{ fontWeight: 600, color: 'var(--c-err)' }}>
+                          Delete bot {activeBot.id}
+                        </div>
+                        <div style={{ color: 'var(--c-text)' }}>
+                          Deleting revokes strictly this bot&apos;s grants and cancels any active runs. Your
+                          bot&apos;s data folder is preserved unless you choose permanent purge.
+                        </div>
+                        {pendingPurge && pendingPurge.botId === activeBot.id ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                            <ul style={{ margin: 0, paddingLeft: 18, color: 'var(--c-err)' }}>
+                              {pendingPurge.challenge.reasons.map((r, idx) => (
+                                <li key={`${idx}-${r}`}>{r}</li>
+                              ))}
+                            </ul>
+                            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                disabled={isDeletingSelected}
+                                style={btnStyle(isDeletingSelected, 'danger')}
+                                onClick={() =>
+                                  void deleteBot(activeBot.id, { purge: true, confirmed: pendingPurge })
+                                }
+                              >
+                                {isDeletingSelected ? 'Purging…' : 'Confirm permanent purge'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isDeletingSelected}
+                                style={btnStyle(isDeletingSelected)}
+                                onClick={() => setPendingPurge(null)}
+                              >
+                                Back
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              disabled={isDeletingSelected}
+                              style={btnStyle(isDeletingSelected, 'danger')}
+                              onClick={() => void deleteBot(activeBot.id, { purge: false })}
+                            >
+                              {isDeletingSelected ? 'Deleting…' : 'Delete manifest (keep data)'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isDeletingSelected}
+                              style={btnStyle(isDeletingSelected, 'danger')}
+                              onClick={() => void deleteBot(activeBot.id, { purge: true })}
+                            >
+                              Delete &amp; purge data…
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isDeletingSelected}
+                              style={btnStyle(isDeletingSelected)}
+                              onClick={() => {
+                                setDeleteOpenBotId(null)
+                                setPendingPurge(null)
+                              }}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {detailTab === 'chat' && activeThreadId ? (
+                  <div
+                    data-testid="bot-embedded-chat"
+                    style={{
+                      flex: 1,
+                      minHeight: 0,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      overflow: 'hidden'
+                    }}
+                  >
+                    {activeThreadPopped ? (
+                      <div className="popped-placeholder" role="status">
+                        <div className="popped-placeholder-body">
+                          <Icon name="popout" size={18} />
+                          <p className="popped-placeholder-title">This bot conversation is open in its own window.</p>
+                          <p className="popped-placeholder-note">
+                            One place at a time: it moves back here when that window closes.
+                          </p>
+                          <div className="popped-placeholder-actions">
+                            {onFocusPopped && (
+                              <button
+                                type="button"
+                                className="popped-placeholder-btn is-primary"
+                                onClick={() => onFocusPopped(activeThreadId)}
+                              >
+                                Bring its window to the front
+                              </button>
+                            )}
+                            {onReturnPopped && (
+                              <button
+                                type="button"
+                                className="popped-placeholder-btn"
+                                onClick={() => onReturnPopped(activeThreadId)}
+                              >
+                                Return it here
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <ErrorBoundary
+                        key={activeThreadId}
+                        label={`${activeBot.name}'s conversation`}
+                        hint="Switch to another bot or open Config & Overview."
+                      >
+                        <ChatShell
+                          key={activeThreadId}
+                          sessionId={activeThreadId}
+                          embeddedBot={embeddedBotContext}
+                          sessionTitle={`${activeBot.name} — ${activeThread?.label ?? 'Main chat'}`}
+                          daemonLastSeen={daemonLastSeen}
+                          voiceNotice={voiceNotice}
+                          dictateState={dictateState}
+                          onDictateToggle={onDictateToggle}
+                          dictated={dictated}
+                          onDictationConsumed={onDictationConsumed}
+                        />
+                      </ErrorBoundary>
+                    )}
+                  </div>
+                ) : (
+                  <div
+                    data-testid="bot-config-overview"
+                    style={{
+                      flex: 1,
+                      minHeight: 0,
+                      overflowY: 'auto',
+                      padding: '16px 22px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 16
+                    }}
+                  >
+                    {detailLoading && (!detail || detail.bot.id !== selectedId) ? (
+                      <div style={{ color: 'var(--c-text-dim)', fontSize: 13 }}>Loading bot details…</div>
+                    ) : detailError ? (
+                      <div style={{ color: 'var(--c-err)', fontSize: 13 }}>{detailError}</div>
+                    ) : !detail || detail.bot.id !== selectedId ? (
+                      <div style={{ color: 'var(--c-text-dim)', fontSize: 13 }}>Loading bot details…</div>
+                    ) : (
+                      <>
+                        <section style={cardStyle}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 14, flexWrap: 'wrap' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+                              <div
+                                style={{
+                                  width: 92,
+                                  height: 92,
+                                  borderRadius: 'var(--r-3)',
+                                  border: '1px solid var(--line2)',
+                                  background: 'var(--paper)',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  flexShrink: 0
+                                }}
+                              >
+                                <BotArmillaCanvas
+                                  pigment={effectiveBotPigment(detail.bot)}
+                                  geometry={effectiveBotGeometry(detail.bot)}
+                                  size={82}
+                                  interactive
+                                  active={detail.bot.enabled && !isPaused}
+                                  internetFacing={detail.bot.exposure === 'internet-facing'}
+                                  ariaLabel={`${detail.bot.name} interactive mini-Armilla`}
+                                />
+                              </div>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+                                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>{detail.bot.name}</h3>
+                                <div style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)' }}>
+                                  id: {detail.bot.id} · profile: {detail.bot.profile}
+                                </div>
+                                {(detail.bot.pending_approvals_count > 0 || detail.bot.approval_mode === 'ask') && (
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 2 }}>
+                                    {detail.bot.pending_approvals_count > 0 && (
+                                      <Badge
+                                        label={`Waiting for approval (${detail.bot.pending_approvals_count})`}
+                                        tone="warn"
+                                      />
+                                    )}
+                                    {detail.bot.approval_mode === 'ask' && (
+                                      <Badge
+                                        label={fmtApprovalModeBadge(detail.bot.approval_mode).label}
+                                        tone={fmtApprovalModeBadge(detail.bot.approval_mode).tone}
+                                      />
+                                    )}
+                                  </div>
+                                )}
+                                {(() => {
+                                  const userTags = parseBotVisualsFromTags(detail.bot.tags).userTags
+                                  return (detail.bot.group || userTags.length > 0) && (
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 2 }}>
+                                      {detail.bot.group && <Badge label={`Group: ${detail.bot.group}`} tone="muted" />}
+                                      {userTags.map((t) => (
+                                        <Badge key={t} label={`#${t}`} tone="muted" />
+                                      ))}
+                                    </div>
+                                  )
+                                })()}
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                              <button
+                                type="button"
+                                style={btnStyle(false, 'primary')}
+                                onClick={() => setDetailTab('chat')}
+                              >
+                                Chat with bot
+                              </button>
+                              {onOpenSession && (
+                                <button
+                                  type="button"
+                                  disabled={isPaused || !detail.bot.enabled}
+                                  style={btnStyle(isPaused || !detail.bot.enabled)}
+                                  title={
+                                    isPaused
+                                      ? 'Resume Prometheus before chatting with this bot'
+                                      : !detail.bot.enabled
+                                        ? 'Enable this bot to open its chat'
+                                        : `Open ${botSessionId(detail.bot.id)} in Chats view`
+                                  }
+                                  onClick={() => onOpenSession(botSessionId(detail.bot.id))}
+                                >
+                                  Open in Chats
+                                </button>
+                              )}
+                            </div>
+                          </div>
 
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                     <Badge {...fmtDeploymentBadge(detail.bot.deployment)} />
@@ -2496,13 +2961,21 @@ export function BotsPanel({
                           status: {runResult.status} · {fmtUsdPrecise(runResult.cost_usd)} ·{' '}
                           {runResult.input_tokens} in / {runResult.output_tokens} out
                         </span>
-                        {onOpenSession && runResult.session_id && (
+                        {runResult.session_id && (
                           <button
                             type="button"
                             style={btnStyle(false)}
-                            onClick={() => onOpenSession(runResult.session_id)}
+                            onClick={() => {
+                              const parsed = parseBotSessionId(runResult.session_id)
+                              if (parsed && parsed.botId === detail.bot.id) {
+                                setSelectedThreadId(runResult.session_id)
+                                setDetailTab('chat')
+                              } else {
+                                onOpenSession?.(runResult.session_id)
+                              }
+                            }}
                           >
-                            Open session in Chat
+                            Open in bot chat
                           </button>
                         )}
                       </div>
@@ -2828,6 +3301,10 @@ export function BotsPanel({
                       ))}
                     </div>
                   </section>
+                )}
+                      </>
+                    )}
+                  </div>
                 )}
               </>
             )}

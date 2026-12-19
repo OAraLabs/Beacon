@@ -134,6 +134,127 @@ export function botSessionId(botId: string, suffix = 'main'): string {
   return `bot:${cleanId}:${cleanSuffix}`
 }
 
+export type BotThreadKind = 'main' | 'routine' | 'trigger' | 'handoff' | 'other'
+
+export interface BotThreadOption {
+  sessionId: string
+  suffix: string
+  kind: BotThreadKind
+  label: string
+  messageCount: number
+  lastActive?: number
+  updatedAt?: string
+}
+
+/** Parse a daemon bot session id (`bot:<bot_id>:<suffix>`) strictly without matching prefix-colliding bot ids. */
+export function parseBotSessionId(sessionId: string): { botId: string; suffix: string } | null {
+  if (typeof sessionId !== 'string' || !sessionId.startsWith('bot:')) return null
+  const rest = sessionId.slice(4)
+  const sep = rest.indexOf(':')
+  if (sep <= 0 || sep >= rest.length - 1) return null
+  const botId = rest.slice(0, sep).toLowerCase()
+  const suffix = rest.slice(sep + 1)
+  if (!BOT_ID_RE.test(botId) || !suffix.trim()) return null
+  return { botId, suffix }
+}
+
+/** Classify a bot session suffix into a user-friendly thread label for the Bots chat switcher. */
+export function botThreadKindAndLabel(suffix: string): { kind: BotThreadKind; label: string } {
+  const clean = suffix.trim()
+  if (!clean || clean === 'main') return { kind: 'main', label: 'Main chat' }
+  if (clean.startsWith('routine-') || clean.startsWith('routine:')) {
+    const id = clean.slice('routine-'.length).trim()
+    return { kind: 'routine', label: id ? `Routine · ${id}` : 'Routine' }
+  }
+  if (clean.startsWith('trigger-') || clean.startsWith('trigger:')) {
+    const id = clean.slice('trigger-'.length).trim()
+    return { kind: 'trigger', label: id ? `Trigger · ${id}` : 'Trigger' }
+  }
+  if (clean.startsWith('handoff-') || clean.startsWith('handoff:')) {
+    const id = clean.slice('handoff-'.length).trim()
+    return { kind: 'handoff', label: id ? `Handoff · ${id}` : 'Handoff' }
+  }
+  return { kind: 'other', label: clean }
+}
+
+function threadTimestampMs(t: { lastActive?: number; updatedAt?: string }): number {
+  if (typeof t.lastActive === 'number' && Number.isFinite(t.lastActive) && t.lastActive > 0) {
+    return t.lastActive
+  }
+  if (typeof t.updatedAt === 'string' && t.updatedAt) {
+    const parsed = Date.parse(t.updatedAt)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return Number.NaN
+}
+
+/** Build the ordered thread switcher list for a bot: always `Main chat` first, followed by any routine/trigger/handoff threads sorted by recency. */
+export function botThreadsForBot(
+  botId: string,
+  sessions: readonly { id: string; messageCount?: number; lastActive?: number; updatedAt?: string }[]
+): BotThreadOption[] {
+  const cleanId = botId.trim().toLowerCase()
+  if (!BOT_ID_RE.test(cleanId)) return []
+  const mainId = botSessionId(cleanId, 'main')
+  let mainEntry: BotThreadOption = {
+    sessionId: mainId,
+    suffix: 'main',
+    kind: 'main',
+    label: 'Main chat',
+    messageCount: 0
+  }
+  const others: BotThreadOption[] = []
+  const seen = new Set<string>([mainId])
+
+  for (const s of sessions) {
+    if (!s || typeof s.id !== 'string') continue
+    const parsed = parseBotSessionId(s.id)
+    if (!parsed || parsed.botId !== cleanId) continue
+    const msgCount = typeof s.messageCount === 'number' && Number.isFinite(s.messageCount) && s.messageCount > 0 ? s.messageCount : 0
+    if (s.id === mainId || parsed.suffix === 'main') {
+      mainEntry = {
+        ...mainEntry,
+        messageCount: msgCount,
+        lastActive: s.lastActive,
+        updatedAt: s.updatedAt
+      }
+      continue
+    }
+    if (seen.has(s.id)) continue
+    seen.add(s.id)
+    const { kind, label } = botThreadKindAndLabel(parsed.suffix)
+    others.push({
+      sessionId: s.id,
+      suffix: parsed.suffix,
+      kind,
+      label,
+      messageCount: msgCount,
+      lastActive: s.lastActive,
+      updatedAt: s.updatedAt
+    })
+  }
+
+  others.sort((a, b) => {
+    const ta = threadTimestampMs(a)
+    const tb = threadTimestampMs(b)
+    if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return tb - ta
+    if (Number.isFinite(ta) !== Number.isFinite(tb)) return Number.isFinite(tb) ? 1 : -1
+    return a.sessionId.localeCompare(b.sessionId)
+  })
+
+  return [mainEntry, ...others]
+}
+
+/** Short human summary of a bot's configured model/backend for chat headers and composer readouts. */
+export function botModelSummaryLabel(bot: Pick<BotSummaryDTO, 'model'>): string {
+  const backend = (bot.model.backend || '').trim()
+  const model = (bot.model.model || '').trim()
+  if (backend && model) return `${backend} · ${model}`
+  if (model) return model
+  if (backend) return backend
+  return 'local'
+}
+
 /** True for POST /api/bots/{id}/run (which executes a live bot turn and may take minutes). */
 export function isBotRunPath(path: string): boolean {
   return /^\/api\/bots\/[^/?#]+\/run$/.test(path)
