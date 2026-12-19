@@ -84,6 +84,58 @@ export function botBrowserSignInPath(botId: string): string {
   return `/api/bots/${normBotId(botId)}/browser-session/sign-in`
 }
 
+function encodeBotRelPath(relPath: string): string {
+  const clean = relPath.trim()
+  if (!clean) return ''
+  // Reject traversal segments, leading slash, backslashes, or NUL by leaving ".." literal so
+  // isAllowedDaemonPath always blocks them at the IPC boundary.
+  if (clean.startsWith('/') || clean.includes('\\') || clean.includes('\0')) {
+    return encodeURIComponent(clean).includes('..') ? encodeURIComponent(clean) : `../${encodeURIComponent(clean)}`
+  }
+  const segments = clean.split('/').filter((s) => s.length > 0)
+  if (segments.some((s) => s === '.' || s === '..')) {
+    return encodeURIComponent(clean).includes('..') ? encodeURIComponent(clean) : `../${encodeURIComponent(clean)}`
+  }
+  // Legitimate filenames containing ".." (e.g. v1..v2.diff) are percent-encoded so they pass
+  // isAllowedDaemonPath's `!path.includes('..')` guard while FastAPI decodes the real filename.
+  return encodeURIComponent(clean).replace(/\.\./g, '%2E%2E')
+}
+
+export function botFilesPath(botId: string, relPath = ''): string {
+  const base = `/api/bots/${normBotId(botId)}/files`
+  const encoded = encodeBotRelPath(relPath)
+  return encoded ? `${base}?path=${encoded}` : base
+}
+
+export function botFileReadPath(botId: string, relPath: string): string {
+  return `/api/bots/${normBotId(botId)}/files/read?path=${encodeBotRelPath(relPath)}`
+}
+
+export const MAX_BOT_WATCH_FOLDERS = 16
+export const DEFAULT_WATCH_COOLDOWN_SECONDS = 60
+export const MIN_WATCH_COOLDOWN_SECONDS = 10
+export const MAX_WATCH_COOLDOWN_SECONDS = 86400
+export const DEFAULT_ROUTINE_MISSED_WINDOW_HOURS = 6
+export const MAX_ROUTINE_MISSED_WINDOW_HOURS = 72
+
+export function isValidWatchFolderGlob(glob: string): boolean {
+  const clean = glob.trim()
+  if (!clean || clean.length > 128) return false
+  if (clean.includes('/') || clean.includes('\\') || clean.includes('..')) return false
+  for (let i = 0; i < clean.length; i++) {
+    const code = clean.charCodeAt(i)
+    if (code < 32 || code === 127) return false
+  }
+  return true
+}
+
+export function fmtFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  if (bytes < 1024) return `${Math.round(bytes)} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
 export const MAX_BOT_BROWSER_DOMAINS = 32
 const DNS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 const NUMERIC_OR_HEX_LABEL_RE = /^(?:\d+|0x[0-9a-f]+)$/i
@@ -177,11 +229,78 @@ export interface BotExtraCriticalDTO {
   paths: string[]
 }
 
+export type BotRoutineMissedPolicy = 'skip' | 'run_once'
+
 export interface BotRoutineDTO {
   id: string
   schedule: string
   enabled: boolean
   prompt?: string
+  missed_policy?: BotRoutineMissedPolicy
+  missed_window_hours?: number
+}
+
+export interface BotWatchFolderDTO {
+  id: string
+  path: string
+  glob: string
+  enabled: boolean
+  cooldown_seconds: number
+  prompt?: string
+}
+
+export interface BotLocalQueueDTO {
+  interactive_active: number
+  background_active: number
+  background_waiting: number
+  max_concurrent_bg: number
+}
+
+export interface BotRunsSummaryDTO {
+  window_hours: number
+  total: number
+  completed: number
+  failed: number
+  timed_out: number
+  budget_exceeded: number
+  cancelled: number
+  paused: number
+  catch_up: number
+  cost_usd: number
+}
+
+export interface BotRunHistoryEntryDTO {
+  bot_id: string
+  routine_id: string | null
+  status: string
+  started_at: number
+  finished_at: number
+  run_id?: string
+  cost_usd?: number
+  error?: string
+  catch_up?: boolean
+}
+
+export interface BotWorkspaceFileEntryDTO {
+  name: string
+  type: 'dir' | 'file'
+  size: number
+  mtime: number
+}
+
+export interface BotWorkspaceFilesDTO {
+  workspace: string
+  path: string
+  entries: BotWorkspaceFileEntryDTO[]
+  truncated: boolean
+}
+
+export interface BotWorkspaceFileReadDTO {
+  path: string
+  size: number
+  truncated: boolean
+  binary: boolean
+  content: string
 }
 
 export interface BotBrowserDTO {
@@ -228,6 +347,7 @@ export interface BotSummaryDTO {
   browser: BotBrowserDTO
   extra_critical: BotExtraCriticalDTO
   routines: BotRoutineDTO[]
+  watch_folders: BotWatchFolderDTO[]
   soul?: string
   soul_text?: string
 }
@@ -264,12 +384,15 @@ export interface BotsRosterDTO {
   errors: Record<string, string>
   paused: boolean
   bots_dir: string
+  local_queue?: BotLocalQueueDTO
+  runs_summary?: BotRunsSummaryDTO
 }
 
 export interface BotDetailDTO {
   bot: BotSummaryDTO
   grants: BotGrantDTO[]
   recent_spend: BotSpendEntryDTO[]
+  recent_runs: BotRunHistoryEntryDTO[]
   paused: boolean
 }
 
@@ -360,13 +483,39 @@ export function parseBotSummary(raw: unknown): BotSummaryDTO | null {
   const rawRoutines = Array.isArray(raw.routines) ? raw.routines : []
   const routines: BotRoutineDTO[] = rawRoutines
     .filter(isRecord)
-    .map((r) => ({
-      id: str(r.id),
-      schedule: str(r.schedule),
-      enabled: bool(r.enabled, true),
-      ...(typeof r.prompt === 'string' ? { prompt: r.prompt } : {})
-    }))
+    .map((r) => {
+      const mp: BotRoutineMissedPolicy = r.missed_policy === 'run_once' ? 'run_once' : 'skip'
+      const rawWin = num(r.missed_window_hours, DEFAULT_ROUTINE_MISSED_WINDOW_HOURS)
+      const win = Math.max(1, Math.min(MAX_ROUTINE_MISSED_WINDOW_HOURS, Math.round(rawWin)))
+      return {
+        id: str(r.id),
+        schedule: str(r.schedule),
+        enabled: bool(r.enabled, true),
+        ...(typeof r.prompt === 'string' ? { prompt: r.prompt } : {}),
+        missed_policy: mp,
+        missed_window_hours: win
+      }
+    })
     .filter((r) => r.id.length > 0)
+
+  const rawWatchFolders = Array.isArray(raw.watch_folders) ? raw.watch_folders : []
+  const watchFolders: BotWatchFolderDTO[] =
+    exposure !== 'internal'
+      ? []
+      : rawWatchFolders
+          .filter(isRecord)
+          .map((w) => ({
+            id: str(w.id).trim(),
+            path: str(w.path).trim(),
+            glob: str(w.glob, '*').trim() || '*',
+            enabled: bool(w.enabled, true),
+            cooldown_seconds: Math.max(
+              MIN_WATCH_COOLDOWN_SECONDS,
+              Math.min(MAX_WATCH_COOLDOWN_SECONDS, Math.round(num(w.cooldown_seconds, DEFAULT_WATCH_COOLDOWN_SECONDS)))
+            ),
+            ...(typeof w.prompt === 'string' ? { prompt: w.prompt } : {})
+          }))
+          .filter((w) => w.id.length > 0 && w.path.length > 0)
 
   const cap = Math.max(0, num(rawLimits.spend_daily_usd, 0))
   const spent = Math.max(0, num(raw.spent_today_usd, 0))
@@ -423,6 +572,7 @@ export function parseBotSummary(raw: unknown): BotSummaryDTO | null {
       paths: strList(rawExtra.paths)
     },
     routines,
+    watch_folders: watchFolders,
     ...(typeof raw.soul === 'string' ? { soul: raw.soul } : {}),
     ...(typeof raw.soul_text === 'string' ? { soul_text: raw.soul_text } : {})
   }
@@ -490,6 +640,64 @@ export function parseBotSpendEntry(raw: unknown): BotSpendEntryDTO | null {
   }
 }
 
+export function parseBotRunHistoryEntry(raw: unknown): BotRunHistoryEntryDTO | null {
+  if (!isRecord(raw)) return null
+  const botId = str(raw.bot_id).trim()
+  if (!botId) return null
+  return {
+    bot_id: botId,
+    routine_id: typeof raw.routine_id === 'string' && raw.routine_id.trim() ? raw.routine_id.trim() : null,
+    status: str(raw.status, 'unknown'),
+    started_at: num(raw.started_at, 0),
+    finished_at: num(raw.finished_at, num(raw.started_at, 0)),
+    ...(typeof raw.run_id === 'string' && raw.run_id ? { run_id: raw.run_id } : {}),
+    ...(typeof raw.cost_usd === 'number' && Number.isFinite(raw.cost_usd) ? { cost_usd: Math.max(0, raw.cost_usd) } : {}),
+    ...(typeof raw.error === 'string' && raw.error ? { error: raw.error } : {}),
+    ...(raw.catch_up === true ? { catch_up: true } : {})
+  }
+}
+
+export function parseBotWorkspaceFiles(raw: unknown): BotWorkspaceFilesDTO | null {
+  if (!isRecord(raw)) return null
+  const rawEntries = Array.isArray(raw.entries) ? raw.entries : []
+  const entries: BotWorkspaceFileEntryDTO[] = rawEntries
+    .filter(isRecord)
+    .map((e) => ({
+      name: str(e.name),
+      type: (e.type === 'dir' ? 'dir' : 'file') as 'dir' | 'file',
+      size: Math.max(0, Math.round(num(e.size, 0))),
+      mtime: num(e.mtime, 0)
+    }))
+    .filter(
+      (e) =>
+        e.name.length > 0 &&
+        e.name !== '.' &&
+        e.name !== '..' &&
+        !e.name.includes('/') &&
+        !e.name.includes('\\') &&
+        !e.name.includes('\0')
+    )
+  return {
+    workspace: str(raw.workspace),
+    path: str(raw.path),
+    entries,
+    truncated: bool(raw.truncated, false)
+  }
+}
+
+export function parseBotWorkspaceFileRead(raw: unknown): BotWorkspaceFileReadDTO | null {
+  if (!isRecord(raw)) return null
+  const path = str(raw.path).trim()
+  if (!path) return null
+  return {
+    path,
+    size: Math.max(0, Math.round(num(raw.size, 0))),
+    truncated: bool(raw.truncated, false),
+    binary: bool(raw.binary, false),
+    content: str(raw.content)
+  }
+}
+
 export function parseBotsRoster(raw: unknown): BotsRosterDTO {
   if (!isRecord(raw)) {
     return { bots: [], errors: {}, paused: false, bots_dir: '' }
@@ -503,11 +711,35 @@ export function parseBotsRoster(raw: unknown): BotsRosterDTO {
       if (typeof v === 'string') errors[k] = v
     }
   }
+  const localQueue: BotLocalQueueDTO | undefined = isRecord(raw.local_queue)
+    ? {
+        interactive_active: Math.max(0, Math.round(num(raw.local_queue.interactive_active, 0))),
+        background_active: Math.max(0, Math.round(num(raw.local_queue.background_active, 0))),
+        background_waiting: Math.max(0, Math.round(num(raw.local_queue.background_waiting, 0))),
+        max_concurrent_bg: Math.max(1, Math.round(num(raw.local_queue.max_concurrent_bg, 1)))
+      }
+    : undefined
+  const runsSummary: BotRunsSummaryDTO | undefined = isRecord(raw.runs_summary)
+    ? {
+        window_hours: Math.max(0, num(raw.runs_summary.window_hours, 24)),
+        total: Math.max(0, Math.round(num(raw.runs_summary.total, 0))),
+        completed: Math.max(0, Math.round(num(raw.runs_summary.completed, 0))),
+        failed: Math.max(0, Math.round(num(raw.runs_summary.failed, 0))),
+        timed_out: Math.max(0, Math.round(num(raw.runs_summary.timed_out, 0))),
+        budget_exceeded: Math.max(0, Math.round(num(raw.runs_summary.budget_exceeded, 0))),
+        cancelled: Math.max(0, Math.round(num(raw.runs_summary.cancelled, 0))),
+        paused: Math.max(0, Math.round(num(raw.runs_summary.paused, 0))),
+        catch_up: Math.max(0, Math.round(num(raw.runs_summary.catch_up, 0))),
+        cost_usd: Math.max(0, num(raw.runs_summary.cost_usd, 0))
+      }
+    : undefined
   return {
     bots,
     errors,
     paused: bool(raw.paused, false),
-    bots_dir: str(raw.bots_dir)
+    bots_dir: str(raw.bots_dir),
+    ...(localQueue ? { local_queue: localQueue } : {}),
+    ...(runsSummary ? { runs_summary: runsSummary } : {})
   }
 }
 
@@ -521,10 +753,14 @@ export function parseBotDetail(raw: unknown): BotDetailDTO | null {
   const recentSpend = Array.isArray(raw.recent_spend)
     ? raw.recent_spend.map(parseBotSpendEntry).filter((e): e is BotSpendEntryDTO => e !== null)
     : []
+  const recentRuns = Array.isArray(raw.recent_runs)
+    ? raw.recent_runs.map(parseBotRunHistoryEntry).filter((r): r is BotRunHistoryEntryDTO => r !== null)
+    : []
   return {
     bot,
     grants,
     recent_spend: recentSpend,
+    recent_runs: recentRuns,
     paused: bool(raw.paused, bot.paused)
   }
 }
@@ -973,6 +1209,17 @@ export interface BotFormRoutine {
   schedule: string
   prompt: string
   enabled: boolean
+  missedPolicy?: BotRoutineMissedPolicy
+  missedWindowHours?: string
+}
+
+export interface BotFormWatchFolder {
+  id: string
+  path: string
+  glob: string
+  prompt: string
+  enabled: boolean
+  cooldownSeconds: string
 }
 
 export interface BotFormDraft {
@@ -1004,6 +1251,7 @@ export interface BotFormDraft {
   extraCriticalCommandsText: string
   extraCriticalPathsText: string
   routines: BotFormRoutine[]
+  watchFolders: BotFormWatchFolder[]
 }
 
 export interface BotStarterArchetype {
@@ -1120,7 +1368,8 @@ export function emptyBotFormDraft(): BotFormDraft {
     extraCriticalToolsText: '',
     extraCriticalCommandsText: '',
     extraCriticalPathsText: '',
-    routines: []
+    routines: [],
+    watchFolders: []
   }
 }
 
@@ -1175,8 +1424,21 @@ export function botFormDraftFromSummary(bot: BotSummaryDTO): BotFormDraft {
       id: r.id,
       schedule: r.schedule,
       prompt: r.prompt ?? '',
-      enabled: r.enabled
-    }))
+      enabled: r.enabled,
+      missedPolicy: r.missed_policy ?? 'skip',
+      missedWindowHours: String(r.missed_window_hours ?? DEFAULT_ROUTINE_MISSED_WINDOW_HOURS)
+    })),
+    watchFolders:
+      exposure === 'internet-facing'
+        ? []
+        : bot.watch_folders.map((w) => ({
+            id: w.id,
+            path: w.path,
+            glob: w.glob || '*',
+            prompt: w.prompt ?? '',
+            enabled: w.enabled,
+            cooldownSeconds: String(w.cooldown_seconds || DEFAULT_WATCH_COOLDOWN_SECONDS)
+          }))
   }
 }
 
@@ -1278,6 +1540,39 @@ export function validateBotFormDraft(
     routineIds.add(rid)
     if (!r.schedule.trim()) return `Routine "${rid}" requires a cron schedule.`
     if (!r.prompt.trim()) return `Routine "${rid}" requires a prompt.`
+    if (r.missedPolicy === 'run_once') {
+      const win = Number((r.missedWindowHours ?? String(DEFAULT_ROUTINE_MISSED_WINDOW_HOURS)).trim())
+      if (!Number.isInteger(win) || win < 1 || win > MAX_ROUTINE_MISSED_WINDOW_HOURS) {
+        return `Routine "${rid}" wake catch-up window must be an integer between 1 and ${MAX_ROUTINE_MISSED_WINDOW_HOURS} hours.`
+      }
+    }
+  }
+  const watchFolders = draft.watchFolders ?? []
+  if (draft.exposure === 'internet-facing' && watchFolders.length > 0) {
+    return 'Internet-facing bots cannot use local folder triggers.'
+  }
+  if (watchFolders.length > MAX_BOT_WATCH_FOLDERS) {
+    return `A bot can watch at most ${MAX_BOT_WATCH_FOLDERS} local folders.`
+  }
+  const watchIds = new Set<string>()
+  for (const w of watchFolders) {
+    const wid = w.id.trim()
+    if (!wid || !isValidBotId(wid)) return `Folder trigger ID "${wid || '(empty)'}" must be a valid lowercase slug.`
+    if (watchIds.has(wid)) return `Duplicate folder trigger ID: ${wid}`
+    watchIds.add(wid)
+    const p = w.path.trim()
+    if (!p || (!p.startsWith('/') && !p.startsWith('~'))) {
+      return `Folder trigger "${wid}" path must be an absolute path (or start with ~).`
+    }
+    const g = w.glob.trim() || '*'
+    if (!isValidWatchFolderGlob(g)) {
+      return `Folder trigger "${wid}" glob must be a filename-only pattern (e.g. *.pdf).`
+    }
+    if (!w.prompt.trim()) return `Folder trigger "${wid}" requires a prompt.`
+    const cd = Number(w.cooldownSeconds.trim() || String(DEFAULT_WATCH_COOLDOWN_SECONDS))
+    if (!Number.isInteger(cd) || cd < MIN_WATCH_COOLDOWN_SECONDS || cd > MAX_WATCH_COOLDOWN_SECONDS) {
+      return `Folder trigger "${wid}" cooldown must be an integer between ${MIN_WATCH_COOLDOWN_SECONDS} and ${MAX_WATCH_COOLDOWN_SECONDS} seconds.`
+    }
   }
   return null
 }
@@ -1291,6 +1586,7 @@ export function buildBotPayload(
     initialMcpTools?: readonly string[]
     initialSkills?: readonly string[]
     initialBrowserEnabled?: boolean
+    initialWatchFoldersCount?: number
   }
 ): Record<string, unknown> {
   const memory: BotMemoryMode = draft.exposure === 'internet-facing' ? 'isolated' : draft.memory
@@ -1355,12 +1651,44 @@ export function buildBotPayload(
       commands: parseCsvList(draft.extraCriticalCommandsText),
       paths: parseCsvList(draft.extraCriticalPathsText)
     },
-    routines: draft.routines.map((r) => ({
-      id: r.id.trim(),
-      schedule: r.schedule.trim(),
-      prompt: r.prompt.trim(),
-      enabled: r.enabled
-    }))
+    routines: draft.routines.map((r) => {
+      const mp: BotRoutineMissedPolicy = r.missedPolicy === 'run_once' ? 'run_once' : 'skip'
+      const rawWin = Number((r.missedWindowHours ?? String(DEFAULT_ROUTINE_MISSED_WINDOW_HOURS)).trim())
+      const win =
+        Number.isInteger(rawWin) && rawWin >= 1 && rawWin <= MAX_ROUTINE_MISSED_WINDOW_HOURS
+          ? rawWin
+          : DEFAULT_ROUTINE_MISSED_WINDOW_HOURS
+      return {
+        id: r.id.trim(),
+        schedule: r.schedule.trim(),
+        prompt: r.prompt.trim(),
+        enabled: r.enabled,
+        ...(mp === 'run_once' ? { missed_policy: 'run_once', missed_window_hours: win } : {})
+      }
+    }),
+    ...((draft.exposure === 'internal' && (draft.watchFolders?.length ?? 0) > 0) ||
+    (mode === 'edit' && (opts?.initialWatchFoldersCount ?? 0) > 0)
+      ? {
+          watch_folders:
+            draft.exposure === 'internal'
+              ? (draft.watchFolders ?? []).map((w) => {
+                  const rawCd = Number(w.cooldownSeconds.trim() || String(DEFAULT_WATCH_COOLDOWN_SECONDS))
+                  const safeCd = Number.isFinite(rawCd) ? Math.round(rawCd) : DEFAULT_WATCH_COOLDOWN_SECONDS
+                  return {
+                    id: w.id.trim().toLowerCase(),
+                    path: w.path.trim(),
+                    glob: w.glob.trim() || '*',
+                    prompt: w.prompt.trim(),
+                    enabled: w.enabled,
+                    cooldown_seconds: Math.max(
+                      MIN_WATCH_COOLDOWN_SECONDS,
+                      Math.min(MAX_WATCH_COOLDOWN_SECONDS, safeCd)
+                    )
+                  }
+                })
+              : []
+        }
+      : {})
   }
   const normSkills = normalizeBotSkills(draft.skills)
   const hadInitialSkills = mode === 'edit' && (opts?.initialSkills?.length ?? 0) > 0
