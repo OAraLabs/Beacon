@@ -76,7 +76,7 @@ function assert(cond: boolean, label: string): void {
   if (!cond) failures++
 }
 
-const EXPECTED = 51
+const EXPECTED = 55
 process.on('exit', () => {
   if (checks !== EXPECTED) {
     console.error(`[bots-smoke] FAIL — ran ${checks} checks, expected ${EXPECTED}`)
