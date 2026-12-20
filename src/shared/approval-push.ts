@@ -151,14 +151,40 @@ function readCard(raw: unknown): { home: ReturnType<typeof coerceHome>; claim: E
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
   const c = raw as Record<string, unknown>
   if (c.built_by !== 'prometheus' || typeof c.extension !== 'string' || c.extension.length === 0) return undefined
+  const hasTargetsField = c.targets !== undefined
+  let invalidTargets = hasTargetsField && !Array.isArray(c.targets)
+  const parsedTargets: string[] = []
+  if (Array.isArray(c.targets)) {
+    const seenTargets = new Set<string>()
+    for (let i = 0; i < c.targets.length; i++) {
+      const t = c.targets[i]
+      if (typeof t !== 'string' || t.trim().length === 0) {
+        invalidTargets = true
+        break
+      }
+      const key = t.trim()
+      if (seenTargets.has(key)) {
+        invalidTargets = true
+        break
+      }
+      seenTargets.add(key)
+      parsedTargets.push(t)
+    }
+  }
+  const targets = !invalidTargets && parsedTargets.length > 0 ? parsedTargets : undefined
   const ep = typeof c.extension_preview === 'object' && c.extension_preview !== null && !Array.isArray(c.extension_preview)
     ? (c.extension_preview as Record<string, unknown>)
     : null
   const hasPreview = ep !== null
   const matchesCall = hasPreview ? c.preview_matches_call === true : null
   const label = ep && typeof ep.label === 'string' && ep.label ? ep.label : `From the ${c.extension} extension, not checked by Prometheus`
-  const home = matchesCall === true && ep ? coerceHome(ep.preview) : undefined
-  return { home, claim: { extension: c.extension, label, matchesCall } }
+  const coerced = matchesCall === true && ep && !invalidTargets ? coerceHome(ep.preview) : undefined
+  // Refuse the preview if targets are malformed or the call's target count disagrees with the preview devices.
+  const home =
+    coerced && (!hasTargetsField || coerced.devices.length === parsedTargets.length)
+      ? coerced
+      : undefined
+  return { home, claim: { extension: c.extension, label, matchesCall, ...(targets ? { targets } : {}) } }
 }
 
 /**

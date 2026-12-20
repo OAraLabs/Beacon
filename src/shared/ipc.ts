@@ -786,6 +786,8 @@ export interface ExtensionClaim {
   label: string
   /** Whether the extension's preview describes the targets the call names: true, false, or null when it sent no preview. */
   matchesCall: boolean | null
+  /** Target ids from the call itself, as Prometheus extracted them from the tool arguments. */
+  targets?: string[]
 }
 
 export interface ApprovalRequest {

@@ -1,16 +1,17 @@
 import { useSyncExternalStore } from 'react'
-import { EXTENSIONS_PATH, homeExtensionName } from '@shared/home-capability'
+import { EXTENSIONS_PATH, homeExtensionNames } from '@shared/home-capability'
 import type { ConnectionStatus } from '@shared/ipc'
 
 // ONE copy of "does the Prometheus Beacon is connected to advertise Home?" for the whole page (docs/HA-UI-DATA-CONTRACT.md §0), so
 // the Integrations row, the approval card and the rest all agree, and a view mounted later knows it at its first render. It holds
-// the NAME of the extension Home comes through, since every Home route is built from it (@shared/home-capability).
+// the NAME of every extension Home comes through, since every Home route is built from it (@shared/home-capability).
 //
 // False until the daemon has said yes, and false again at once when the connection moves to another Prometheus (its gateway
 // changes) or the answer cannot be read: Home never shows on a guess. Read from the daemon's status through the bridge, and read
 // again whenever the connection reports anything, at most once a second.
 
-let current: string | null = null
+const EMPTY: readonly string[] = []
+let current: readonly string[] = EMPTY
 let gateway: string | null | undefined
 let lastRead = 0
 let inflight = false
@@ -19,9 +20,18 @@ let limited = false
 let started = false
 const listeners = new Set<() => void>()
 
-function set(next: string | null): void {
-  if (next === current) return
-  current = next
+function sameList(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+function set(next: readonly string[] | null): void {
+  const normalized = !next || next.length === 0 ? EMPTY : next
+  if (sameList(normalized, current)) return
+  current = normalized
   for (const l of listeners) l()
 }
 
@@ -35,7 +45,7 @@ export function refreshHomeCapability(): void {
   void b.daemon
     .get(EXTENSIONS_PATH)
     .then(
-      (s) => asked === generation && set(homeExtensionName(s)),
+      (s) => asked === generation && set(homeExtensionNames(s)),
       () => asked === generation && set(null)
     )
     .finally(() => {
@@ -80,11 +90,17 @@ const subscribe = (cb: () => void): (() => void) => {
 /** True only while the connected Prometheus advertises Home. */
 export function useHomeCapability(): boolean {
   start()
-  return useSyncExternalStore(subscribe, () => current !== null)
+  return useSyncExternalStore(subscribe, () => current.length > 0)
 }
 
-/** The name of the extension the connected Prometheus offers Home through, or null while it offers none. */
+/** The name of the first qualifying Home extension, or null while none qualifies. */
 export function useHomeExtension(): string | null {
+  start()
+  return useSyncExternalStore(subscribe, () => current[0] ?? null)
+}
+
+/** Names of every qualifying Home extension the connected Prometheus advertises. */
+export function useHomeExtensions(): readonly string[] {
   start()
   return useSyncExternalStore(subscribe, () => current)
 }

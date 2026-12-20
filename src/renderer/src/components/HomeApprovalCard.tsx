@@ -55,7 +55,8 @@ export function HomeApprovalCard({
 }) {
   const [expanded, setExpanded] = useState(false)
   const view = homeCardView(approval, expanded)
-  const total = approval.home?.devices.length ?? 0
+  const total = view.deviceCount
+  const previewCount = approval.home?.devices.length ?? 0
   const canApprove = view.canApprove && !cannotApprove
   // Focus is on this card, so `A`/`D` answer it; the key hints are shown only then.
   const [keysLive, setKeysLive] = useState(false)
@@ -123,6 +124,11 @@ export function HomeApprovalCard({
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <strong style={{ fontSize: 13.5 }} data-testid="home-title">{view.title}</strong>
           <HomeTierBadge tier={view.tier} />
+          {view.deviceCount === 1 && previewCount === 1 ? (
+            <span style={{ fontSize: 11.5, color: 'var(--c-text-dim)' }} data-testid="home-device-count">
+              {view.deviceCountLabel}
+            </span>
+          ) : null}
           {view.tierReason ? <span style={{ fontSize: 11.5, color: 'var(--c-text-dim)' }}>{view.tierReason}</span> : null}
         </div>
         {/* The devices and tiers below are the Home extension's description of the call, which Prometheus checked names the
@@ -147,7 +153,7 @@ export function HomeApprovalCard({
           <button style={link} onClick={() => setExpanded(true)} aria-expanded={false} data-testid="home-more">
             {view.moreLabel}
           </button>
-        ) : expanded && total > COLLAPSE_AFTER ? (
+        ) : expanded && previewCount > COLLAPSE_AFTER ? (
           <button style={link} onClick={() => setExpanded(false)} aria-expanded={true} data-testid="home-more">
             Show fewer
           </button>
