@@ -62,7 +62,7 @@ import { ExecApprovalCard } from './ExecApprovalCard'
 import { HomeApprovalCard } from './HomeApprovalCard'
 import { HomeResultCard } from './HomeResultCard'
 import { HomeAnsweredCard } from './HomeAnsweredCard'
-import { useHomeExtension, refreshHomeCapability } from '../home-capability-store'
+import { useHomeExtensions, refreshHomeCapability } from '../home-capability-store'
 import { showHomeCard } from '@shared/home-capability'
 import { coerceResolved, droppedHomeApprovals, type Resolution } from '@shared/home-answered'
 import { cannotApproveLine, endedLine, notResolvedLine } from '@shared/approval-refusal'
@@ -259,8 +259,7 @@ export function MainView() {
   /** Home cards that were answered somewhere else (a chat app, another computer): shown as "Answered on …" with no buttons. */
   const [homeAnswered, setHomeAnswered] = useState<{ approval: ApprovalRequest; resolution: Resolution | null; answeredOn: string | null }[]>([])
   // Does the Prometheus Beacon is on advertise Home? The Home card shows only then; any other approval is the generic card.
-  const homeExt = useHomeExtension()
-  const homeCapable = homeExt !== null
+  const homeExts = useHomeExtensions()
   /** requestId → the line a request shows once Prometheus said it had nothing waiting to answer (a 200 with ok:false): the card is kept, with why, and Approve goes. */
   const [notWaiting, setNotWaiting] = useState<Record<string, string>>({})
   /** Cards whose request ended before the answer reached it (a 410), kept on screen until `until` so their line is read: the next poll
@@ -286,8 +285,8 @@ export function MainView() {
   const approvalsRef = useRef<ApprovalRequest[]>([])
   approvalsRef.current = approvals
   /** The capability as last rendered, for resolveApproval (a stable callback) to read. */
-  const homeExtRef = useRef<string | null>(null)
-  homeExtRef.current = homeExt
+  const homeExtsRef = useRef<readonly string[]>([])
+  homeExtsRef.current = homeExts
   /** For each pending request, its place in the stack and when it came to be there (appeared, or
    *  moved because one above it left or arrived). See APPROVAL_SETTLE_MS: only a card that itself
    *  just appeared or moved is protected, so a change elsewhere in the stack costs nothing. */
@@ -2011,7 +2010,7 @@ export function MainView() {
     const prev = priorApprovals.current
     priorApprovals.current = approvals
     if (!prev) return
-    const gone = droppedHomeApprovals(prev, approvals, answeredByMe.current, homeExtRef.current).filter((g) => !answeredShown.current.has(g.requestId))
+    const gone = droppedHomeApprovals(prev, approvals, answeredByMe.current, homeExtsRef.current).filter((g) => !answeredShown.current.has(g.requestId))
     if (gone.length === 0) return
     for (const g of gone) answeredShown.current.add(g.requestId)
     setHomeAnswered((cur) => [
@@ -2027,10 +2026,10 @@ export function MainView() {
       priorApprovals.current = null
     })
   }, [])
-  // A Home approval that arrives while Home is not advertised: ask again, in case the capability has just appeared.
+  // A Home approval that arrives for an extension not yet in the advertised Home list: ask again, in case it just appeared.
   useEffect(() => {
-    if (!homeCapable && approvals.some((a) => a.home)) refreshHomeCapability()
-  }, [approvals, homeCapable])
+    if (approvals.some((a) => a.home && !showHomeCard(a, homeExts))) refreshHomeCapability()
+  }, [approvals, homeExts])
 
   const resolveApproval = useCallback(async (requestId: string, decision: ApprovalDecision, from: ApprovalSurface) => {
     // BREADCRUMB 2 — what survived the prop hop from the card.
@@ -2068,7 +2067,7 @@ export function MainView() {
       })
       await b.approvals.resolve(requestId, decision, from)
       if (waits) remove()
-      if (decision.kind === 'approve' && approval && showHomeCard(approval, homeExtRef.current)) {
+      if (decision.kind === 'approve' && approval && showHomeCard(approval, homeExtsRef.current)) {
         const answered = approval
         setHomeResults((p) => [...p.filter((r) => r.requestId !== requestId), answered])
       }
@@ -2306,7 +2305,7 @@ export function MainView() {
             </button>
           ) : null}
           {approvals.filter((a) => !minimized.has(a.requestId)).map((a) =>
-            showHomeCard(a, homeExt) ? (
+            showHomeCard(a, homeExts) ? (
               <HomeApprovalCard
                 key={a.requestId}
                 approval={a}
