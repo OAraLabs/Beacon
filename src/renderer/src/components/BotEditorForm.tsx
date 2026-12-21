@@ -5,6 +5,7 @@ import {
   BOTS_LIST_PATH,
   BOT_ARMILLA_GEOMETRIES,
   BOT_ARMILLA_PIGMENTS,
+  BOT_CAPABILITIES_NONE,
   BOT_PROFILE_SUGGESTIONS,
   BOT_SOUL_BOUNDARY_CHIPS,
   BOT_STARTER_ARCHETYPES,
@@ -32,6 +33,7 @@ import {
   type BotApprovalMode,
   type BotArmillaGeometry,
   type BotArmillaPigment,
+  type BotCapabilities,
   type BotConfirmChallengeDTO,
   type BotDeployment,
   type BotFormDraft,
@@ -386,6 +388,7 @@ export function BotEditorForm({
   initialDraft,
   initialArchetypeKey,
   availablePeerBots,
+  botCapabilities = BOT_CAPABILITIES_NONE,
   onSaved,
   onCancel,
   onAuthError
@@ -394,6 +397,7 @@ export function BotEditorForm({
   initialDraft: BotFormDraft
   initialArchetypeKey?: string | null
   availablePeerBots?: readonly { id: string; name: string }[]
+  botCapabilities?: BotCapabilities
   onSaved: (bot: BotSummaryDTO, notice: string) => void
   onCancel: () => void
   onAuthError: () => void
@@ -410,7 +414,7 @@ export function BotEditorForm({
         initialDraft.memory === 'read_main' ||
         initialDraft.approvalMode === 'ask' ||
         initialDraft.routines.length > 0 ||
-        initialDraft.watchFolders.length > 0 ||
+        (botCapabilities.folderTriggers && initialDraft.watchFolders.length > 0) ||
         initialDraft.triggers.length > 0 ||
         initialDraft.delegatesTo.length > 0 ||
         Boolean(initialDraft.allowedToolsText.trim()))
@@ -524,26 +528,33 @@ export function BotEditorForm({
     setPulseKey((k) => k + 1)
   }, [])
 
-  const onExposureChange = useCallback((exposure: 'internal' | 'internet-facing') => {
-    setDraft((prev) => {
-      const next: BotFormDraft = { ...prev, exposure }
-      if (exposure === 'internet-facing') {
-        next.memory = 'isolated'
-        next.approvalMode = 'fail'
-        next.mcpTools = []
-        next.browserEnabled = false
-        next.browserPersistent = false
-        next.watchFolders = []
-        next.delegatesTo = []
-        if (!(INTERNET_FACING_ALLOWED_PROFILES as readonly string[]).includes(next.profile.trim())) {
-          next.profile = 'minimal'
+  const onExposureChange = useCallback(
+    (exposure: 'internal' | 'internet-facing') => {
+      setDraft((prev) => {
+        const next: BotFormDraft = { ...prev, exposure }
+        if (exposure === 'internet-facing') {
+          next.memory = 'isolated'
+          next.approvalMode = 'fail'
+          next.mcpTools = []
+          next.browserEnabled = false
+          next.browserPersistent = false
+          next.watchFolders = []
+          next.delegatesTo = []
+          if (!(INTERNET_FACING_ALLOWED_PROFILES as readonly string[]).includes(next.profile.trim())) {
+            next.profile = 'minimal'
+          }
+        } else if (!botCapabilities.folderTriggers && initialDraft.watchFolders.length > 0 && next.watchFolders.length === 0) {
+          // Restore hidden watch_folders if the user toggled to internet-facing and back while
+          // the folder-triggers editor is hidden, so existing triggers are never stripped silently.
+          next.watchFolders = initialDraft.watchFolders
         }
-      }
-      return next
-    })
-    setError(null)
-    setPendingConfirm(null)
-  }, [])
+        return next
+      })
+      setError(null)
+      setPendingConfirm(null)
+    },
+    [botCapabilities.folderTriggers, initialDraft.watchFolders]
+  )
 
   const selectBackendChoice = useCallback(
     (choice: BackendChoice) => {
@@ -1834,7 +1845,7 @@ export function BotEditorForm({
                   tone="muted"
                 />
               )}
-              {draft.watchFolders.length > 0 && (
+              {botCapabilities.folderTriggers && draft.watchFolders.length > 0 && (
                 <PostureBadge
                   label={`${draft.watchFolders.length} folder trigger${draft.watchFolders.length === 1 ? '' : 's'}`}
                   tone="muted"
@@ -2113,41 +2124,46 @@ export function BotEditorForm({
                           Remove
                         </button>
                       </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8, alignItems: 'end' }}>
-                        <label style={labelStyle}>
-                          <span>If computer was asleep</span>
-                          <select
-                            value={r.missedPolicy ?? 'skip'}
-                            disabled={saving}
-                            style={selectStyle(saving)}
-                            onChange={(e) =>
-                              updateRoutine(idx, {
-                                missedPolicy: (e.target.value === 'run_once' ? 'run_once' : 'skip') as BotRoutineMissedPolicy,
-                                missedWindowHours:
-                                  r.missedWindowHours?.trim() || String(DEFAULT_ROUTINE_MISSED_WINDOW_HOURS)
-                              })
-                            }
-                          >
-                            <option value="skip">Skip missed runs (default)</option>
-                            <option value="run_once">Run once on wake</option>
-                          </select>
-                        </label>
-                        {(r.missedPolicy ?? 'skip') === 'run_once' && (
+                      {botCapabilities.wakeCatchup && (
+                        <div
+                          data-testid="bot-routine-wake-catchup-controls"
+                          style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8, alignItems: 'end' }}
+                        >
                           <label style={labelStyle}>
-                            <span>Catch-up window (1–72 hrs)</span>
-                            <input
-                              type="number"
-                              min="1"
-                              max="72"
-                              step="1"
-                              value={r.missedWindowHours ?? String(DEFAULT_ROUTINE_MISSED_WINDOW_HOURS)}
+                            <span>If computer was asleep</span>
+                            <select
+                              value={r.missedPolicy ?? 'skip'}
                               disabled={saving}
-                              style={fieldStyle(saving, true)}
-                              onChange={(e) => updateRoutine(idx, { missedWindowHours: e.target.value })}
-                            />
+                              style={selectStyle(saving)}
+                              onChange={(e) =>
+                                updateRoutine(idx, {
+                                  missedPolicy: (e.target.value === 'run_once' ? 'run_once' : 'skip') as BotRoutineMissedPolicy,
+                                  missedWindowHours:
+                                    r.missedWindowHours?.trim() || String(DEFAULT_ROUTINE_MISSED_WINDOW_HOURS)
+                                })
+                              }
+                            >
+                              <option value="skip">Skip missed runs (default)</option>
+                              <option value="run_once">Run once on wake</option>
+                            </select>
                           </label>
-                        )}
-                      </div>
+                          {(r.missedPolicy ?? 'skip') === 'run_once' && (
+                            <label style={labelStyle}>
+                              <span>Catch-up window (1–72 hrs)</span>
+                              <input
+                                type="number"
+                                min="1"
+                                max="72"
+                                step="1"
+                                value={r.missedWindowHours ?? String(DEFAULT_ROUTINE_MISSED_WINDOW_HOURS)}
+                                disabled={saving}
+                                style={fieldStyle(saving, true)}
+                                onChange={(e) => updateRoutine(idx, { missedWindowHours: e.target.value })}
+                              />
+                            </label>
+                          )}
+                        </div>
+                      )}
                       <label style={labelStyle}>
                         <span>Prompt</span>
                         <textarea
@@ -2166,128 +2182,130 @@ export function BotEditorForm({
             </div>
 
             {/* Local Folder / File-Drop Triggers */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <h5 style={sectionTitleStyle}>Local folder triggers ({draft.watchFolders.length})</h5>
-                {!internetFacing && (
-                  <button
-                    type="button"
-                    disabled={saving || draft.watchFolders.length >= MAX_BOT_WATCH_FOLDERS}
-                    style={btnStyle(saving || draft.watchFolders.length >= MAX_BOT_WATCH_FOLDERS)}
-                    onClick={addWatchFolder}
-                  >
-                    + Add folder trigger
-                  </button>
+            {botCapabilities.folderTriggers && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-testid="bot-watch-folders-editor">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <h5 style={sectionTitleStyle}>Local folder triggers ({draft.watchFolders.length})</h5>
+                  {!internetFacing && (
+                    <button
+                      type="button"
+                      disabled={saving || draft.watchFolders.length >= MAX_BOT_WATCH_FOLDERS}
+                      style={btnStyle(saving || draft.watchFolders.length >= MAX_BOT_WATCH_FOLDERS)}
+                      onClick={addWatchFolder}
+                    >
+                      + Add folder trigger
+                    </button>
+                  )}
+                </div>
+                {internetFacing ? (
+                  <div style={{ fontSize: 12, color: 'var(--c-amber-text)' }}>
+                    Local folder triggers are disabled for internet-facing bots (internal bots only).
+                  </div>
+                ) : draft.watchFolders.length === 0 ? (
+                  <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
+                    No local folder triggers configured. Watch a local drop folder (e.g. <span style={monoStyle}>~/Downloads/receipts</span>) to wake this bot automatically when new files land.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div style={{ fontSize: 11, color: 'var(--c-amber-text)' }}>
+                      Dropped filenames and contents are untrusted input — Prometheus isolates metadata in a nonce-tagged block and refuses symlinks, system paths, and shared data folders.
+                    </div>
+                    {draft.watchFolders.map((w, idx) => (
+                      <div
+                        key={idx}
+                        style={{
+                          padding: 10,
+                          borderRadius: 'var(--r-2)',
+                          background: 'var(--paper)',
+                          border: '1px solid var(--line)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8
+                        }}
+                      >
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto auto', gap: 8, alignItems: 'end' }}>
+                          <label style={labelStyle}>
+                            <span>Trigger ID</span>
+                            <input
+                              type="text"
+                              value={w.id}
+                              disabled={saving}
+                              style={fieldStyle(saving, true)}
+                              onChange={(e) => updateWatchFolder(idx, { id: e.target.value })}
+                            />
+                          </label>
+                          <label style={labelStyle}>
+                            <span>Filename glob</span>
+                            <input
+                              type="text"
+                              value={w.glob}
+                              disabled={saving}
+                              placeholder="*.pdf"
+                              style={fieldStyle(saving, true)}
+                              onChange={(e) => updateWatchFolder(idx, { glob: e.target.value })}
+                            />
+                          </label>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, paddingBottom: 6 }}>
+                            <input
+                              type="checkbox"
+                              checked={w.enabled}
+                              disabled={saving}
+                              onChange={(e) => updateWatchFolder(idx, { enabled: e.target.checked })}
+                            />
+                            <span>Enabled</span>
+                          </label>
+                          <button
+                            type="button"
+                            disabled={saving}
+                            style={btnStyle(saving, 'danger')}
+                            onClick={() => removeWatchFolder(idx)}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 8, alignItems: 'end' }}>
+                          <label style={labelStyle}>
+                            <span>Folder path (absolute or ~/...)</span>
+                            <input
+                              type="text"
+                              value={w.path}
+                              disabled={saving}
+                              placeholder="~/Downloads/invoices"
+                              style={fieldStyle(saving, true)}
+                              onChange={(e) => updateWatchFolder(idx, { path: e.target.value })}
+                            />
+                          </label>
+                          <label style={labelStyle}>
+                            <span>Cooldown ({MIN_WATCH_COOLDOWN_SECONDS}–{MAX_WATCH_COOLDOWN_SECONDS} sec)</span>
+                            <input
+                              type="number"
+                              min={MIN_WATCH_COOLDOWN_SECONDS}
+                              max={MAX_WATCH_COOLDOWN_SECONDS}
+                              step="1"
+                              value={w.cooldownSeconds}
+                              disabled={saving}
+                              style={fieldStyle(saving, true)}
+                              onChange={(e) => updateWatchFolder(idx, { cooldownSeconds: e.target.value })}
+                            />
+                          </label>
+                        </div>
+                        <label style={labelStyle}>
+                          <span>Prompt</span>
+                          <textarea
+                            rows={2}
+                            value={w.prompt}
+                            disabled={saving}
+                            placeholder="What should this bot do when matching files appear?"
+                            style={{ ...fieldStyle(saving), resize: 'vertical' }}
+                            onChange={(e) => updateWatchFolder(idx, { prompt: e.target.value })}
+                          />
+                        </label>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
-              {internetFacing ? (
-                <div style={{ fontSize: 12, color: 'var(--c-amber-text)' }}>
-                  Local folder triggers are disabled for internet-facing bots (internal bots only).
-                </div>
-              ) : draft.watchFolders.length === 0 ? (
-                <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
-                  No local folder triggers configured. Watch a local drop folder (e.g. <span style={monoStyle}>~/Downloads/receipts</span>) to wake this bot automatically when new files land.
-                </div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div style={{ fontSize: 11, color: 'var(--c-amber-text)' }}>
-                    Dropped filenames and contents are untrusted input — Prometheus isolates metadata in a nonce-tagged block and refuses symlinks, system paths, and shared data folders.
-                  </div>
-                  {draft.watchFolders.map((w, idx) => (
-                    <div
-                      key={idx}
-                      style={{
-                        padding: 10,
-                        borderRadius: 'var(--r-2)',
-                        background: 'var(--paper)',
-                        border: '1px solid var(--line)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 8
-                      }}
-                    >
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto auto', gap: 8, alignItems: 'end' }}>
-                        <label style={labelStyle}>
-                          <span>Trigger ID</span>
-                          <input
-                            type="text"
-                            value={w.id}
-                            disabled={saving}
-                            style={fieldStyle(saving, true)}
-                            onChange={(e) => updateWatchFolder(idx, { id: e.target.value })}
-                          />
-                        </label>
-                        <label style={labelStyle}>
-                          <span>Filename glob</span>
-                          <input
-                            type="text"
-                            value={w.glob}
-                            disabled={saving}
-                            placeholder="*.pdf"
-                            style={fieldStyle(saving, true)}
-                            onChange={(e) => updateWatchFolder(idx, { glob: e.target.value })}
-                          />
-                        </label>
-                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, paddingBottom: 6 }}>
-                          <input
-                            type="checkbox"
-                            checked={w.enabled}
-                            disabled={saving}
-                            onChange={(e) => updateWatchFolder(idx, { enabled: e.target.checked })}
-                          />
-                          <span>Enabled</span>
-                        </label>
-                        <button
-                          type="button"
-                          disabled={saving}
-                          style={btnStyle(saving, 'danger')}
-                          onClick={() => removeWatchFolder(idx)}
-                        >
-                          Remove
-                        </button>
-                      </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 8, alignItems: 'end' }}>
-                        <label style={labelStyle}>
-                          <span>Folder path (absolute or ~/...)</span>
-                          <input
-                            type="text"
-                            value={w.path}
-                            disabled={saving}
-                            placeholder="~/Downloads/invoices"
-                            style={fieldStyle(saving, true)}
-                            onChange={(e) => updateWatchFolder(idx, { path: e.target.value })}
-                          />
-                        </label>
-                        <label style={labelStyle}>
-                          <span>Cooldown ({MIN_WATCH_COOLDOWN_SECONDS}–{MAX_WATCH_COOLDOWN_SECONDS} sec)</span>
-                          <input
-                            type="number"
-                            min={MIN_WATCH_COOLDOWN_SECONDS}
-                            max={MAX_WATCH_COOLDOWN_SECONDS}
-                            step="1"
-                            value={w.cooldownSeconds}
-                            disabled={saving}
-                            style={fieldStyle(saving, true)}
-                            onChange={(e) => updateWatchFolder(idx, { cooldownSeconds: e.target.value })}
-                          />
-                        </label>
-                      </div>
-                      <label style={labelStyle}>
-                        <span>Prompt</span>
-                        <textarea
-                          rows={2}
-                          value={w.prompt}
-                          disabled={saving}
-                          placeholder="What should this bot do when matching files appear?"
-                          style={{ ...fieldStyle(saving), resize: 'vertical' }}
-                          onChange={(e) => updateWatchFolder(idx, { prompt: e.target.value })}
-                        />
-                      </label>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            )}
 
             {/* Phase 5: Event Triggers (Signed Webhooks & Channel Routing) */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-testid="bot-triggers-editor">

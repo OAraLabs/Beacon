@@ -1,4 +1,5 @@
 import { advertisesGitStatus } from '@shared/git-daemon'
+import { advertisesBotCapabilities, botCapabilitiesEqual, type BotCapabilities } from '@shared/bots'
 import { advertisesApprovalCritical, rawToApproval, type RawApprovalPush } from '@shared/approval-push'
 import { argumentsIncomplete } from '@shared/approval-arguments'
 import { APPROVAL_CRITICAL_WAIT_MS, CAP_INITIAL, approveRefusal, capStep, isApprovalAnswerPath, noteArgumentsCut, noteCritical, type ApprovalSurface, type CapEvent, type CapState } from '@shared/approval-critical'
@@ -104,6 +105,7 @@ export class ConnectionManager extends EventEmitter {
           if (ev.type === 'subscribed') {
             this.capEvent({ said: advertisesApprovalCritical(ev.payload) })
             this.setGitStatus(advertisesGitStatus(ev.payload))
+            this.setBotCapabilities(advertisesBotCapabilities(ev.payload))
           }
           // What each request said about being critical, kept for the answer (resolveApproval).
           // A request that is answered is done: its id is not held against a later request that happens to reuse it.
@@ -181,11 +183,13 @@ export class ConnectionManager extends EventEmitter {
   stop(): void {
     this.halted = true
     this.capEvent('stop')
+    this.clearBotCapabilities()
     this.socket.stop()
   }
 
   /** Manual retry (the indicator's "Reconnect now"): drop + redial immediately, resetting backoff. A refused address stays refused. */
   reconnect(): void {
+    this.clearBotCapabilities()
     this.socket.stop()
     this.start()
   }
@@ -193,6 +197,7 @@ export class ConnectionManager extends EventEmitter {
   /** The address may not be used (the gate's words): no socket, no REST, and a status that says why. */
   private refuse(words: string): void {
     this.refused = words
+    this.botCapabilities = null
     this.status = {
       state: 'failed',
       gateway: this.status.gateway,
@@ -273,6 +278,21 @@ export class ConnectionManager extends EventEmitter {
     if (this.gitStatus === said) return
     this.gitStatus = said
     this.status = { ...this.status, gitStatus: said }
+    this.emit('status', this.status)
+  }
+  /** Which optional bots features this connection's Prometheus advertised (null: not said yet, or not connected). Read from every `subscribed` reply. */
+  private botCapabilities: BotCapabilities | null = null
+  private setBotCapabilities(said: BotCapabilities): void {
+    if (botCapabilitiesEqual(this.botCapabilities, said)) return
+    this.botCapabilities = said
+    this.status = { ...this.status, botCapabilities: said }
+    this.emit('status', this.status)
+  }
+  private clearBotCapabilities(): void {
+    if (this.botCapabilities === null) return
+    this.botCapabilities = null
+    const { botCapabilities: _old, ...rest } = this.status
+    this.status = rest
     this.emit('status', this.status)
   }
   private capEvent(e: CapEvent): void {
@@ -525,6 +545,7 @@ export class ConnectionManager extends EventEmitter {
     if (state === 'connected') this.askRole()
     this.capEvent(state === 'connected' ? 'connected' : 'left')
     if (state !== 'connected') this.gitStatus = null // the next connection's `subscribed` says again
+    if (state !== 'connected') this.botCapabilities = null
     this.status = {
       state,
       gateway: this.status.gateway,
@@ -537,6 +558,7 @@ export class ConnectionManager extends EventEmitter {
       ...(this.role ? { role: this.role } : {}),
       ...(this.cap.value !== null ? { approvalCritical: this.cap.value } : {}),
       ...(this.gitStatus !== null ? { gitStatus: this.gitStatus } : {}),
+      ...(this.botCapabilities !== null ? { botCapabilities: this.botCapabilities } : {}),
       ...(this.refused ? { refused: this.refused } : {}),
       ...(this.identity ? { identity: this.identity } : {})
     }

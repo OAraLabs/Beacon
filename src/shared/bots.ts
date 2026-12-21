@@ -4,6 +4,58 @@
 export const BOTS_LIST_PATH = '/api/bots'
 export const BOTS_RELOAD_PATH = '/api/bots/reload'
 
+/**
+ * Capability names Prometheus lists in the `subscribed` reply's `server_capabilities` when it
+ * supports each bots feature. Older daemons (e.g. 0.10.5) omit them, so Beacon hides those
+ * controls until advertised while preserving any existing fields already on a bot.
+ */
+export const BOT_CAPABILITIES = {
+  wakeCatchup: 'bot_wake_catchup',
+  folderTriggers: 'bot_folder_triggers',
+  files: 'bot_files',
+  runSummaries: 'bot_run_summaries'
+} as const
+
+export interface BotCapabilities {
+  wakeCatchup: boolean
+  folderTriggers: boolean
+  files: boolean
+  runSummaries: boolean
+}
+
+export const BOT_CAPABILITIES_NONE: BotCapabilities = {
+  wakeCatchup: false,
+  folderTriggers: false,
+  files: false,
+  runSummaries: false
+}
+
+export function advertisesBotCapabilities(subscribedPayload: unknown): BotCapabilities {
+  if (!subscribedPayload || typeof subscribedPayload !== 'object') return { ...BOT_CAPABILITIES_NONE }
+  const caps = (subscribedPayload as { server_capabilities?: unknown }).server_capabilities
+  if (!Array.isArray(caps)) return { ...BOT_CAPABILITIES_NONE }
+  return {
+    wakeCatchup: caps.includes(BOT_CAPABILITIES.wakeCatchup),
+    folderTriggers: caps.includes(BOT_CAPABILITIES.folderTriggers),
+    files: caps.includes(BOT_CAPABILITIES.files),
+    runSummaries: caps.includes(BOT_CAPABILITIES.runSummaries)
+  }
+}
+
+export function botCapabilitiesEqual(
+  a: BotCapabilities | null | undefined,
+  b: BotCapabilities | null | undefined
+): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return (
+    a.wakeCatchup === b.wakeCatchup &&
+    a.folderTriggers === b.folderTriggers &&
+    a.files === b.files &&
+    a.runSummaries === b.runSummaries
+  )
+}
+
 const BOT_ID_RE = /^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$/
 const BOT_SKILL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$/
 export const MAX_BOT_SKILLS = 64
