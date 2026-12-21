@@ -4,9 +4,40 @@ Beacon's releases, newest first. Installers for each published version are on th
 [Releases](https://github.com/OAraLabs/beacon/releases) page, which is also the update feed: Beacon 0.3.0 and
 later update themselves.
 
-## 0.6.7 (2026-12-17)
+## 0.6.7 (2026-12-20)
 
+Beacon 0.6.7 puts bots front and centre: each bot opens on its own live chat, and its editor covers the new per-bot
+controls in Prometheus 0.10.5 (connector tools, skills, a fenced browser, event triggers and handoffs to other bots,
+and pausing to ask you for approval). Embedded integrations also get their own tab in Workspace.
+
+> **Prometheus version note:** the bot controls from `#162`–`#166` need **Prometheus 0.10.5**. Beacon sends them only
+> when you set them, and an older daemon refuses a bot that sets them. The controls from `#169` (wake catch-up for routines, folder triggers, the
+> bot workspace file browser and run summaries) need a Prometheus release **after 0.10.5**. Until then, a 0.10.5
+> daemon refuses to save a bot that uses wake catch-up or a folder trigger, and the file browser and run summaries
+> don't work yet.
+
+### Bots
+- **Chat first (`#168`).** Choosing a bot opens its live conversation inside Bots, with a strip for its routine,
+  trigger and handoff threads; Config & Overview is one tab away.
+- **Connector tools per bot (`#162`).** Config → Connectors marks which tools bots may use (with a one-click "allow
+  read-only tools"), and a bot's editor picks its own connector tools from those.
+- **Pausing to ask you (`#163`).** An internal bot can pause and wait for your approval instead of failing. Its card
+  shows when it is waiting, and approval cards label a paused bot and actions that always ask.
+- **Skills per bot (`#164`).** Pick a bot's skills in its editor, or teach it a new one from its card ("Teach this
+  bot").
+- **A fenced browser (`#165`).** Give a bot a browser limited to the domains you list, keep its sign-ins in a profile
+  of its own, sign it in or clear it from the bot's card.
+- **Event triggers and handoffs (`#166`).** Start a bot from a signed webhook (its secret named by an environment
+  variable, never pasted in) or from a chat channel, and let one internal bot hand work to the bots you list.
+- **Wake catch-up, folder triggers, files and run summaries (`#169`,** needs a Prometheus release after 0.10.5).
+
+### Workspace
 - **Embedded integrations get their own place in Workspace (`#160`).** A connected integration that offers an embedded view now appears as its own tab in Workspace's top bar and opens full height there, and `⌘K` gets an "Open <integration>" command for each one. Workspace → Integrations is shorter: Voice folds into a one-line summary with a Configure toggle, Capabilities into a one-line strip with Details, and each such integration's row has an "Open workspace" button.
+
+### Approvals
+- **Stricter Home approval card checks (`#170`).** Defensive hardening: a Home approval card shows its preview only
+  when the preview's devices are well formed and match the call's targets; otherwise it falls back to the full
+  approval card.
 
 ## 0.6.6 (2026-12-16)
 
