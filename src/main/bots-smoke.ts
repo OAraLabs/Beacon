@@ -8,16 +8,22 @@
  * BotEditorForm, and rest.ts.
  */
 import { readFileSync } from 'node:fs'
+import { WebSocketServer } from 'ws'
 import { isAllowedDaemonPath } from '@shared/daemon-api'
 import { rawToApproval } from '@shared/approval-push'
+import { ConnectionManager } from './connection'
 import {
   BOTS_LIST_PATH,
   BOTS_RELOAD_PATH,
+  BOT_CAPABILITIES,
+  BOT_CAPABILITIES_NONE,
   BOT_STARTER_ARCHETYPES,
   UNGROUPED_FILTER,
+  advertisesBotCapabilities,
   botBudgetTone,
   botBrowserSessionPath,
   botBrowserSignInPath,
+  botCapabilitiesEqual,
   botDetailPath,
   botDisablePath,
   botDraftFromArchetype,
@@ -91,7 +97,7 @@ function assert(cond: boolean, label: string): void {
   if (!cond) failures++
 }
 
-const EXPECTED = 78
+const EXPECTED = 86
 process.on('exit', () => {
   if (checks !== EXPECTED) {
     console.error(`[bots-smoke] FAIL — ran ${checks} checks, expected ${EXPECTED}`)
@@ -1354,3 +1360,250 @@ assert(
     )?.includes('core/provider credential') === true,
   'validateBotFormDraft enforces internal-only delegation, no self-delegation, and rejects core credentials as webhook secret_env'
 )
+
+// Server capability gating for #169 controls (wake catch-up, folder triggers, bot files, run summaries)
+const allCaps = advertisesBotCapabilities({
+  sessions: [],
+  capabilities: [],
+  server_capabilities: [
+    'voice_input',
+    BOT_CAPABILITIES.wakeCatchup,
+    BOT_CAPABILITIES.folderTriggers,
+    BOT_CAPABILITIES.files,
+    BOT_CAPABILITIES.runSummaries
+  ]
+})
+const partialCaps = advertisesBotCapabilities({
+  server_capabilities: ['projects', BOT_CAPABILITIES.wakeCatchup, BOT_CAPABILITIES.files]
+})
+const olderDaemonCaps = advertisesBotCapabilities({
+  server_capabilities: ['voice_input', 'approval_critical', 'projects']
+})
+const echoedClientCaps = advertisesBotCapabilities({
+  capabilities: [BOT_CAPABILITIES.wakeCatchup, BOT_CAPABILITIES.folderTriggers, BOT_CAPABILITIES.files, BOT_CAPABILITIES.runSummaries],
+  server_capabilities: ['projects']
+})
+assert(
+  allCaps.wakeCatchup &&
+    allCaps.folderTriggers &&
+    allCaps.files &&
+    allCaps.runSummaries &&
+    partialCaps.wakeCatchup &&
+    !partialCaps.folderTriggers &&
+    partialCaps.files &&
+    !partialCaps.runSummaries &&
+    botCapabilitiesEqual(olderDaemonCaps, BOT_CAPABILITIES_NONE) &&
+    botCapabilitiesEqual(echoedClientCaps, BOT_CAPABILITIES_NONE) &&
+    [
+      null,
+      undefined,
+      {},
+      { server_capabilities: 'bot_files' },
+      { server_capabilities: { bot_files: true } },
+      { server_capabilities: ['BOT_FILES', 'BOT_WAKE_CATCHUP'] }
+    ].every((odd) => botCapabilitiesEqual(advertisesBotCapabilities(odd), BOT_CAPABILITIES_NONE)),
+  'advertisesBotCapabilities reads each bot capability from server_capabilities only and fails closed on older or malformed replies'
+)
+
+assert(
+  botCapabilitiesEqual(allCaps, { wakeCatchup: true, folderTriggers: true, files: true, runSummaries: true }) &&
+    !botCapabilitiesEqual(allCaps, partialCaps) &&
+    !botCapabilitiesEqual(allCaps, null) &&
+    botCapabilitiesEqual(null, null),
+  'botCapabilitiesEqual compares all four capability flags accurately'
+)
+
+// Bots that already have #169 fields keep them when edited on a daemon without capabilities (no stripping),
+// while bots without them emit a clean 0.10.5-compatible payload.
+const existingWith169 = parseBotSummary({
+  ...botWithMcp,
+  routines: [
+    {
+      id: 'morning',
+      schedule: '0 9 * * *',
+      enabled: true,
+      prompt: 'Morning briefing.',
+      missed_policy: 'run_once',
+      missed_window_hours: 12
+    }
+  ],
+  watch_folders: [
+    {
+      id: 'receipts',
+      path: '~/Downloads/receipts',
+      glob: '*.pdf',
+      enabled: true,
+      cooldown_seconds: 60,
+      prompt: 'Log receipt.'
+    }
+  ]
+})
+const existingDraft = existingWith169 ? botFormDraftFromSummary(existingWith169) : null
+const preservedPayload = existingDraft
+  ? buildBotPayload({ ...existingDraft, soulText: '# Updated soul only\n' }, 'edit', {
+      initialWatchFoldersCount: existingDraft.watchFolders.length
+    })
+  : null
+const preservedRoutine = preservedPayload
+  ? (preservedPayload.routines as Record<string, unknown>[])[0]
+  : null
+const olderBot = parseBotSummary({
+  ...botWithMcp,
+  routines: [{ id: 'morning', schedule: '0 9 * * *', enabled: true, prompt: 'Morning briefing.' }]
+})
+const olderDraft = olderBot ? botFormDraftFromSummary(olderBot) : null
+const olderPayload = olderDraft
+  ? buildBotPayload({ ...olderDraft, soulText: '# Safe edit on 0.10.5\n' }, 'edit', {
+      initialWatchFoldersCount: olderDraft.watchFolders.length
+    })
+  : null
+const olderRoutine = olderPayload ? (olderPayload.routines as Record<string, unknown>[])[0] : null
+assert(
+  existingDraft !== null &&
+    preservedPayload !== null &&
+    preservedRoutine !== null &&
+    preservedRoutine.missed_policy === 'run_once' &&
+    preservedRoutine.missed_window_hours === 12 &&
+    Array.isArray(preservedPayload.watch_folders) &&
+    (preservedPayload.watch_folders as Record<string, unknown>[]).length === 1 &&
+    olderPayload !== null &&
+    olderRoutine !== null &&
+    !('missed_policy' in olderRoutine) &&
+    !('missed_window_hours' in olderRoutine) &&
+    !('watch_folders' in olderPayload),
+  'editing a bot without capabilities keeps existing wake catch-up & watch_folders (never strips) and omits them for 0.10.5 bots'
+)
+
+const connSrc = readFileSync('src/main/connection/index.ts', 'utf8')
+const ipcSrc = readFileSync('src/shared/ipc.ts', 'utf8')
+const botCapsStoreSrc = readFileSync('src/renderer/src/bot-capabilities-store.ts', 'utf8')
+assert(
+  /advertisesBotCapabilities\(ev\.payload\)/.test(connSrc) &&
+    connSrc.includes('botCapabilities: this.botCapabilities') &&
+    connSrc.includes('this.clearBotCapabilities()') &&
+    connSrc.includes("if (state !== 'connected') this.botCapabilities = null") &&
+    /private refuse\(words: string\): void \{[\s\S]*?this\.botCapabilities = null/.test(connSrc) &&
+    /botCapabilities\?: import\('\.\/bots'\)\.BotCapabilities/.test(ipcSrc) &&
+    botCapsStoreSrc.includes('BOT_CAPABILITIES_NONE') &&
+    panelSrc.includes('const botCapabilities = useBotCapabilities()') &&
+    panelSrc.includes('const botCapabilitiesRef = useRef(botCapabilities)') &&
+    panelSrc.indexOf('useBotCapabilities()') < authReturnIdx &&
+    (panelSrc.match(/botCapabilities=\{botCapabilities\}/g) ?? []).length >= 2 &&
+    panelSrc.includes('if (!botCapabilitiesRef.current.files) return') &&
+    panelSrc.includes('botCapabilities.files && editorMode === null') &&
+    panelSrc.includes('botCapabilitiesRef.current.files ? [loadBotFiles(') &&
+    panelSrc.includes('{botCapabilities.folderTriggers && (') &&
+    panelSrc.includes('{botCapabilities.files && (') &&
+    panelSrc.includes('{botCapabilities.runSummaries &&') &&
+    panelSrc.includes('botCapabilities.runSummaries && detail.recent_runs.length > 0') &&
+    panelSrc.includes("botCapabilities.wakeCatchup && r.missed_policy === 'run_once'") &&
+    panelSrc.includes('botCapabilities.wakeCatchup && run.catch_up'),
+  'ConnectionManager, ConnectionStatus, store, and BotsPanel wire all four bot capabilities fail-closed across reconnects'
+)
+
+assert(
+  editorSrc.includes('botCapabilities = BOT_CAPABILITIES_NONE') &&
+    editorSrc.includes('!botCapabilities.folderTriggers && initialDraft.watchFolders.length > 0') &&
+    editorSrc.includes('(botCapabilities.folderTriggers && initialDraft.watchFolders.length > 0)') &&
+    editorSrc.includes('{botCapabilities.folderTriggers && draft.watchFolders.length > 0 && (') &&
+    editorSrc.includes('{botCapabilities.wakeCatchup && (') &&
+    editorSrc.includes('data-testid="bot-routine-wake-catchup-controls"') &&
+    editorSrc.includes('{botCapabilities.folderTriggers && (') &&
+    editorSrc.includes('data-testid="bot-watch-folders-editor"'),
+  'BotEditorForm defaults fail-closed and hides wake catch-up & folder trigger controls unless advertised'
+)
+
+// Live loopback WS wire smoke: ConnectionManager reads botCapabilities BOTH ways (advertised vs 0.10.5 omitted) and clears on drop
+async function runBotCapabilitiesWireSmoke(): Promise<void> {
+  const probe = (serverCaps: string[]): Promise<{ advertised: ReturnType<ConnectionManager['getStatus']>['botCapabilities']; afterStop: ReturnType<ConnectionManager['getStatus']>['botCapabilities'] }> =>
+    new Promise((resolve, reject) => {
+      const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 })
+      const timer = setTimeout(() => {
+        wss.close()
+        reject(new Error('timed out waiting for ConnectionManager botCapabilities'))
+      }, 5000)
+      wss.once('listening', () => {
+        const addr = wss.address()
+        const port = typeof addr === 'object' && addr ? addr.port : 0
+        const cm = new ConnectionManager({
+          name: 'test-daemon',
+          apiBase: `http://127.0.0.1:${port}`,
+          wsUrl: `ws://127.0.0.1:${port}`
+        })
+        wss.on('connection', (ws) => {
+          ws.send(JSON.stringify({ type: 'connected', timestamp: Date.now() / 1000, payload: {} }))
+          ws.on('message', (raw) => {
+            const msg = JSON.parse(String(raw)) as { type?: string; payload?: { capabilities?: string[] } }
+            if (msg.type === 'subscribe') {
+              ws.send(
+                JSON.stringify({
+                  type: 'subscribed',
+                  timestamp: Date.now() / 1000,
+                  payload: {
+                    sessions: [],
+                    capabilities: msg.payload?.capabilities ?? [],
+                    server_capabilities: serverCaps,
+                    channels: []
+                  }
+                })
+              )
+            }
+          })
+        })
+        let settled = false
+        cm.on('status', (s) => {
+          if (!settled && s.botCapabilities !== undefined) {
+            settled = true
+            const advertised = s.botCapabilities
+            cm.stop()
+            const afterStop = cm.getStatus().botCapabilities
+            clearTimeout(timer)
+            for (const client of wss.clients) client.terminate()
+            wss.close(() => resolve({ advertised, afterStop }))
+          }
+        })
+        cm.start()
+      })
+    })
+
+  const withCaps = await probe([
+    'voice_input',
+    'projects',
+    BOT_CAPABILITIES.wakeCatchup,
+    BOT_CAPABILITIES.folderTriggers,
+    BOT_CAPABILITIES.files,
+    BOT_CAPABILITIES.runSummaries
+  ])
+  const withoutCaps = await probe(['voice_input', 'approval_critical', 'projects'])
+  const partialWire = await probe(['voice_input', BOT_CAPABILITIES.wakeCatchup, BOT_CAPABILITIES.runSummaries])
+
+  assert(
+    withCaps.advertised !== undefined &&
+      withCaps.advertised.wakeCatchup === true &&
+      withCaps.advertised.folderTriggers === true &&
+      withCaps.advertised.files === true &&
+      withCaps.advertised.runSummaries === true &&
+      withCaps.afterStop === undefined,
+    'ConnectionManager exposes all four botCapabilities when daemon advertises them and clears them on disconnect'
+  )
+  assert(
+    withoutCaps.advertised !== undefined &&
+      botCapabilitiesEqual(withoutCaps.advertised, BOT_CAPABILITIES_NONE) &&
+      withoutCaps.afterStop === undefined,
+    'ConnectionManager reports all four botCapabilities false for a 0.10.5 daemon that omits them'
+  )
+  assert(
+    partialWire.advertised !== undefined &&
+      partialWire.advertised.wakeCatchup === true &&
+      partialWire.advertised.runSummaries === true &&
+      partialWire.advertised.folderTriggers === false &&
+      partialWire.advertised.files === false,
+    'ConnectionManager tracks partial botCapabilities independently (e.g. #1094 without #1095)'
+  )
+}
+
+void runBotCapabilitiesWireSmoke().catch((err) => {
+  console.error('[bots-smoke] wire smoke error:', err)
+  failures++
+  process.exitCode = 1
+})

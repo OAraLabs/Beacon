@@ -75,6 +75,7 @@ import {
   type BotsRosterDTO
 } from '@shared/bots'
 import { splitMcpRegistryName } from '@shared/connectors'
+import { useBotCapabilities } from '../bot-capabilities-store'
 import { BotArmillaCanvas } from './BotArmillaCanvas'
 import { BotEditorForm } from './BotEditorForm'
 import { ChatShell } from './ChatShell'
@@ -512,6 +513,9 @@ export function BotsPanel({
   dictated?: { text: string; n: number } | null
   onDictationConsumed?: () => void
 } = {}) {
+  const botCapabilities = useBotCapabilities()
+  const botCapabilitiesRef = useRef(botCapabilities)
+  botCapabilitiesRef.current = botCapabilities
   const [roster, setRoster] = useState<BotsRosterDTO | null>(null)
   const [loading, setLoading] = useState(true)
   const [reloading, setReloading] = useState(false)
@@ -739,6 +743,7 @@ export function BotsPanel({
   }, [detail, loadBrowserStatus])
 
   const loadBotFiles = useCallback(async (botId: string, relPath = '') => {
+    if (!botCapabilitiesRef.current.files) return
     const reqId = ++filesReqRef.current
     previewReqRef.current++
     setFilesLoading(true)
@@ -749,7 +754,7 @@ export function BotsPanel({
     setPreviewLoading(false)
     try {
       const raw = await window.beacon.daemon.get(botFilesPath(botId, relPath))
-      if (reqId !== filesReqRef.current || selectedIdRef.current !== botId) return
+      if (!botCapabilitiesRef.current.files || reqId !== filesReqRef.current || selectedIdRef.current !== botId) return
       const parsed = parseBotWorkspaceFiles(raw)
       if (!parsed) throw new Error('Unexpected workspace files response')
       previewReqRef.current++
@@ -760,7 +765,7 @@ export function BotsPanel({
       setFilesPath(parsed.path)
       setFilesData(parsed)
     } catch (err) {
-      if (reqId !== filesReqRef.current || selectedIdRef.current !== botId) return
+      if (!botCapabilitiesRef.current.files || reqId !== filesReqRef.current || selectedIdRef.current !== botId) return
       if (isAuthError(err)) {
         setAuthError(true)
         return
@@ -782,43 +787,59 @@ export function BotsPanel({
         setFilesData(null)
       }
     } finally {
-      if (reqId === filesReqRef.current && selectedIdRef.current === botId) {
+      if (botCapabilitiesRef.current.files && reqId === filesReqRef.current && selectedIdRef.current === botId) {
         setFilesLoading(false)
       }
     }
   }, [])
 
   const loadBotFilePreview = useCallback(async (botId: string, relPath: string) => {
+    if (!botCapabilitiesRef.current.files) return
     const reqId = ++previewReqRef.current
     setPreviewLoading(true)
     setPreviewError(null)
     setPreviewFile(null)
     try {
       const raw = await window.beacon.daemon.get(botFileReadPath(botId, relPath))
-      if (reqId !== previewReqRef.current || selectedIdRef.current !== botId) return
+      if (!botCapabilitiesRef.current.files || reqId !== previewReqRef.current || selectedIdRef.current !== botId) return
       const parsed = parseBotWorkspaceFileRead(raw)
       if (!parsed) throw new Error('Unexpected file preview response')
       setPreviewFile(parsed)
     } catch (err) {
-      if (reqId !== previewReqRef.current || selectedIdRef.current !== botId) return
+      if (!botCapabilitiesRef.current.files || reqId !== previewReqRef.current || selectedIdRef.current !== botId) return
       if (isAuthError(err)) {
         setAuthError(true)
         return
       }
       setPreviewError(parseBotErrorMessage(err))
     } finally {
-      if (reqId === previewReqRef.current && selectedIdRef.current === botId) {
+      if (botCapabilitiesRef.current.files && reqId === previewReqRef.current && selectedIdRef.current === botId) {
         setPreviewLoading(false)
       }
     }
   }, [])
 
   const activeFilesBotId =
-    editorMode === null && detail && detail.bot.id === selectedId ? detail.bot.id : null
+    botCapabilities.files && editorMode === null && detail && detail.bot.id === selectedId ? detail.bot.id : null
   useEffect(() => {
-    if (!activeFilesBotId) return
+    if (!activeFilesBotId) {
+      if (!botCapabilities.files) {
+        filesReqRef.current++
+        previewReqRef.current++
+        filesPathRef.current = ''
+        setFilesPath('')
+        setFilesData(null)
+        setFilesLoading(false)
+        setFilesError(null)
+        setFilesUnsupported(false)
+        setPreviewFile(null)
+        setPreviewLoading(false)
+        setPreviewError(null)
+      }
+      return
+    }
     void loadBotFiles(activeFilesBotId, '')
-  }, [activeFilesBotId, loadBotFiles])
+  }, [activeFilesBotId, botCapabilities.files, loadBotFiles])
 
   const startBrowserSignIn = useCallback(
     async (targetBotId: string) => {
@@ -1230,7 +1251,11 @@ export function BotsPanel({
               ? `Routine ${opts.routineId} finished (${parsed.status}).`
               : `Run finished (${parsed.status}) · ${fmtUsdPrecise(parsed.cost_usd)}.`
           )
-          await Promise.all([loadDetail(targetBotId), loadRoster('get'), loadBotFiles(targetBotId, filesPathRef.current)])
+          await Promise.all([
+            loadDetail(targetBotId),
+            loadRoster('get'),
+            ...(botCapabilitiesRef.current.files ? [loadBotFiles(targetBotId, filesPathRef.current)] : [])
+          ])
         } else {
           await loadRoster('get')
         }
@@ -1523,46 +1548,47 @@ export function BotsPanel({
               {roster.bots_dir}
             </span>
           )}
-          {(() => {
-            const s = roster?.runs_summary
-            const q = roster?.local_queue
-            const showRuns = Boolean(s && s.total > 0)
-            const showQueue = Boolean(q && (q.background_active > 0 || q.background_waiting > 0))
-            if (!showRuns && !showQueue) return null
-            return (
-              <div
-                data-testid="bots-operational-telemetry"
-                style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4, alignItems: 'center' }}
-              >
-                {showRuns && s && (() => {
-                  const issueCount = s.failed + s.timed_out + s.budget_exceeded
-                  return (
+          {botCapabilities.runSummaries &&
+            (() => {
+              const s = roster?.runs_summary
+              const q = roster?.local_queue
+              const showRuns = Boolean(s && s.total > 0)
+              const showQueue = Boolean(q && (q.background_active > 0 || q.background_waiting > 0))
+              if (!showRuns && !showQueue) return null
+              return (
+                <div
+                  data-testid="bots-operational-telemetry"
+                  style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4, alignItems: 'center' }}
+                >
+                  {showRuns && s && (() => {
+                    const issueCount = s.failed + s.timed_out + s.budget_exceeded
+                    return (
+                      <Badge
+                        label={
+                          `Last 24h: ${s.total} run${s.total === 1 ? '' : 's'}` +
+                          (s.failed > 0 ? ` · ${s.failed} failed` : '') +
+                          (s.timed_out > 0 ? ` · ${s.timed_out} timed out` : '') +
+                          (s.budget_exceeded > 0 ? ` · ${s.budget_exceeded} cap hit` : '') +
+                          (botCapabilities.wakeCatchup && s.catch_up > 0 ? ` · ${s.catch_up} catch-up` : '') +
+                          (s.cost_usd > 0 ? ` · ${fmtUsdPrecise(s.cost_usd)}` : '')
+                        }
+                        tone={issueCount > 0 ? 'warn' : 'muted'}
+                      />
+                    )
+                  })()}
+                  {showQueue && q && (
                     <Badge
                       label={
-                        `Last 24h: ${s.total} run${s.total === 1 ? '' : 's'}` +
-                        (s.failed > 0 ? ` · ${s.failed} failed` : '') +
-                        (s.timed_out > 0 ? ` · ${s.timed_out} timed out` : '') +
-                        (s.budget_exceeded > 0 ? ` · ${s.budget_exceeded} cap hit` : '') +
-                        (s.catch_up > 0 ? ` · ${s.catch_up} catch-up` : '') +
-                        (s.cost_usd > 0 ? ` · ${fmtUsdPrecise(s.cost_usd)}` : '')
+                        `Local queue: ${q.background_active}/${q.max_concurrent_bg} running` +
+                        (q.background_waiting > 0 ? ` · ${q.background_waiting} queued` : '') +
+                        (q.interactive_active > 0 ? ' · yielding to chat' : '')
                       }
-                      tone={issueCount > 0 ? 'warn' : 'muted'}
+                      tone={q.interactive_active > 0 ? 'warn' : 'ok'}
                     />
-                  )
-                })()}
-                {showQueue && q && (
-                  <Badge
-                    label={
-                      `Local queue: ${q.background_active}/${q.max_concurrent_bg} running` +
-                      (q.background_waiting > 0 ? ` · ${q.background_waiting} queued` : '') +
-                      (q.interactive_active > 0 ? ' · yielding to chat' : '')
-                    }
-                    tone={q.interactive_active > 0 ? 'warn' : 'ok'}
-                  />
-                )}
-              </div>
-            )
-          })()}
+                  )}
+                </div>
+              )
+            })()}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           {!unsupported && (
@@ -1901,6 +1927,7 @@ export function BotsPanel({
                 initialDraft={createInitialDraft}
                 initialArchetypeKey={createArchetype?.key ?? null}
                 availablePeerBots={roster?.bots.map((b) => ({ id: b.id, name: b.name })) ?? []}
+                botCapabilities={botCapabilities}
                 onAuthError={() => setAuthError(true)}
                 onCancel={() => {
                   setCreateArchetype(null)
@@ -1922,6 +1949,7 @@ export function BotsPanel({
                 mode="edit"
                 initialDraft={editInitialDraft}
                 availablePeerBots={roster?.bots.map((b) => ({ id: b.id, name: b.name })) ?? []}
+                botCapabilities={botCapabilities}
                 onAuthError={() => setAuthError(true)}
                 onCancel={() => setEditorMode(null)}
                 onSaved={(saved, msg) => {
@@ -3290,7 +3318,7 @@ export function BotsPanel({
                               )}
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, flexWrap: 'wrap' }}>
-                              {r.missed_policy === 'run_once' && (
+                              {botCapabilities.wakeCatchup && r.missed_policy === 'run_once' && (
                                 <Badge label={`Wake catch-up (${r.missed_window_hours}h)`} tone="ok" />
                               )}
                               <Badge
@@ -3313,222 +3341,226 @@ export function BotsPanel({
                   )}
                 </section>
 
-                <section style={cardStyle} data-testid="bot-watch-folders-card">
-                  <h4 style={sectionTitleStyle}>
-                    Local folder triggers ({detail.bot.watch_folders.length})
-                  </h4>
-                  {detail.bot.exposure === 'internet-facing' ? (
-                    <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
-                      Local folder triggers are disabled for internet-facing bots.
-                    </div>
-                  ) : detail.bot.watch_folders.length === 0 ? (
-                    <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
-                      No local folder triggers configured. Edit this bot to watch a local drop folder.
-                    </div>
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      {detail.bot.watch_folders.map((w) => (
-                        <div
-                          key={w.id}
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: 10,
-                            padding: '8px 10px',
-                            borderRadius: 6,
-                            background: 'var(--c-raise)',
-                            border: '1px solid var(--line)',
-                            fontSize: 12,
-                            flexWrap: 'wrap'
-                          }}
-                        >
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-                            <div>
-                              <span style={{ fontWeight: 500 }}>{w.id}</span>{' '}
-                              <span style={{ ...monoStyle, color: 'var(--c-text-faint)' }}>
-                                {w.path} ({w.glob})
-                              </span>
-                            </div>
-                            {w.prompt && (
-                              <span style={{ fontSize: 11, color: 'var(--c-text-dim)' }}>{w.prompt}</span>
-                            )}
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                            <Badge label={`${w.cooldown_seconds}s cooldown`} tone="muted" />
-                            <Badge
-                              label={isPaused ? 'Paused' : w.enabled ? 'Watching' : 'Disabled'}
-                              tone={isPaused ? 'warn' : w.enabled ? 'ok' : 'muted'}
-                            />
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </section>
-
-                <section style={cardStyle} data-testid="bot-workspace-files-card">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <h4 style={sectionTitleStyle}>Workspace files</h4>
-                      <span style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)' }}>
-                        /{filesPath}
-                      </span>
-                      {filesData?.truncated && <Badge label="Truncated" tone="warn" />}
-                    </div>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      {filesPath && (
-                        <button
-                          type="button"
-                          disabled={filesLoading}
-                          style={btnStyle(filesLoading)}
-                          onClick={() => {
-                            const parent = filesPath.includes('/')
-                              ? filesPath.slice(0, filesPath.lastIndexOf('/'))
-                              : ''
-                            void loadBotFiles(detail.bot.id, parent)
-                          }}
-                        >
-                          Up
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        disabled={filesLoading}
-                        style={btnStyle(filesLoading)}
-                        onClick={() => void loadBotFiles(detail.bot.id, filesPath)}
-                      >
-                        {filesLoading ? 'Loading…' : 'Refresh'}
-                      </button>
-                    </div>
-                  </div>
-                  {filesUnsupported ? (
-                    <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
-                      Workspace file preview requires a newer Prometheus daemon.
-                    </div>
-                  ) : filesError ? (
-                    <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>{filesError}</div>
-                  ) : filesLoading && !filesData ? (
-                    <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>Loading workspace files…</div>
-                  ) : !filesData || filesData.entries.length === 0 ? (
-                    <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
-                      No files in this folder yet. Deliverables written by this bot appear here.
-                    </div>
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      {filesData.entries.map((entry) => {
-                        const rel = filesPath ? `${filesPath}/${entry.name}` : entry.name
-                        const isSelectedFile = previewFile?.path === rel
-                        return (
-                          <button
-                            key={`${entry.type}:${entry.name}`}
-                            type="button"
-                            disabled={filesLoading}
-                            onClick={() => {
-                              if (entry.type === 'dir') {
-                                void loadBotFiles(detail.bot.id, rel)
-                              } else {
-                                void loadBotFilePreview(detail.bot.id, rel)
-                              }
-                            }}
+                {botCapabilities.folderTriggers && (
+                  <section style={cardStyle} data-testid="bot-watch-folders-card">
+                    <h4 style={sectionTitleStyle}>
+                      Local folder triggers ({detail.bot.watch_folders.length})
+                    </h4>
+                    {detail.bot.exposure === 'internet-facing' ? (
+                      <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
+                        Local folder triggers are disabled for internet-facing bots.
+                      </div>
+                    ) : detail.bot.watch_folders.length === 0 ? (
+                      <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
+                        No local folder triggers configured. Edit this bot to watch a local drop folder.
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {detail.bot.watch_folders.map((w) => (
+                          <div
+                            key={w.id}
                             style={{
                               display: 'flex',
                               justifyContent: 'space-between',
                               alignItems: 'center',
                               gap: 10,
-                              padding: '6px 10px',
+                              padding: '8px 10px',
                               borderRadius: 6,
-                              border: `1px solid ${isSelectedFile ? 'var(--sang)' : 'var(--line)'}`,
-                              background: isSelectedFile ? 'var(--node)' : 'var(--c-raise)',
-                              color: filesLoading ? 'var(--c-text-faint)' : 'var(--c-text)',
-                              cursor: filesLoading ? 'not-allowed' : 'pointer',
-                              textAlign: 'left',
-                              font: 'inherit',
-                              fontSize: 12
+                              background: 'var(--c-raise)',
+                              border: '1px solid var(--line)',
+                              fontSize: 12,
+                              flexWrap: 'wrap'
                             }}
                           >
-                            <span style={{ ...monoStyle, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {entry.type === 'dir' ? `${entry.name}/` : entry.name}
-                            </span>
-                            <span style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)', flexShrink: 0 }}>
-                              {entry.type === 'dir' ? 'dir' : fmtFileSize(entry.size)}
-                            </span>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                              <div>
+                                <span style={{ fontWeight: 500 }}>{w.id}</span>{' '}
+                                <span style={{ ...monoStyle, color: 'var(--c-text-faint)' }}>
+                                  {w.path} ({w.glob})
+                                </span>
+                              </div>
+                              {w.prompt && (
+                                <span style={{ fontSize: 11, color: 'var(--c-text-dim)' }}>{w.prompt}</span>
+                              )}
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                              <Badge label={`${w.cooldown_seconds}s cooldown`} tone="muted" />
+                              <Badge
+                                label={isPaused ? 'Paused' : w.enabled ? 'Watching' : 'Disabled'}
+                                tone={isPaused ? 'warn' : w.enabled ? 'ok' : 'muted'}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                )}
+
+                {botCapabilities.files && (
+                  <section style={cardStyle} data-testid="bot-workspace-files-card">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <h4 style={sectionTitleStyle}>Workspace files</h4>
+                        <span style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)' }}>
+                          /{filesPath}
+                        </span>
+                        {filesData?.truncated && <Badge label="Truncated" tone="warn" />}
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        {filesPath && (
+                          <button
+                            type="button"
+                            disabled={filesLoading}
+                            style={btnStyle(filesLoading)}
+                            onClick={() => {
+                              const parent = filesPath.includes('/')
+                                ? filesPath.slice(0, filesPath.lastIndexOf('/'))
+                                : ''
+                              void loadBotFiles(detail.bot.id, parent)
+                            }}
+                          >
+                            Up
                           </button>
-                        )
-                      })}
-                    </div>
-                  )}
-                  {(previewLoading || previewError || previewFile) && (
-                    <div
-                      data-testid="bot-workspace-file-preview"
-                      style={{
-                        padding: 10,
-                        borderRadius: 8,
-                        border: '1px solid var(--line)',
-                        background: 'var(--paper)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 6
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                          <span style={{ ...monoStyle, fontSize: 11, fontWeight: 600 }}>
-                            {previewFile?.path || 'Preview'}
-                          </span>
-                          {previewFile && (
-                            <span style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)' }}>
-                              {fmtFileSize(previewFile.size)}
-                            </span>
-                          )}
-                          {previewFile?.truncated && <Badge label="Truncated preview" tone="warn" />}
-                        </div>
+                        )}
                         <button
                           type="button"
-                          style={btnStyle(false)}
-                          onClick={() => {
-                            previewReqRef.current++
-                            setPreviewFile(null)
-                            setPreviewError(null)
-                            setPreviewLoading(false)
-                          }}
+                          disabled={filesLoading}
+                          style={btnStyle(filesLoading)}
+                          onClick={() => void loadBotFiles(detail.bot.id, filesPath)}
                         >
-                          Close
+                          {filesLoading ? 'Loading…' : 'Refresh'}
                         </button>
                       </div>
-                      {previewLoading ? (
-                        <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>Loading preview…</div>
-                      ) : previewError ? (
-                        <div style={{ fontSize: 12, color: 'var(--c-err-text)' }}>{previewError}</div>
-                      ) : previewFile?.binary ? (
-                        <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
-                          Binary file ({fmtFileSize(previewFile.size)}) — inline text preview is not available.
-                        </div>
-                      ) : (
-                        <pre
-                          style={{
-                            margin: 0,
-                            padding: '8px 10px',
-                            borderRadius: 6,
-                            background: 'var(--c-raise)',
-                            border: '1px solid var(--line)',
-                            fontFamily: 'var(--font-mono)',
-                            fontSize: 11,
-                            lineHeight: 1.5,
-                            whiteSpace: 'pre-wrap',
-                            wordBreak: 'break-word',
-                            maxHeight: 260,
-                            overflowY: 'auto'
-                          }}
-                        >
-                          {previewFile?.content || '(empty file)'}
-                        </pre>
-                      )}
                     </div>
-                  )}
-                </section>
+                    {filesUnsupported ? (
+                      <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
+                        Workspace file preview requires a newer Prometheus daemon.
+                      </div>
+                    ) : filesError ? (
+                      <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>{filesError}</div>
+                    ) : filesLoading && !filesData ? (
+                      <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>Loading workspace files…</div>
+                    ) : !filesData || filesData.entries.length === 0 ? (
+                      <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
+                        No files in this folder yet. Deliverables written by this bot appear here.
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        {filesData.entries.map((entry) => {
+                          const rel = filesPath ? `${filesPath}/${entry.name}` : entry.name
+                          const isSelectedFile = previewFile?.path === rel
+                          return (
+                            <button
+                              key={`${entry.type}:${entry.name}`}
+                              type="button"
+                              disabled={filesLoading}
+                              onClick={() => {
+                                if (entry.type === 'dir') {
+                                  void loadBotFiles(detail.bot.id, rel)
+                                } else {
+                                  void loadBotFilePreview(detail.bot.id, rel)
+                                }
+                              }}
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                gap: 10,
+                                padding: '6px 10px',
+                                borderRadius: 6,
+                                border: `1px solid ${isSelectedFile ? 'var(--sang)' : 'var(--line)'}`,
+                                background: isSelectedFile ? 'var(--node)' : 'var(--c-raise)',
+                                color: filesLoading ? 'var(--c-text-faint)' : 'var(--c-text)',
+                                cursor: filesLoading ? 'not-allowed' : 'pointer',
+                                textAlign: 'left',
+                                font: 'inherit',
+                                fontSize: 12
+                              }}
+                            >
+                              <span style={{ ...monoStyle, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {entry.type === 'dir' ? `${entry.name}/` : entry.name}
+                              </span>
+                              <span style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)', flexShrink: 0 }}>
+                                {entry.type === 'dir' ? 'dir' : fmtFileSize(entry.size)}
+                              </span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
+                    {(previewLoading || previewError || previewFile) && (
+                      <div
+                        data-testid="bot-workspace-file-preview"
+                        style={{
+                          padding: 10,
+                          borderRadius: 8,
+                          border: '1px solid var(--line)',
+                          background: 'var(--paper)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 6
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                            <span style={{ ...monoStyle, fontSize: 11, fontWeight: 600 }}>
+                              {previewFile?.path || 'Preview'}
+                            </span>
+                            {previewFile && (
+                              <span style={{ ...monoStyle, fontSize: 11, color: 'var(--c-text-faint)' }}>
+                                {fmtFileSize(previewFile.size)}
+                              </span>
+                            )}
+                            {previewFile?.truncated && <Badge label="Truncated preview" tone="warn" />}
+                          </div>
+                          <button
+                            type="button"
+                            style={btnStyle(false)}
+                            onClick={() => {
+                              previewReqRef.current++
+                              setPreviewFile(null)
+                              setPreviewError(null)
+                              setPreviewLoading(false)
+                            }}
+                          >
+                            Close
+                          </button>
+                        </div>
+                        {previewLoading ? (
+                          <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>Loading preview…</div>
+                        ) : previewError ? (
+                          <div style={{ fontSize: 12, color: 'var(--c-err-text)' }}>{previewError}</div>
+                        ) : previewFile?.binary ? (
+                          <div style={{ fontSize: 12, color: 'var(--c-text-dim)' }}>
+                            Binary file ({fmtFileSize(previewFile.size)}) — inline text preview is not available.
+                          </div>
+                        ) : (
+                          <pre
+                            style={{
+                              margin: 0,
+                              padding: '8px 10px',
+                              borderRadius: 6,
+                              background: 'var(--c-raise)',
+                              border: '1px solid var(--line)',
+                              fontFamily: 'var(--font-mono)',
+                              fontSize: 11,
+                              lineHeight: 1.5,
+                              whiteSpace: 'pre-wrap',
+                              wordBreak: 'break-word',
+                              maxHeight: 260,
+                              overflowY: 'auto'
+                            }}
+                          >
+                            {previewFile?.content || '(empty file)'}
+                          </pre>
+                        )}
+                      </div>
+                    )}
+                  </section>
+                )}
 
-                {detail.recent_runs.length > 0 && (
+                {botCapabilities.runSummaries && detail.recent_runs.length > 0 && (
                   <section style={cardStyle} data-testid="bot-recent-runs-card">
                     <h4 style={sectionTitleStyle}>Recent runs ({detail.recent_runs.length})</h4>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -3565,7 +3597,7 @@ export function BotsPanel({
                                 <span style={{ fontWeight: 500 }}>
                                   {run.routine_id || 'Manual run'}
                                 </span>
-                                {run.catch_up && <Badge label="Wake catch-up" tone="ok" />}
+                                {botCapabilities.wakeCatchup && run.catch_up && <Badge label="Wake catch-up" tone="ok" />}
                               </div>
                               {run.error && (
                                 <span style={{ fontSize: 11, color: 'var(--c-err-text)' }}>
