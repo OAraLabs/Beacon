@@ -12,9 +12,8 @@ and pausing to ask you for approval). Embedded integrations also get their own t
 
 > **Prometheus version note:** the bot controls from `#162`–`#166` need **Prometheus 0.10.5**. Beacon sends them only
 > when you set them, and an older daemon refuses a bot that sets them. The controls from `#169` (wake catch-up for routines, folder triggers, the
-> bot workspace file browser and run summaries) need a Prometheus release **after 0.10.5**. Until then, a 0.10.5
-> daemon refuses to save a bot that uses wake catch-up or a folder trigger, and the file browser and run summaries
-> don't work yet.
+> bot workspace file browser and run summaries) need a Prometheus release **after 0.10.5**. Beacon shows each one
+> only when the connected Prometheus says it supports it (`#171`), so with 0.10.5 they stay hidden.
 
 ### Bots
 - **Chat first (`#168`).** Choosing a bot opens its live conversation inside Bots, with a strip for its routine,
@@ -30,6 +29,8 @@ and pausing to ask you for approval). Embedded integrations also get their own t
 - **Event triggers and handoffs (`#166`).** Start a bot from a signed webhook (its secret named by an environment
   variable, never pasted in) or from a chat channel, and let one internal bot hand work to the bots you list.
 - **Wake catch-up, folder triggers, files and run summaries (`#169`,** needs a Prometheus release after 0.10.5).
+- **Those controls appear only when the daemon supports them (`#171`).** Beacon reads what the connected Prometheus
+  advertises and hides each control until it is supported. Settings a bot already has are kept when you edit it.
 
 ### Workspace
 - **Embedded integrations get their own place in Workspace (`#160`).** A connected integration that offers an embedded view now appears as its own tab in Workspace's top bar and opens full height there, and `⌘K` gets an "Open <integration>" command for each one. Workspace → Integrations is shorter: Voice folds into a one-line summary with a Configure toggle, Capabilities into a one-line strip with Details, and each such integration's row has an "Open workspace" button.
