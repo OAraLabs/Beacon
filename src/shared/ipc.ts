@@ -361,6 +361,9 @@ export interface ConnectionStatus {
   /** Whether this Prometheus said, in its latest `subscribed` reply, that it reads git for a conversation's work folder (`git/1`,
    *  @shared/git-daemon). Absent until it has said; `false` for an older Prometheus. */
   gitStatus?: boolean
+  /** Which newer bots features this Prometheus advertised in its latest `subscribed` reply (@shared/bots).
+   *  Absent until `subscribed` arrives (treated as all false); cleared on disconnect so upgrades/rollbacks take effect cleanly. */
+  botCapabilities?: import('./bots').BotCapabilities
   /** Owner of this Prometheus, or an approved device that may only chat (src/shared/device-role.ts), from GET /api/devices after each
    *  connect, and remembered for this address and key from the last answer. Absent until known; Beacon then shows everything. */
   role?: import('./device-role').DeviceRole
