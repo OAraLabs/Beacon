@@ -20,6 +20,9 @@
  * from registry/group sizes) so a silently-skipped section FAILS instead of false-passing. Routes are
  * enumerated programmatically from NAV_VIEWS — never a hardcoded subset. A thrown error exits non-zero.
  */
+import { readFileSync } from 'node:fs'
+import { isHiddenWorkspaceEntry } from '@shared/daemon-api'
+import { navTreeFor } from '@shared/ui-mode'
 import {
   NAV_VIEWS,
   NAV_TREE,
@@ -27,9 +30,11 @@ import {
   RAIL_MAX,
   resolveView,
   flattenNavTree,
+  groupDestination,
   groupForView,
   railDestination,
   railEntryActive,
+  subNavBreaksAfter,
   subNavForView,
   usesPillRow
 } from '@shared/views'
@@ -62,7 +67,7 @@ if (
 }
 
 // Bump these if you add/remove a check (the count guard fails loud and reminds you).
-const FIXED = 41
+const FIXED = 46
 const PER_VIEW = 2
 const PER_GROUP = 4
 
@@ -158,11 +163,73 @@ function main(): void {
   assert(!usesPillRow('coding') && !usesPillRow('loop-manager') && !usesPillRow('handoffs') && !usesPillRow('blackboard'), `Coding draws its second level as a left column, not pills`)
   assert(subNavForView('coding')?.children.join(',') === 'coding,loop-manager,handoffs,blackboard', `…and it is still the SAME second level — a column is presentation, not a different model`)
   assert(
-    subNavForView('files')?.children.join(',') === 'files,artifacts,board,documents,wiki,checkpoints,skills,integrations' &&
+    subNavForView('files')?.children.join(',') === 'artifacts,board,files,wiki,documents,checkpoints,skills,integrations' &&
       subNavForView('toolfeed')?.children.join(',') === 'activity,toolfeed,status,gym' &&
       subNavForView('loop-manager')?.children.join(',') === 'coding,loop-manager,handoffs,blackboard' &&
       subNavForView('sessions')?.children.join(',') === 'chat,sessions',
     `Workspace / Activity / Coding / Chats pill rows carry their expected sub-views`
+  )
+  const workspace = NAV_TREE.find((e) => e.kind === 'group' && e.group.id === 'grp:workspace')!
+  const everydayWorkspace = navTreeFor('everyday').find((e) => e.kind === 'group' && e.group.id === 'grp:workspace')!
+  assert(
+    railDestination(workspace) === 'artifacts' &&
+      groupDestination(workspace) === 'artifacts' &&
+      groupDestination(workspace, { 'grp:workspace': 'wiki' }) === 'wiki' &&
+      groupDestination(workspace, { 'grp:workspace': 'chat' }) === 'artifacts' &&
+      groupDestination(everydayWorkspace, { 'grp:workspace': 'board' }) === 'documents' &&
+      groupDestination(everydayWorkspace, { 'grp:workspace': 'wiki' }) === 'wiki',
+    `Workspace defaults to Artifacts on a fresh session and honors valid remembered in-session tabs across modes`
+  )
+  const wsBreaks = subNavBreaksAfter('grp:workspace', subNavForView('artifacts')!.children)
+  const everydayBreaks = subNavBreaksAfter(
+    'grp:workspace',
+    everydayWorkspace.kind === 'group' ? everydayWorkspace.group.children : []
+  )
+  const otherBreaks = subNavBreaksAfter('grp:activity', subNavForView('toolfeed')!.children)
+  assert(
+    wsBreaks.size === 2 &&
+      wsBreaks.has('files') &&
+      wsBreaks.has('documents') &&
+      everydayBreaks.size === 0 &&
+      otherBreaks.size === 0,
+    `Workspace SubNav places hairline dividers after Files and Documents in Full mode and omits them on interleaved Everyday order`
+  )
+  assert(
+    isHiddenWorkspaceEntry('.git') &&
+      isHiddenWorkspaceEntry('.venv') &&
+      isHiddenWorkspaceEntry('.DS_Store') &&
+      isHiddenWorkspaceEntry('venv') &&
+      isHiddenWorkspaceEntry('__pycache__') &&
+      !isHiddenWorkspaceEntry('README.md') &&
+      !isHiddenWorkspaceEntry('src') &&
+      !isHiddenWorkspaceEntry('notes.md'),
+    `isHiddenWorkspaceEntry hides dotfiles, venv, and __pycache__ while keeping normal files visible`
+  )
+  const markSrc = readFileSync('src/renderer/src/components/OaraMark.tsx', 'utf8')
+  const tokensSrc = readFileSync('src/renderer/src/theme/tokens.css', 'utf8')
+  assert(
+    markSrc.includes('useId()') &&
+      markSrc.includes('viewBox="0 0 100 100"') &&
+      markSrc.includes('stroke="var(--bg)"') &&
+      markSrc.includes('r="4.8"') &&
+      markSrc.includes('var(--mark-brass-0)') &&
+      markSrc.includes('var(--mark-sang-0)') &&
+      tokensSrc.includes('--mark-brass-0: #e3d6ad;') &&
+      tokensSrc.includes('--mark-brass-1: #c2ae7c;') &&
+      tokensSrc.includes('--mark-brass-2: #8a7a4e;') &&
+      tokensSrc.includes('--mark-sang-0: #d95745;') &&
+      tokensSrc.includes('--mark-sang-1: #9e3328;'),
+    `OaraMark uses the finalized ΩA crest with scoped gradient IDs, warm Brass/Sanguine tokens, var(--bg) cutout, and 4.8px dot`
+  )
+  const mainViewSrc = readFileSync('src/renderer/src/components/MainView.tsx', 'utf8')
+  const filesPanelSrc = readFileSync('src/renderer/src/components/FilesPanel.tsx', 'utf8')
+  assert(
+    mainViewSrc.includes('lastWorkspaceView') &&
+      mainViewSrc.includes('workspaceCounts') &&
+      mainViewSrc.includes("if (role !== 'owner')") &&
+      filesPanelSrc.includes('files-toggle-hidden') &&
+      filesPanelSrc.includes('isHiddenWorkspaceEntry'),
+    `MainView wires remembered Workspace tab + owner-only counts and FilesPanel wires the Show hidden toggle`
   )
 
   // ── fail-loud count guard (plain code, not an assert — avoids self-counting) ──
