@@ -850,7 +850,38 @@
   --font-ui: 'Inter Variable', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-body: 'Inter Variable', -apple-system, BlinkMacSystemFont, sans-serif;
 }
+[data-font='system'] {
+  --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif;
+  --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif;
+  --font-body: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif;
+}
 [data-font='mono'] {
   --font-ui: 'Optima', 'Ysabeau Variable', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-body: 'IBM Plex Mono', 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* ===== Custom skin radius scales (data-radius on <html>) ===== */
+[data-radius='sharp'] {
+  --r-1: 2px;
+  --r-2: 3px;
+  --r-3: 4px;
+  --r-4: 6px;
+  --r-5: 6px;
+  --r-round: 6px;
+}
+[data-radius='balanced'] {
+  --r-1: 5px;
+  --r-2: 7px;
+  --r-3: 9px;
+  --r-4: 14px;
+  --r-5: 14px;
+  --r-round: 20px;
+}
+[data-radius='round'] {
+  --r-1: 8px;
+  --r-2: 12px;
+  --r-3: 16px;
+  --r-4: 20px;
+  --r-5: 22px;
+  --r-round: 999px;
 }

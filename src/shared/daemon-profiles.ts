@@ -8,6 +8,7 @@ import { SAVED_PROMPTS_KEY } from './saved-prompts'
 import { LASSO_SETTINGS_KEY } from './lasso'
 import { UI_MODE_KEY } from './ui-mode'
 import { FONT_PRESET_KEY } from './typography'
+import { ACTIVE_CUSTOM_SKIN_KEY, CUSTOM_SKINS_KEY } from './custom-skin'
 import { GYM_ADDRESS_KEY } from './gym'
 import { ARTIFACT_CDN_SETTING_KEY } from './artifact-runtime'
 import { GYM_CONTROL_ADDRESS_KEY } from './gym-control'
@@ -93,7 +94,9 @@ export const BEACON_SETTING_KEYS: readonly string[] = [
   SAVED_PROMPTS_KEY, // saved prompts are the person's, whichever Prometheus they are talking to
   LASSO_SETTINGS_KEY, // Screen Lasso hotkey and custom presets are this Beacon's local preferences
   UI_MODE_KEY, // everyday or full: how this person likes Beacon
-  FONT_PRESET_KEY, // editorial/classic/sans/mono: how this person likes Beacon's typography
+  FONT_PRESET_KEY, // editorial/classic/sans/system/mono: how this person likes Beacon's typography
+  CUSTOM_SKINS_KEY, // user's saved custom skins library (Beacon-wide, across Prometheus instances)
+  ACTIVE_CUSTOM_SKIN_KEY, // active custom skin overlay (Beacon-wide; cleared when picking a Codex plate)
   ARMILLA_FRAME_KEY, // santucci/keplerian/astrolabe: watchmaker instrument frame for Armilla v2
   'voice:route', // @shared/speech-route VOICE_ROUTE_KEY: which path voice takes on this Mac (the daemon's speech route, or the legacy bridge)
   GYM_ADDRESS_KEY, // where the gym's status is: one gym, whichever Prometheus is open

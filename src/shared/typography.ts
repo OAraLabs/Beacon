@@ -4,7 +4,7 @@
  * while `'classic'` preserves Beacon's original EB Garamond serif feel for users who prefer it.
  */
 
-export const FONT_PRESETS = ['editorial', 'classic', 'sans', 'mono'] as const
+export const FONT_PRESETS = ['editorial', 'classic', 'sans', 'system', 'mono'] as const
 export type FontPreset = (typeof FONT_PRESETS)[number]
 
 export const DEFAULT_FONT_PRESET: FontPreset = 'editorial'
@@ -38,6 +38,13 @@ export const FONT_PRESET_META: readonly FontPresetMeta[] = [
     label: 'Modern Sans',
     pair: 'Inter',
     epithet: 'Clean geometric sans across chrome and replies',
+    sample: 'Verify every plan before execution.'
+  },
+  {
+    id: 'system',
+    label: 'System UI',
+    pair: 'SF Pro · Native',
+    epithet: 'Clean native Apple / OS typography across chrome and replies',
     sample: 'Verify every plan before execution.'
   },
   {

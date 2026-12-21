@@ -10,8 +10,27 @@ import {
 } from '@shared/theme'
 import { FONT_PRESET_META, type FontPreset } from '@shared/typography'
 import { ARTIFACT_CDN_SETTING_KEY } from '@shared/artifact-runtime'
+import {
+  BUILTIN_CUSTOM_SKINS,
+  CUSTOM_SKIN_CHROME_LABEL,
+  customSkinsEqual,
+  customSkinToSnapshot,
+  type CustomSkinSpec
+} from '@shared/custom-skin'
 import { useEffect, useState } from 'react'
-import { currentFontPreset, currentThemeChoice, onFontPresetChange, setFontPreset, setThemeChoice } from '../theme/apply-theme'
+import {
+  applyCustomSkin,
+  clearCustomSkin,
+  currentCustomSkin,
+  currentFontPreset,
+  currentThemeChoice,
+  deleteSavedCustomSkin,
+  listSavedCustomSkins,
+  onCustomSkinChange,
+  onFontPresetChange,
+  setFontPreset,
+  setThemeChoice
+} from '../theme/apply-theme'
 
 // Config → Skin. The handoff is explicit: "the skin label belongs in Config, not the header of
 // every session", so the plate moved off the thread header and this is where it landed. Screen 4
@@ -30,17 +49,30 @@ export function SkinTab() {
   const [choice, setLocal] = useState<ThemeChoice>(() => currentThemeChoice() ?? THEMES[0])
   const [worn, setWorn] = useState<Theme>(() => (document.documentElement.getAttribute('data-theme') as Theme) ?? THEMES[0])
   const [font, setFontLocal] = useState<FontPreset>(() => currentFontPreset())
+  const [activeCustom, setActiveCustom] = useState<CustomSkinSpec | null>(() => currentCustomSkin())
+  const [savedSkins, setSavedSkins] = useState<CustomSkinSpec[]>([])
   const [allowArtifactCdn, setAllowArtifactCdn] = useState(false)
 
   useEffect(() => {
     setLocal(currentThemeChoice() ?? THEMES[0])
     setWorn((document.documentElement.getAttribute('data-theme') as Theme) ?? THEMES[0])
     setFontLocal(currentFontPreset())
+    setActiveCustom(currentCustomSkin())
+    void listSavedCustomSkins().then(setSavedSkins).catch(() => undefined)
     void window.beacon?.settings
       .get(ARTIFACT_CDN_SETTING_KEY)
       .then((v) => setAllowArtifactCdn(v === '1'))
       .catch(() => undefined)
-    return onFontPresetChange(setFontLocal)
+    const offFont = onFontPresetChange(setFontLocal)
+    const offCustom = onCustomSkinChange((spec) => {
+      setActiveCustom(spec)
+      setFontLocal(currentFontPreset())
+      void listSavedCustomSkins().then(setSavedSkins).catch(() => undefined)
+    })
+    return () => {
+      offFont()
+      offCustom()
+    }
   }, [])
 
   // While SYSTEMA is worn, an OS flip changes the resolved plate — apply-theme re-skins the document,
@@ -60,10 +92,19 @@ export function SkinTab() {
     void setThemeChoice(c).then(setWorn)
   }
 
+  const pickCustom = (spec: CustomSkinSpec): void => {
+    void applyCustomSkin(spec)
+  }
+
+  const removeSaved = (id: string): void => {
+    void deleteSavedCustomSkin(id).then(setSavedSkins)
+  }
+
   const pickFont = (f: FontPreset): void => {
     setFontLocal(f)
     void setFontPreset(f)
   }
+  const userSavedSkins = savedSkins.filter((s) => !BUILTIN_CUSTOM_SKINS.some((b) => customSkinsEqual(b, s)))
   return (
     <div className="skin-tab">
       <p className="skin-tab-lede">
@@ -73,9 +114,9 @@ export function SkinTab() {
       </p>
       <div className="skin-grid" role="radiogroup" aria-label="Skin">
         <button
-          className={`skin-card${choice === SYSTEM_CHOICE ? ' is-active' : ''}`}
+          className={`skin-card${!activeCustom && choice === SYSTEM_CHOICE ? ' is-active' : ''}`}
           role="radio"
-          aria-checked={choice === SYSTEM_CHOICE}
+          aria-checked={!activeCustom && choice === SYSTEM_CHOICE}
           onClick={() => pick(SYSTEM_CHOICE)}
           title={choice === SYSTEM_CHOICE ? `${SYSTEM_LABEL} — wearing ${THEME_LABEL[worn]} right now` : SYSTEM_EPITHET}
         >
@@ -90,10 +131,10 @@ export function SkinTab() {
         {THEMES.map((t) => (
           <button
             key={t}
-            className={`skin-card${choice === t ? ' is-active' : ''}`}
+            className={`skin-card${!activeCustom && choice === t ? ' is-active' : ''}`}
             data-theme={t}
             role="radio"
-            aria-checked={choice === t}
+            aria-checked={!activeCustom && choice === t}
             onClick={() => pick(t)}
           >
             <span className="skin-card-bands" aria-hidden>
@@ -106,6 +147,100 @@ export function SkinTab() {
           </button>
         ))}
       </div>
+
+      <section className="font-picker-section" aria-labelledby="custom-skins-heading" data-testid="custom-skins-section">
+        <div className="font-picker-head">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <h3 id="custom-skins-heading" className="font-picker-title">Custom Skins &amp; Clean Presets</h3>
+            {activeCustom ? (
+              <button
+                type="button"
+                className="custom-skin-btn"
+                onClick={() => void clearCustomSkin()}
+                data-testid="custom-skin-reset-codex"
+              >
+                Return to Codex ({activeCustom.name})
+              </button>
+            ) : null}
+          </div>
+          <p className="skin-tab-lede">
+            Minimalist Apple / iOS and workstation styles, plus any custom skin you ask Prometheus to design in chat (e.g. “make Beacon look like iOS dark mode with emerald accents”). Every custom skin is strictly color-validated and WCAG contrast-repaired.
+          </p>
+        </div>
+
+        <div className="custom-skin-grid" role="radiogroup" aria-label="Curated clean skins">
+          {BUILTIN_CUSTOM_SKINS.map((spec) => {
+            const snap = customSkinToSnapshot(spec)
+            const isSelected = customSkinsEqual(activeCustom, spec)
+            return (
+              <button
+                key={spec.id}
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
+                className={`custom-skin-tile${isSelected ? ' is-active' : ''}`}
+                onClick={() => pickCustom(spec)}
+                data-testid={`custom-skin-tile-${spec.id}`}
+              >
+                <span className="custom-skin-tile-bands" aria-hidden="true">
+                  <span className="custom-skin-tile-band" style={{ background: snap.vars['--paper'] }} />
+                  <span className="custom-skin-tile-band" style={{ background: snap.vars['--node'] }} />
+                  <span className="custom-skin-tile-band" style={{ background: snap.vars['--sang'] }} />
+                </span>
+                <span style={{ fontSize: 13, fontWeight: 600 }}>{spec.name}</span>
+                <span style={{ fontSize: 11, color: 'var(--ink2)' }}>
+                  {spec.epithet ?? CUSTOM_SKIN_CHROME_LABEL[spec.chrome]}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+        {userSavedSkins.length > 0 ? (
+          <div className="custom-skin-grid" role="list" aria-label="Saved custom skins" style={{ marginTop: 10 }}>
+            {userSavedSkins.map((spec) => {
+              const snap = customSkinToSnapshot(spec)
+              const isSelected = customSkinsEqual(activeCustom, spec)
+              return (
+                <div
+                  key={spec.id}
+                  role="listitem"
+                  className={`custom-skin-tile${isSelected ? ' is-active' : ''}`}
+                  style={{ cursor: 'default' }}
+                  data-testid={`saved-custom-skin-${spec.id}`}
+                >
+                  <span className="custom-skin-tile-bands" aria-hidden="true">
+                    <span className="custom-skin-tile-band" style={{ background: snap.vars['--paper'] }} />
+                    <span className="custom-skin-tile-band" style={{ background: snap.vars['--node'] }} />
+                    <span className="custom-skin-tile-band" style={{ background: snap.vars['--sang'] }} />
+                  </span>
+                  <span style={{ fontSize: 13, fontWeight: 600 }}>{spec.name}</span>
+                  <span style={{ fontSize: 11, color: 'var(--ink2)' }}>
+                    {spec.epithet ?? CUSTOM_SKIN_CHROME_LABEL[spec.chrome]}
+                  </span>
+                  <div className="custom-skin-actions" style={{ marginTop: 2 }}>
+                    <button
+                      type="button"
+                      className={`custom-skin-btn${isSelected ? ' is-active' : ''}`}
+                      aria-pressed={isSelected}
+                      onClick={() => pickCustom(spec)}
+                    >
+                      {isSelected ? 'Active ✓' : 'Wear'}
+                    </button>
+                    <button
+                      type="button"
+                      className="custom-skin-btn"
+                      onClick={() => removeSaved(spec.id)}
+                      aria-label={`Delete custom skin ${spec.name}`}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        ) : null}
+      </section>
 
       <section className="font-picker-section" aria-labelledby="font-picker-heading">
         <div className="font-picker-head">
