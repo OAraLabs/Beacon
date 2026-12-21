@@ -42,6 +42,7 @@ export interface HomeApproval {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null)
+const nonBlank = (v: unknown): string | null => (typeof v === 'string' && v.trim().length > 0 ? v : null)
 
 // ── tools ────────────────────────────────────────────────────────────────────
 
@@ -79,8 +80,8 @@ export function effectiveTier(home: HomeApproval): HomeTier {
 
 function coerceDevice(raw: unknown): HomeDevice | null {
   if (!isObj(raw)) return null
-  const id = str(raw.id)
-  const name = str(raw.name)
+  const id = nonBlank(raw.id)
+  const name = nonBlank(raw.name)
   if (!id || !name) return null
   return {
     id,
@@ -94,11 +95,19 @@ function coerceDevice(raw: unknown): HomeDevice | null {
   }
 }
 
-/** The wire's `home` (snake_case) → HomeApproval, or undefined when there is nothing usable (→ the generic card). */
+/** The wire's `home` (snake_case) → HomeApproval, or undefined when any device lacks a usable unique id or name (→ the generic card). */
 export function coerceHome(raw: unknown): HomeApproval | undefined {
-  if (!isObj(raw) || !Array.isArray(raw.devices)) return undefined
-  const devices = raw.devices.map(coerceDevice).filter((d): d is HomeDevice => d !== null)
-  if (devices.length === 0) return undefined
+  if (!isObj(raw) || !Array.isArray(raw.devices) || raw.devices.length === 0) return undefined
+  const devices: HomeDevice[] = []
+  const seenIds = new Set<string>()
+  for (let i = 0; i < raw.devices.length; i++) {
+    const d = coerceDevice(raw.devices[i])
+    if (!d) return undefined
+    const key = d.id.trim()
+    if (seenIds.has(key)) return undefined
+    seenIds.add(key)
+    devices.push(d)
+  }
   return { tier: coerceTier(raw.tier), tierReason: str(raw.tier_reason), devices }
 }
 
@@ -124,6 +133,10 @@ export interface HomeCardView {
   tierGlyph: TierGlyph
   tierReason: string | null
   title: string
+  /** Device count from the call's targets when Prometheus supplied them, falling back to the preview's devices. */
+  deviceCount: number
+  /** Human-readable count label ("1 device" / "N devices") matching `deviceCount`. */
+  deviceCountLabel: string
   rows: HomeRow[]
   hiddenCount: number
   moreLabel: string | null
@@ -140,6 +153,7 @@ export const CRITICAL_NOTE =
 
 interface CardSource {
   home?: HomeApproval
+  extensionClaim?: { targets?: readonly string[] }
   extents?: Record<string, string>
   onceOnly?: boolean
   workerTaskId?: string
@@ -174,12 +188,18 @@ export function homeCardView(a: CardSource, expanded = false): HomeCardView {
   const rows = collapse ? all.slice(0, COLLAPSE_AFTER) : all
   const hiddenCount = all.length - rows.length
   const critical = tier === 'critical'
+  const callTargets = a.extensionClaim?.targets
+  const deviceCount =
+    Array.isArray(callTargets) && callTargets.length > 0 ? callTargets.length : home.devices.length
+  const deviceCountLabel = deviceCount === 1 ? '1 device' : `${deviceCount} devices`
   return {
     tier,
     tierWord: word,
     tierGlyph: glyph,
     tierReason: home.tierReason,
-    title: home.devices.length === 1 ? home.devices[0].name : `${home.devices.length} devices`,
+    title: deviceCount === 1 && home.devices.length === 1 ? home.devices[0].name : deviceCountLabel,
+    deviceCount,
+    deviceCountLabel,
     rows,
     hiddenCount,
     moreLabel: hiddenCount > 0 ? `and ${hiddenCount} more` : null,

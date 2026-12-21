@@ -16,18 +16,29 @@ import {
   BOT_STARTER_ARCHETYPES,
   UNGROUPED_FILTER,
   botBudgetTone,
+  botBrowserSessionPath,
+  botBrowserSignInPath,
   botDetailPath,
   botDisablePath,
   botDraftFromArchetype,
   botEnablePath,
+  botFileReadPath,
+  botFilesPath,
   botFormDraftFromSummary,
   botGrantRunModePath,
   botGrantsPath,
   botGroupsList,
+  botModelSummaryLabel,
   botRunPath,
   botSessionId,
   botSpendPct,
   botTagsList,
+  botThreadKindAndLabel,
+  botThreadsForBot,
+  botTriggersPath,
+  fmtApprovalModeBadge,
+  parseBotSummary,
+  parseBotTriggersStatus,
   buildBotPayload,
   effectiveBotGeometry,
   effectiveBotPigment,
@@ -36,6 +47,7 @@ import {
   filterBots,
   fmtDeploymentBadge,
   fmtExposureBadge,
+  fmtFileSize,
   fmtGrantRunModeBadge,
   fmtMemoryBadge,
   fmtUsd,
@@ -47,15 +59,25 @@ import {
   isBotsRouteMissing,
   isLocalBotBackend,
   isValidBotId,
+  isValidBotSkillName,
+  isValidWatchFolderGlob,
+  mergeBotSkill,
   mergeBotVisualTags,
+  normalizeBotSkills,
+  normalizeBrowserDomain,
+  parseBotBrowserSessionStatus,
   parseBotConfirmChallenge,
   parseBotDetail,
   parseBotErrorMessage,
   parseBotGrant,
   parseBotGrantRunModeResult,
   parseBotRunResult,
+  parseBotSessionId,
   parseBotVisualsFromTags,
+  parseBotWorkspaceFileRead,
+  parseBotWorkspaceFiles,
   parseBotsRoster,
+  parseBrowserDomainsText,
   parseCsvList,
   slugifyBotId,
   validateBotFormDraft
@@ -69,7 +91,7 @@ function assert(cond: boolean, label: string): void {
   if (!cond) failures++
 }
 
-const EXPECTED = 44
+const EXPECTED = 78
 process.on('exit', () => {
   if (checks !== EXPECTED) {
     console.error(`[bots-smoke] FAIL — ran ${checks} checks, expected ${EXPECTED}`)
@@ -574,6 +596,141 @@ assert(
   'all starter archetypes pass create validation with safe isolated defaults and API bots require positive USD cap'
 )
 
+// Per-bot mcp_tools parsing, validation, and backward-compatible payload emission
+const botWithMcp = parseBotSummary({
+  id: 'mail-triage',
+  name: 'Mail Triage',
+  exposure: 'internal',
+  memory: 'isolated',
+  profile: 'research',
+  enabled: true,
+  workspace: '/tmp/ws',
+  model: { backend: 'local', plan: 'local', model: null },
+  limits: { spend_daily_usd: 5, max_turns_per_run: 12 },
+  allowed_tools: [],
+  mcp_tools: ['mcp__gmail__list_messages'],
+  extra_critical: { tools: [], commands: [], paths: [] },
+  routines: []
+})
+assert(
+  botWithMcp !== null && botWithMcp.mcp_tools.join(',') === 'mcp__gmail__list_messages',
+  'parseBotSummary parses mcp_tools cleanly'
+)
+const internalDraft = { ...draft, exposure: 'internal' as const }
+const mcpCreatePayload = buildBotPayload(
+  { ...internalDraft, mcpTools: ['mcp__gmail__list_messages', 'mcp__gmail__list_messages'] },
+  'create'
+)
+const noMcpCreatePayload = buildBotPayload({ ...internalDraft, mcpTools: [] }, 'create')
+const clearMcpEditPayload = buildBotPayload({ ...internalDraft, mcpTools: [] }, 'edit', {
+  initialMcpTools: ['mcp__gmail__list_messages']
+})
+const switchExposureClearPayload = buildBotPayload(
+  { ...draft, exposure: 'internet-facing', mcpTools: [] },
+  'edit',
+  { initialMcpTools: ['mcp__gmail__list_messages'] }
+)
+assert(
+  Array.isArray(mcpCreatePayload.mcp_tools) &&
+    (mcpCreatePayload.mcp_tools as string[]).join(',') === 'mcp__gmail__list_messages' &&
+    !('mcp_tools' in noMcpCreatePayload) &&
+    Array.isArray(clearMcpEditPayload.mcp_tools) &&
+    (clearMcpEditPayload.mcp_tools as string[]).length === 0 &&
+    Array.isArray(switchExposureClearPayload.mcp_tools) &&
+    (switchExposureClearPayload.mcp_tools as string[]).length === 0,
+  'buildBotPayload emits deduplicated mcp_tools when assigned, omits when empty for older daemons, and sends [] when clearing or switching to internet-facing'
+)
+assert(
+  validateBotFormDraft(
+    { ...draft, exposure: 'internet-facing', profile: 'minimal', mcpTools: ['mcp__gmail__list_messages'] },
+    'create'
+  )?.includes('MCP connector tools') === true,
+  'validateBotFormDraft refuses MCP connector tools on internet-facing bots'
+)
+
+// Phase 2: approval_mode, pending_approvals_count, always_ask / unattended approval push
+const askBot = parseBotSummary({
+  id: 'ops-ask',
+  name: 'Ops Ask',
+  exposure: 'internal',
+  memory: 'isolated',
+  approval_mode: 'ask',
+  pending_approvals_count: 2,
+  profile: 'coder',
+  enabled: true,
+  workspace: '/tmp/ws',
+  model: { backend: 'local', plan: 'local', model: null },
+  limits: { spend_daily_usd: 5, max_turns_per_run: 12 },
+  allowed_tools: [],
+  extra_critical: { tools: [], commands: [], paths: [] },
+  routines: []
+})
+const askInetBot = parseBotSummary({
+  id: 'inet-ask',
+  name: 'Inet Ask',
+  exposure: 'internet-facing',
+  memory: 'isolated',
+  approval_mode: 'ask',
+  profile: 'minimal',
+  enabled: true,
+  workspace: '/tmp/ws',
+  model: { backend: 'local', plan: 'local', model: null },
+  limits: { spend_daily_usd: 5, max_turns_per_run: 12 },
+  allowed_tools: ['read_file'],
+  extra_critical: { tools: [], commands: [], paths: [] },
+  routines: []
+})
+assert(
+  askBot !== null &&
+    askBot.approval_mode === 'ask' &&
+    askBot.pending_approvals_count === 2 &&
+    askInetBot !== null &&
+    askInetBot.approval_mode === 'fail' &&
+    fmtApprovalModeBadge('ask').tone === 'ok' &&
+    fmtApprovalModeBadge('fail').tone === 'muted',
+  'parseBotSummary reads approval_mode + pending_approvals_count and fails closed to fail on internet-facing bots'
+)
+const internalDraftP2 = { ...draft, exposure: 'internal' as const }
+const askPayload = buildBotPayload({ ...internalDraftP2, approvalMode: 'ask' }, 'create')
+const failPayload = buildBotPayload({ ...internalDraftP2, approvalMode: 'fail' }, 'create')
+const resetAskPayload = buildBotPayload({ ...internalDraftP2, approvalMode: 'fail' }, 'edit', {
+  initialApprovalMode: 'ask'
+})
+assert(
+  askPayload.approval_mode === 'ask' &&
+    !('approval_mode' in failPayload) &&
+    resetAskPayload.approval_mode === 'fail',
+  'buildBotPayload emits approval_mode when ask, omits fail for older daemons, and sends fail when resetting'
+)
+assert(
+  validateBotFormDraft(
+    { ...draft, exposure: 'internet-facing', profile: 'minimal', approvalMode: 'ask' },
+    'create'
+  )?.includes('fail closed') === true,
+  'validateBotFormDraft refuses approval_mode=ask on internet-facing bots'
+)
+const alwaysAskPush = rawToApproval({
+  request_id: 'r-aa',
+  tool_name: 'mcp__paypal__send_money',
+  description: 'Send $50',
+  created_at: 1700000000,
+  bot_id: 'ops-ask',
+  always_ask: true,
+  unattended: true,
+  once_only: true,
+  critical: true
+})
+assert(
+  alwaysAskPush !== null &&
+    alwaysAskPush.alwaysAsk === true &&
+    alwaysAskPush.unattended === true &&
+    alwaysAskPush.onceOnly === true &&
+    ownerAppr !== null &&
+    !('alwaysAsk' in ownerAppr) &&
+    !('unattended' in ownerAppr),
+  'rawToApproval maps always_ask and unattended flags while leaving ordinary requests byte-identical'
+)
+
 // Static security invariants on BotsPanel, BotEditorForm, and rest.ts
 const panelSrc = readFileSync('src/renderer/src/components/BotsPanel.tsx', 'utf8')
 const editorSrc = readFileSync('src/renderer/src/components/BotEditorForm.tsx', 'utf8')
@@ -589,11 +746,611 @@ assert(
     panelSrc.includes('revokeBotGrants(detail.bot.id)') &&
     panelSrc.includes('pendingGrantPromote') &&
     panelSrc.includes('botGrantRunModePath') &&
+    panelSrc.includes('botBrowserSessionPath') &&
+    panelSrc.includes('botBrowserSignInPath') &&
+    panelSrc.includes('browserBusyByBot') &&
+    panelSrc.includes('botTriggersPath') &&
     panelSrc.includes('pendingEnable') &&
     panelSrc.includes('pendingPurge') &&
+    panelSrc.includes('pendingSkillAttach') &&
+    panelSrc.includes('bot-teach-drawer') &&
     editorSrc.includes('parseBotConfirmChallenge') &&
     editorSrc.includes('confirm_token') &&
+    editorSrc.includes('bot-triggers-editor') &&
+    editorSrc.includes('bot-delegation-editor') &&
     restSrc.includes('isBotsConfirmablePath') &&
     restSrc.includes('isBotRunPath'),
   'BotsPanel, BotEditorForm, and rest.ts enforce server confirm_token flows, per-bot async scoping, grant run-mode confirm gate, and bot run timeouts'
+)
+
+// Phase 3: Bot skills parsing, validation, merging, and v0.10.4-compatible payload emission
+const skillsBot = parseBotSummary({
+  ...roster.bots[0],
+  skills: ['triage-pr', 'Triage-PR', ' ', 'deploy-staging']
+})
+assert(
+  skillsBot !== null &&
+    skillsBot.skills.join(',') === 'triage-pr,deploy-staging' &&
+    normalizeBotSkills(['a', 'A', 'b']).join(',') === 'a,b' &&
+    mergeBotSkill(['triage-pr'], 'TRIAGE-PR').join(',') === 'triage-pr' &&
+    mergeBotSkill(['triage-pr'], 'commit').join(',') === 'triage-pr,commit',
+  'parseBotSummary, normalizeBotSkills, and mergeBotSkill deduplicate bot skills case-insensitively'
+)
+
+assert(
+  isValidBotSkillName('triage-pr') &&
+    isValidBotSkillName('Deploy Staging') &&
+    !isValidBotSkillName('../etc/passwd') &&
+    !isValidBotSkillName('sub/skill') &&
+    !isValidBotSkillName('line1\nline2') &&
+    validateBotFormDraft({ ...draft, skills: ['../bad'] }, 'create')?.includes('Invalid skill name') === true &&
+    validateBotFormDraft(
+      { ...draft, skills: Array.from({ length: 65 }, (_, i) => `skill-${i}`) },
+      'create'
+    )?.includes('at most 64 skills') === true,
+  'validateBotFormDraft enforces strict skill name rules and 64-skill cap'
+)
+
+const createNoSkills = buildBotPayload({ ...draft, skills: [] }, 'create')
+const createWithSkills = buildBotPayload({ ...draft, skills: ['commit', 'Commit', 'triage-pr'] }, 'create')
+assert(
+  !('skills' in createNoSkills) &&
+    Array.isArray(createWithSkills.skills) &&
+    (createWithSkills.skills as string[]).join(',') === 'commit,triage-pr',
+  'buildBotPayload omits empty skills on create (v0.10.4 compat) and emits deduplicated skills when selected'
+)
+
+const editUnchangedEmpty = buildBotPayload({ ...draft, skills: [] }, 'edit', { initialSkills: [] })
+const editClearedSkills = buildBotPayload({ ...draft, skills: [] }, 'edit', { initialSkills: ['commit'] })
+assert(
+  !('skills' in editUnchangedEmpty) &&
+    Array.isArray(editClearedSkills.skills) &&
+    (editClearedSkills.skills as string[]).length === 0,
+  'buildBotPayload omits empty skills on edit when unchanged, and sends skills: [] when clearing previously assigned skills'
+)
+
+// Phase 4: Bot browser domain validation, session path checks, status parsing & backward-compatible payload emission
+assert(
+  isAllowedDaemonPath(botBrowserSessionPath('webbot')) &&
+    isAllowedDaemonPath(botBrowserSignInPath('webbot')) &&
+    botBrowserSessionPath('WebBot') === '/api/bots/webbot/browser-session' &&
+    botBrowserSignInPath('WebBot') === '/api/bots/webbot/browser-session/sign-in',
+  'bot browser-session and sign-in paths are normalized and pass isAllowedDaemonPath'
+)
+
+const domParsed = parseBrowserDomainsText('GitHub.com, *.linear.app, github.com')
+assert(
+  domParsed.valid.join(',') === 'github.com,*.linear.app' &&
+    domParsed.invalid.length === 0 &&
+    normalizeBrowserDomain('localhost') === null &&
+    normalizeBrowserDomain('127.0.0.1') === null &&
+    normalizeBrowserDomain('127.0.0.0x1') === null &&
+    normalizeBrowserDomain('0x7f.0x0.0x0.0x1') === null &&
+    normalizeBrowserDomain('169.254.169.0xfe') === null &&
+    normalizeBrowserDomain('169.254.169.254') === null &&
+    normalizeBrowserDomain('https://github.com') === null &&
+    normalizeBrowserDomain('*.com') === null &&
+    normalizeBrowserDomain('printer.local') === null,
+  'normalizeBrowserDomain and parseBrowserDomainsText enforce strict public domain fencing'
+)
+
+const botWithBrowser = parseBotSummary({
+  ...botWithMcp,
+  browser: { enabled: true, persistent: true, allowed_domains: ['GitHub.com', 'localhost', '*.linear.app'] }
+})
+const bStatus = parseBotBrowserSessionStatus({
+  bot_id: 'mail-triage',
+  enabled: true,
+  persistent: true,
+  allowed_domains: ['github.com'],
+  profile_exists: true,
+  has_session_data: true,
+  playwright_available: true,
+  sign_in_active: false
+})
+assert(
+  botWithBrowser !== null &&
+    botWithBrowser.browser.enabled === true &&
+    botWithBrowser.browser.persistent === true &&
+    botWithBrowser.browser.allowed_domains.join(',') === 'github.com,*.linear.app' &&
+    bStatus !== null &&
+    bStatus.has_session_data === true,
+  'parseBotSummary and parseBotBrowserSessionStatus parse browser config and session status cleanly'
+)
+
+const noBrowserPayload = buildBotPayload({ ...internalDraft, browserEnabled: false }, 'create')
+const onBrowserPayload = buildBotPayload(
+  {
+    ...internalDraft,
+    browserEnabled: true,
+    browserPersistent: true,
+    browserDomainsText: 'github.com, *.linear.app'
+  },
+  'create'
+)
+const disableBrowserPayload = buildBotPayload(
+  { ...internalDraft, browserEnabled: false, browserPersistent: false, browserDomainsText: '' },
+  'edit',
+  { initialBrowserEnabled: true }
+)
+assert(
+  !('browser' in noBrowserPayload) &&
+    typeof onBrowserPayload.browser === 'object' &&
+    onBrowserPayload.browser !== null &&
+    (onBrowserPayload.browser as { enabled?: boolean; persistent?: boolean; allowed_domains?: string[] }).enabled === true &&
+    (onBrowserPayload.browser as { persistent?: boolean }).persistent === true &&
+    (onBrowserPayload.browser as { allowed_domains?: string[] }).allowed_domains?.join(',') === 'github.com,*.linear.app' &&
+    (disableBrowserPayload.browser as { enabled?: boolean })?.enabled === false &&
+    validateBotFormDraft(
+      { ...internalDraft, browserEnabled: true, browserDomainsText: '' },
+      'create'
+    )?.includes('at least one allowed public HTTPS domain') === true &&
+    validateBotFormDraft(
+      { ...draft, exposure: 'internet-facing', profile: 'minimal', browserEnabled: true, browserDomainsText: 'github.com' },
+      'create'
+    )?.includes('Internet-facing bots cannot enable browser') === true,
+  'buildBotPayload emits browser cleanly, omits when disabled for older daemons, and validateBotFormDraft enforces domain fence & internal-only rule'
+)
+
+// Local-first bot powers: workspace files paths/parsers, folder triggers, wake catch-up & operational telemetry
+assert(
+  isAllowedDaemonPath(botFilesPath('Research_Bot')) &&
+    isAllowedDaemonPath(botFilesPath('Research_Bot', 'reports/daily summary.md')) &&
+    isAllowedDaemonPath(botFileReadPath('Research_Bot', 'reports/daily summary.md')) &&
+    isAllowedDaemonPath(botFileReadPath('Research_Bot', 'v1..v2.diff')) &&
+    !isAllowedDaemonPath(botFileReadPath('Research_Bot', '../etc/passwd')) &&
+    !isAllowedDaemonPath(botFilesPath('Research_Bot', 'sub/../../etc')) &&
+    !isAllowedDaemonPath(botFileReadPath('Research_Bot', '/etc/passwd')) &&
+    botFilesPath('Research_Bot') === '/api/bots/research_bot/files' &&
+    botFilesPath('Research_Bot', 'sub/dir') === '/api/bots/research_bot/files?path=sub%2Fdir' &&
+    botFileReadPath('Research_Bot', 'a b.txt') === '/api/bots/research_bot/files/read?path=a%20b.txt' &&
+    botFileReadPath('Research_Bot', 'v1..v2.diff') === '/api/bots/research_bot/files/read?path=v1%2E%2Ev2.diff',
+  'botFilesPath and botFileReadPath normalize bot id, encode safe filenames including .., and keep traversal blocked by isAllowedDaemonPath'
+)
+
+assert(
+  isValidWatchFolderGlob('*.pdf') &&
+    isValidWatchFolderGlob('invoice_*.csv') &&
+    !isValidWatchFolderGlob('') &&
+    !isValidWatchFolderGlob('sub/*.pdf') &&
+    !isValidWatchFolderGlob('a\\b.pdf') &&
+    !isValidWatchFolderGlob('..') &&
+    fmtFileSize(0) === '0 B' &&
+    fmtFileSize(512) === '512 B' &&
+    fmtFileSize(2048) === '2.0 KB' &&
+    fmtFileSize(2 * 1024 * 1024) === '2.0 MB',
+  'isValidWatchFolderGlob rejects path separators/traversal and fmtFileSize formats byte counts cleanly'
+)
+
+const wsFiles = parseBotWorkspaceFiles({
+  workspace: '/tmp/ws',
+  path: 'reports',
+  truncated: false,
+  entries: [
+    { name: 'archive', type: 'dir', size: 0, mtime: 100 },
+    { name: 'summary.md', type: 'file', size: 1234, mtime: 200 },
+    { name: '..', type: 'dir', size: 0, mtime: 0 },
+    { name: 'bad/name', type: 'file', size: 10, mtime: 0 },
+    { name: '', type: 'file', size: 10, mtime: 0 }
+  ]
+})
+const wsRead = parseBotWorkspaceFileRead({
+  path: 'reports/summary.md',
+  size: 1234,
+  binary: false,
+  truncated: true,
+  content: '# Daily Summary'
+})
+const wsBinary = parseBotWorkspaceFileRead({
+  path: 'reports/chart.png',
+  size: 4096,
+  binary: true,
+  truncated: false,
+  content: ''
+})
+assert(
+  wsFiles !== null &&
+    wsFiles.path === 'reports' &&
+    wsFiles.entries.length === 2 &&
+    wsFiles.entries[0].type === 'dir' &&
+    wsFiles.entries[1].size === 1234 &&
+    wsRead !== null &&
+    wsRead.truncated === true &&
+    wsRead.content === '# Daily Summary' &&
+    wsBinary !== null &&
+    wsBinary.binary === true &&
+    parseBotWorkspaceFiles(null) === null &&
+    parseBotWorkspaceFileRead({ size: 5 }) === null,
+  'parseBotWorkspaceFiles and parseBotWorkspaceFileRead parse valid responses and reject malformed payloads'
+)
+
+const rosterWithTelemetry = parseBotsRoster({
+  bots: [],
+  local_queue: { interactive_active: 1, background_active: 1, background_waiting: 2, max_concurrent_bg: 1 },
+  runs_summary: {
+    window_hours: 24,
+    total: 5,
+    completed: 4,
+    failed: 1,
+    timed_out: 0,
+    budget_exceeded: 0,
+    cancelled: 0,
+    paused: 0,
+    catch_up: 2,
+    cost_usd: 0.125
+  }
+})
+const rosterLegacy = parseBotsRoster({ bots: [] })
+assert(
+  rosterWithTelemetry.local_queue?.background_waiting === 2 &&
+    rosterWithTelemetry.local_queue?.interactive_active === 1 &&
+    rosterWithTelemetry.runs_summary?.total === 5 &&
+    rosterWithTelemetry.runs_summary?.catch_up === 2 &&
+    rosterLegacy.local_queue === undefined &&
+    rosterLegacy.runs_summary === undefined,
+  'parseBotsRoster parses local_queue and runs_summary while staying undefined on older daemons'
+)
+
+const detailWithPower = parseBotDetail({
+  bot: {
+    ...botWithMcp,
+    routines: [
+      { id: 'morning', schedule: '0 9 * * *', prompt: 'Brief me', enabled: true, missed_policy: 'run_once', missed_window_hours: 12 }
+    ],
+    watch_folders: [
+      { id: 'drop', path: '/tmp/drop', glob: '*.pdf', prompt: 'Triage PDF', cooldown_seconds: 45, enabled: true }
+    ]
+  },
+  grants: [],
+  recent_spend: [],
+  recent_runs: [
+    {
+      bot_id: 'mail-triage',
+      run_id: 'run-1',
+      routine_id: 'morning',
+      status: 'completed',
+      catch_up: true,
+      cost_usd: 0,
+      started_at: 1797650000,
+      finished_at: 1797650060
+    }
+  ]
+})
+assert(
+  detailWithPower !== null &&
+    detailWithPower.bot.routines[0].missed_policy === 'run_once' &&
+    detailWithPower.bot.routines[0].missed_window_hours === 12 &&
+    detailWithPower.bot.watch_folders.length === 1 &&
+    detailWithPower.bot.watch_folders[0].cooldown_seconds === 45 &&
+    detailWithPower.recent_runs.length === 1 &&
+    detailWithPower.recent_runs[0].catch_up === true,
+  'parseBotDetail parses routine wake catch-up, watch_folders, and recent_runs cleanly'
+)
+
+const skipRoutinePayload = buildBotPayload(
+  {
+    ...internalDraft,
+    routines: [{ id: 'daily', schedule: '0 9 * * *', prompt: 'Hi', enabled: true, missedPolicy: 'skip', missedWindowHours: '6' }]
+  },
+  'create'
+)
+const wakeRoutinePayload = buildBotPayload(
+  {
+    ...internalDraft,
+    routines: [{ id: 'daily', schedule: '0 9 * * *', prompt: 'Hi', enabled: true, missedPolicy: 'run_once', missedWindowHours: '12' }]
+  },
+  'create'
+)
+const badWakeWindowErr = validateBotFormDraft(
+  {
+    ...internalDraft,
+    routines: [{ id: 'daily', schedule: '0 9 * * *', prompt: 'Hi', enabled: true, missedPolicy: 'run_once', missedWindowHours: '99' }]
+  },
+  'create'
+)
+const skipRoutineOut = (skipRoutinePayload.routines as Record<string, unknown>[])[0]
+const wakeRoutineOut = (wakeRoutinePayload.routines as Record<string, unknown>[])[0]
+assert(
+  !('missed_policy' in skipRoutineOut) &&
+    !('missed_window_hours' in skipRoutineOut) &&
+    wakeRoutineOut.missed_policy === 'run_once' &&
+    wakeRoutineOut.missed_window_hours === 12 &&
+    badWakeWindowErr?.includes('1 and 72') === true,
+  'routine missed_policy omits skip default for older daemons, emits run_once + window, and validates 1..72 range'
+)
+
+const noWatchPayload = buildBotPayload({ ...internalDraft, watchFolders: [] }, 'create')
+const withWatchPayload = buildBotPayload(
+  {
+    ...internalDraft,
+    watchFolders: [
+      { id: 'receipts', path: '~/Downloads/receipts', glob: '*.pdf', prompt: 'Log receipt', cooldownSeconds: '60', enabled: true }
+    ]
+  },
+  'create'
+)
+const clearedWatchPayload = buildBotPayload({ ...internalDraft, watchFolders: [] }, 'edit', {
+  initialWatchFoldersCount: 1
+})
+assert(
+  !('watch_folders' in noWatchPayload) &&
+    Array.isArray(withWatchPayload.watch_folders) &&
+    (withWatchPayload.watch_folders as Record<string, unknown>[]).length === 1 &&
+    Array.isArray(clearedWatchPayload.watch_folders) &&
+    (clearedWatchPayload.watch_folders as unknown[]).length === 0,
+  'buildBotPayload omits empty watch_folders on create, emits configured triggers, and sends [] when clearing on edit'
+)
+
+assert(
+  validateBotFormDraft(
+    {
+      ...draft,
+      exposure: 'internet-facing',
+      profile: 'minimal',
+      watchFolders: [{ id: 'drop', path: '/tmp/drop', glob: '*', prompt: 'Check', cooldownSeconds: '30', enabled: true }]
+    },
+    'create'
+  )?.includes('Internet-facing bots cannot use local folder triggers') === true &&
+    validateBotFormDraft(
+      {
+        ...internalDraft,
+        watchFolders: [{ id: 'drop', path: 'relative/path', glob: '*', prompt: 'Check', cooldownSeconds: '30', enabled: true }]
+      },
+      'create'
+    )?.includes('absolute path (or start with ~)') === true &&
+    validateBotFormDraft(
+      {
+        ...internalDraft,
+        watchFolders: [{ id: 'drop', path: '/tmp/drop', glob: '../bad', prompt: 'Check', cooldownSeconds: '30', enabled: true }]
+      },
+      'create'
+    )?.includes('filename-only pattern') === true &&
+    validateBotFormDraft(
+      {
+        ...internalDraft,
+        watchFolders: [{ id: 'drop', path: '/tmp/drop', glob: '*', prompt: 'Check', cooldownSeconds: '2', enabled: true }]
+      },
+      'create'
+    )?.includes('10 and 86400') === true,
+  'validateBotFormDraft enforces internal-only watch_folders, absolute/~/ paths, safe globs, and cooldown bounds'
+)
+
+const authGuardIdx = panelSrc.indexOf('if (authError) return <NotAuthorized what="bots" />')
+const afterAuthGuard = authGuardIdx >= 0 ? panelSrc.slice(authGuardIdx) : ''
+assert(
+  panelSrc.includes('filesReqRef') &&
+    panelSrc.includes('previewReqRef') &&
+    panelSrc.includes('bot-workspace-files-card') &&
+    panelSrc.includes('bot-watch-folders-card') &&
+    panelSrc.includes('bots-operational-telemetry') &&
+    panelSrc.includes('bot-recent-runs-card') &&
+    editorSrc.includes('missedPolicy') &&
+    editorSrc.includes('watchFolders') &&
+    authGuardIdx > 0 &&
+    !/\buse(State|Effect|Memo|Callback|Ref)\s*\(/.test(afterAuthGuard),
+  'BotsPanel and BotEditorForm wire files/watch-folders/wake-catch-up/telemetry cleanly and keep all React hooks before authError return'
+)
+
+// Embedded Bot Chat: session parsing, thread classification, ordering, isolation, and UI wiring invariants
+assert(
+  parseBotSessionId('bot:distribution-ops:main')?.botId === 'distribution-ops' &&
+    parseBotSessionId('bot:distribution-ops:main')?.suffix === 'main' &&
+    parseBotSessionId('bot:ops:routine-morning-scoreboard')?.suffix === 'routine-morning-scoreboard' &&
+    parseBotSessionId('bot:ops:trigger-gh-1')?.suffix === 'trigger-gh-1' &&
+    parseBotSessionId('bot:ops-2:main')?.botId === 'ops-2' &&
+    parseBotSessionId('bot:ops:') === null &&
+    parseBotSessionId('bot::main') === null &&
+    parseBotSessionId('bot:../bad:main') === null &&
+    parseBotSessionId('normal-session-123') === null,
+  'parseBotSessionId strictly parses bot:<id>:<suffix> and rejects malformed or non-bot session ids'
+)
+
+assert(
+  botThreadKindAndLabel('main').kind === 'main' &&
+    botThreadKindAndLabel('main').label === 'Main chat' &&
+    botThreadKindAndLabel('routine-morning-scoreboard').kind === 'routine' &&
+    botThreadKindAndLabel('routine-morning-scoreboard').label === 'Routine · morning-scoreboard' &&
+    botThreadKindAndLabel('trigger-webhook-1').kind === 'trigger' &&
+    botThreadKindAndLabel('trigger-webhook-1').label === 'Trigger · webhook-1' &&
+    botThreadKindAndLabel('handoff-abc').kind === 'handoff' &&
+    botThreadKindAndLabel('handoff-abc').label === 'Handoff · abc' &&
+    botThreadKindAndLabel('custom-thread').kind === 'other' &&
+    botThreadKindAndLabel('custom-thread').label === 'custom-thread',
+  'botThreadKindAndLabel classifies main, routine, trigger, handoff, and custom bot suffixes cleanly'
+)
+
+const threads = botThreadsForBot('ops', [
+  { id: 'bot:ops-2:main', messageCount: 99, lastActive: 1_766_100_000_000 },
+  { id: 'bot:ops:routine-older', messageCount: 4, lastActive: 1_766_000_000_000 },
+  { id: 'bot:ops:trigger-newer', messageCount: 2, lastActive: 1_766_050_000_000 },
+  { id: 'bot:ops:main', messageCount: 7, lastActive: 1_765_900_000_000 },
+  { id: 'normal-chat', messageCount: 12, lastActive: 1_766_200_000_000 }
+])
+const emptyThreads = botThreadsForBot('fresh-bot', [])
+assert(
+  threads.length === 3 &&
+    threads[0].sessionId === 'bot:ops:main' &&
+    threads[0].messageCount === 7 &&
+    threads[1].sessionId === 'bot:ops:trigger-newer' &&
+    threads[2].sessionId === 'bot:ops:routine-older' &&
+    emptyThreads.length === 1 &&
+    emptyThreads[0].sessionId === 'bot:fresh-bot:main' &&
+    emptyThreads[0].label === 'Main chat' &&
+    botThreadsForBot('', []).length === 0 &&
+    botThreadsForBot('../bad', []).length === 0,
+  'botThreadsForBot puts Main chat first, sorts non-main threads by lastActive recency, isolates prefix-colliding bot ids, and rejects invalid ids'
+)
+
+const isoThreads = botThreadsForBot('ops', [
+  { id: 'bot:ops:routine-b', messageCount: 1, updatedAt: '2026-12-18T09:00:00Z' },
+  { id: 'bot:ops:routine-a', messageCount: 1, updatedAt: '2026-12-19T08:00:00Z' }
+])
+assert(
+  isoThreads.length === 3 &&
+    isoThreads[1].sessionId === 'bot:ops:routine-a' &&
+    isoThreads[2].sessionId === 'bot:ops:routine-b',
+  'botThreadsForBot also supports updatedAt ISO timestamps as a recency fallback'
+)
+
+assert(
+  botModelSummaryLabel({ model: { backend: 'local', plan: 'local', model: 'OAra-Armilla-9B-v0.1' } }) ===
+    'local · OAra-Armilla-9B-v0.1' &&
+    botModelSummaryLabel({ model: { backend: 'anthropic', plan: 'api', model: null } }) === 'anthropic' &&
+    botModelSummaryLabel({ model: { backend: '', plan: '', model: null } }) === 'local',
+  'botModelSummaryLabel formats configured bot backend and model cleanly'
+)
+
+const chatShellSrc = readFileSync('src/renderer/src/components/ChatShell.tsx', 'utf8')
+const mainViewSrc = readFileSync('src/renderer/src/components/MainView.tsx', 'utf8')
+const authReturnIdx = panelSrc.indexOf('if (authError) return <NotAuthorized what="bots" />')
+const lastHookIdx = Math.max(panelSrc.lastIndexOf('useMemo('), panelSrc.lastIndexOf('useEffect('))
+assert(
+  authReturnIdx > lastHookIdx &&
+    panelSrc.includes("useState<'chat' | 'config'>('chat')") &&
+    panelSrc.includes('bot-embedded-chat') &&
+    panelSrc.includes('embeddedBot={embeddedBotContext}') &&
+    panelSrc.includes('onVisibleSessionChange') &&
+    chatShellSrc.includes('if (embeddedBot?.disabledReason) return') &&
+    mainViewSrc.includes('onVisibleSessionChange={onBotsVisibleSessionChange}') &&
+    mainViewSrc.includes("view === 'bots' ? activeBotSessionId : null") &&
+    mainViewSrc.includes("window.beacon?.session.setActive(active ?? '')") &&
+    mainViewSrc.includes('currentDictateTarget'),
+  'BotsPanel keeps hooks before authError return, defaults to embedded ChatShell with send guards, and syncs active session & surface-pinned dictation in MainView'
+)
+
+// Phase 5: Bot triggers & scoped delegates_to validation, parsing, and backward-compatible payload emission
+assert(
+  isAllowedDaemonPath(botTriggersPath('triage')) && botTriggersPath('Triage') === '/api/bots/triage/triggers',
+  'botTriggersPath normalizes bot_id and passes isAllowedDaemonPath'
+)
+
+const botWithPhase5 = parseBotSummary({
+  ...botWithMcp,
+  delegates_to: ['researcher', 'mail-triage', 'INVALID ID'],
+  triggers: [
+    {
+      id: 'gh-issues',
+      kind: 'webhook',
+      enabled: true,
+      secret_env: 'GITHUB_WEBHOOK_SECRET',
+      signature_header: 'X-Hub-Signature-256',
+      prompt_template: 'Triage issue.',
+      rate_limit_per_minute: 12,
+      allowed_events: ['issues.opened']
+    }
+  ]
+})
+const trigStatus = parseBotTriggersStatus({
+  bot_id: 'mail-triage',
+  triggers: [
+    {
+      id: 'gh-issues',
+      kind: 'webhook',
+      enabled: true,
+      secret_env: 'GITHUB_WEBHOOK_SECRET',
+      webhook_path: '/api/bots/mail-triage/triggers/gh-issues',
+      secret_configured: true,
+      prompt_template: 'Triage issue.',
+      rate_limit_per_minute: 12
+    }
+  ],
+  recent: [
+    {
+      event_id: 'ev1',
+      bot_id: 'mail-triage',
+      trigger_id: 'gh-issues',
+      kind: 'webhook',
+      event_type: 'issues.opened',
+      ts: 1700000000,
+      status: 'completed'
+    }
+  ]
+})
+assert(
+  botWithPhase5 !== null &&
+    botWithPhase5.delegates_to.join(',') === 'researcher' &&
+    botWithPhase5.triggers.length === 1 &&
+    trigStatus !== null &&
+    trigStatus.triggers[0].secret_configured === true &&
+    trigStatus.recent.length === 1,
+  'parseBotSummary and parseBotTriggersStatus parse delegates_to and triggers cleanly and drop self/invalid targets'
+)
+
+const noP5Payload = buildBotPayload({ ...internalDraft, delegatesTo: [], triggers: [] }, 'create')
+const p5Payload = buildBotPayload(
+  {
+    ...internalDraft,
+    delegatesTo: ['researcher'],
+    triggers: [
+      {
+        id: 'gh-hook',
+        kind: 'webhook',
+        enabled: true,
+        promptTemplate: 'Triage incoming webhook.',
+        rateLimitPerMinute: '10',
+        secretEnv: 'GH_HOOK_SECRET',
+        signatureHeader: 'X-Hub-Signature-256',
+        replayWindowSeconds: '300',
+        requireTimestamp: true,
+        allowedEventsText: 'issues.opened',
+        platform: 'slack',
+        channelId: '',
+        senderAllowlistText: '',
+        mentionOnly: true,
+        prefix: ''
+      }
+    ]
+  },
+  'create'
+)
+const clearP5Payload = buildBotPayload({ ...internalDraft, delegatesTo: [], triggers: [] }, 'edit', {
+  initialDelegatesTo: ['researcher'],
+  initialTriggersCount: 1
+})
+assert(
+  !('delegates_to' in noP5Payload) &&
+    !('triggers' in noP5Payload) &&
+    Array.isArray(p5Payload.delegates_to) &&
+    (p5Payload.delegates_to as string[]).join(',') === 'researcher' &&
+    Array.isArray(p5Payload.triggers) &&
+    (p5Payload.triggers as unknown[]).length === 1 &&
+    Array.isArray(clearP5Payload.delegates_to) &&
+    (clearP5Payload.delegates_to as unknown[]).length === 0 &&
+    Array.isArray(clearP5Payload.triggers) &&
+    (clearP5Payload.triggers as unknown[]).length === 0,
+  'buildBotPayload emits delegates_to and triggers cleanly, omits when empty on create, and sends [] when clearing on edit'
+)
+assert(
+  validateBotFormDraft(
+    { ...draft, exposure: 'internet-facing', profile: 'minimal', delegatesTo: ['researcher'] },
+    'create'
+  )?.includes('delegate') === true &&
+    validateBotFormDraft({ ...internalDraft, id: 'alpha', delegatesTo: ['alpha'] }, 'create')?.includes('itself') ===
+      true &&
+    validateBotFormDraft(
+      {
+        ...internalDraft,
+        triggers: [
+          {
+            id: 'bad-secret',
+            kind: 'webhook',
+            enabled: true,
+            promptTemplate: 'hi',
+            rateLimitPerMinute: '10',
+            secretEnv: 'PROMETHEUS_API_TOKEN',
+            signatureHeader: 'X-Prometheus-Signature-256',
+            replayWindowSeconds: '300',
+            requireTimestamp: false,
+            allowedEventsText: '',
+            platform: 'slack',
+            channelId: '',
+            senderAllowlistText: '',
+            mentionOnly: true,
+            prefix: ''
+          }
+        ]
+      },
+      'create'
+    )?.includes('core/provider credential') === true,
+  'validateBotFormDraft enforces internal-only delegation, no self-delegation, and rejects core credentials as webhook secret_env'
 )

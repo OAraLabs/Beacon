@@ -786,6 +786,8 @@ export interface ExtensionClaim {
   label: string
   /** Whether the extension's preview describes the targets the call names: true, false, or null when it sent no preview. */
   matchesCall: boolean | null
+  /** Target ids from the call itself, as Prometheus extracted them from the tool arguments. */
+  targets?: string[]
 }
 
 export interface ApprovalRequest {
@@ -844,6 +846,10 @@ export interface ApprovalRequest {
    * every worker and desktop-task request. The card offers no lasting scope when it is set.
    */
   onceOnly?: boolean
+  /** True when the daemon classified this tool under the non-grantable always_ask floor (money/calls). */
+  alwaysAsk?: boolean
+  /** True when raised by a suspended unattended bot routine (`approval_mode: ask`). */
+  unattended?: boolean
   /**
    * HOME ASSISTANT (docs/HA-UI-DATA-CONTRACT.md §3.1): the devices a `ha_control_*` call touches,
    * with each one's tier and current → requested state, as the daemon worked them out. Present only

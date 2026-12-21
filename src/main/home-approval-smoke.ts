@@ -9,7 +9,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { BODY_BUDGET, notificationPlan, rawToApproval, type RawApprovalPush } from '@shared/approval-push'
-import { EXTENSIONS_PATH, HOME_CAPABILITY, hasHomeCapability, homeExtensionName, showHomeCard } from '@shared/home-capability'
+import { EXTENSIONS_PATH, HOME_CAPABILITY, hasHomeCapability, homeExtensionName, homeExtensionNames, showHomeCard } from '@shared/home-capability'
 import { homeLinkOrNull, isPrivateHost } from '@shared/home-link'
 import { answeredView, coerceResolved, droppedHomeApprovals } from '@shared/home-answered'
 import {
@@ -46,7 +46,7 @@ const {
 } = FIXTURES as Record<string, any>
 
 /** The count guard (see approval-smoke): a section that stops running must not read as a pass. */
-const MIN_CHECKS = 219
+const MIN_CHECKS = 247
 
 let failures = 0
 let checks = 0
@@ -106,11 +106,19 @@ assert(coerceHome(undefined) === undefined && coerceHome(null) === undefined, 'n
 assert(coerceHome('x') === undefined && coerceHome([]) === undefined && coerceHome(7) === undefined, 'a non-object home → undefined')
 assert(coerceHome({ tier: 'ordinary', devices: [] }) === undefined, 'no devices → undefined (the generic card shows)')
 assert(coerceHome({ tier: 'ordinary', devices: 'x' }) === undefined, 'devices not a list → undefined')
-assert(coerceHome({ tier: 'ordinary', devices: [{ name: 'Hall light' }] }) === undefined, 'a device without an id is dropped, leaving none')
-assert(coerceHome({ tier: 'ordinary', devices: [{ id: 'a' }] }) === undefined, 'a device without a name is dropped')
+assert(coerceHome({ tier: 'ordinary', devices: [{ name: 'Hall light' }] }) === undefined, 'a device without an id is refused')
+assert(coerceHome({ tier: 'ordinary', devices: [{ id: 'a' }] }) === undefined, 'a device without a name is refused')
+assert(coerceHome({ tier: 'ordinary', devices: [{ id: 'a', name: 'Hall light', requested: 'on' }, { id: 'b', name: '' }] }) === undefined, 'one unnamed device among two refuses the whole Home card')
+assert(coerceHome({ tier: 'ordinary', devices: [{ id: 'a', name: 'Hall light', requested: 'on' }, { id: 'b', name: '   ' }] }) === undefined, 'a whitespace-only device name among two refuses the whole Home card')
+assert(coerceHome({ tier: 'ordinary', devices: [{ id: 'a', name: 'Hall light', requested: 'on' }, { id: 'b' }] }) === undefined, 'a missing device name among two refuses the whole Home card')
+assert(coerceHome({ tier: 'ordinary', devices: [{ id: 'a', name: 'Hall light', requested: 'on' }, { name: 'Heater' }] }) === undefined, 'a missing device id among two refuses the whole Home card')
+assert(coerceHome({ tier: 'ordinary', devices: [{ id: 'a', name: 'Hall light', requested: 'on' }, { id: '   ', name: 'Heater' }] }) === undefined, 'a whitespace-only device id among two refuses the whole Home card')
+assert(coerceHome({ tier: 'ordinary', devices: [{ id: 'a', name: 'Hall light', requested: 'on' }, null] }) === undefined, 'a null device element among two refuses the whole Home card')
+assert(coerceHome({ tier: 'ordinary', devices: [{ id: 'a', name: 'Hall light', requested: 'on' }, { id: 'a', name: 'Hall light copy', requested: 'on' }] }) === undefined, 'duplicate device ids refuse the whole Home card')
+assert(coerceHome({ tier: 'ordinary', devices: [{ id: 'a', name: 'Hall light', requested: 'on' }, { nope: 1 }] }) === undefined, 'a malformed device among two refuses the whole Home card')
 {
-  const h = coerceHome({ tier: 'ordinary', devices: [{ id: 'a', name: 'Hall light', requested: 'on' }, { nope: 1 }] })
-  assert(h?.devices.length === 1, 'a bad device is dropped, the good one kept')
+  const h = coerceHome({ tier: 'ordinary', devices: [{ id: 'a', name: 'Hall light', requested: 'on' }] })
+  assert(h?.devices.length === 1, 'a single well-formed device maps')
   assert(h?.devices[0].room === null && h.devices[0].current === null && h.devices[0].tier === 'sensitive', 'missing room/current → null, missing device tier → Sensitive')
 }
 assert(coerceHome({ tier: 'ordinary', devices: [{ id: 'a', name: 'Hall light', current: 60, requested: 'on' }] })?.devices[0].current === null, 'a non-string current is unknown, not guessed')
@@ -132,6 +140,7 @@ console.log('[smoke] === 4. homeCardView ===')
   const v = homeCardView(approval(ORDINARY_LIGHT))
   assert(v.tier === 'ordinary' && v.tierWord === 'Ordinary', 'ordinary badge word')
   assert(v.title === 'Hall light', `single device title is its name (got ${v.title})`)
+  assert(v.deviceCount === 1 && v.deviceCountLabel === '1 device', 'single device count is 1 device')
   assert(v.rows.length === 1 && v.rows[0].room === 'Hall', 'one row, with its room')
   assert(v.rows[0].change === 'off → on, 60%', `current → requested (got ${v.rows[0].change})`)
   assert(v.rows[0].currentUnknown === false, 'current is known')
@@ -305,6 +314,19 @@ assert(HOME_CAPABILITY === 'home/1' && EXTENSIONS_PATH === '/api/extensions', 'c
   assert(homeExtensionName({ extensions: [{ name: 'gym', enabled: true, healthy: true, manifest: { capabilities: ['gym/1'] } }, ext({ name: 'ha' }).extensions[0]] }) === 'ha', 'found among other extensions')
   assert(homeExtensionName({ capabilities: ['home/1'] }) === null, 'the older GET /api/status list is not read: its routes are gone')
   assert(homeExtensionName({ extensions: [] }) === null && homeExtensionName(null) === null && homeExtensionName('home/1') === null && homeExtensionName([]) === null, 'junk: no')
+  // Multiple qualifying home/1 extensions: every qualifying extension is treated as Home, not only the first listed.
+  const twoExtsPayload = {
+    extensions: [
+      ext({ name: 'assistant' }).extensions[0],
+      { name: 'gym', enabled: true, healthy: true, manifest: { capabilities: ['gym/1'], read_paths: ['/v1/devices'] } },
+      ext({ name: 'home' }).extensions[0],
+      ext({ name: 'home' }).extensions[0],
+      ext({ name: 'disabled-home', enabled: false }).extensions[0]
+    ]
+  }
+  const bothHome = homeExtensionNames(twoExtsPayload)
+  assert(bothHome.length === 2 && bothHome[0] === 'assistant' && bothHome[1] === 'home', `two qualifying home/1 extensions both qualify (got ${JSON.stringify(bothHome)})`)
+  assert(hasHomeCapability(twoExtsPayload), 'hasHomeCapability is true when two extensions qualify')
 }
 {
   const withHome = approval(ORDINARY_LIGHT)
@@ -345,6 +367,102 @@ assert(HOME_CAPABILITY === 'home/1' && EXTENSIONS_PATH === '/api/extensions', 'c
   const both = rawToApproval({ ...ORDINARY_LIGHT, card: card({ extension: 'gym' }) } as RawApprovalPush)!
   assert(both.extensionClaim?.extension === 'gym' && showHomeCard(both, 'home') === false, "when Prometheus sends a card, it decides: an older `home` field beside another extension's card does not make it a Home card")
   assert(showHomeCard(approval(ORDINARY_LIGHT), 'home') === true, 'with no card at all (an older daemon), the `home` field works as before')
+
+  // One unnamed device among two in a Prometheus card refuses the whole Home card (falls back to generic with arguments intact).
+  const twoWithUnnamed = rawToApproval({
+    ...rest,
+    arguments: { entity_id: 'light.hall, switch.heater', action: 'turn_on' },
+    card: card({
+      targets: ['light.hall', 'switch.heater'],
+      extension_preview: {
+        untrusted: true,
+        label: 'From the ha extension, not checked by Prometheus',
+        preview: {
+          tier: 'sensitive',
+          devices: [
+            { id: 'light.hall', name: 'Hall light', tier: 'ordinary', current: 'off', requested: 'on' },
+            { id: 'switch.heater', name: '', tier: 'sensitive', current: 'off', requested: 'on' }
+          ]
+        }
+      }
+    })
+  } as RawApprovalPush)!
+  assert(twoWithUnnamed.home === undefined && !showHomeCard(twoWithUnnamed, ['ha']), 'one unnamed device among two falls back to the generic card')
+  assert(twoWithUnnamed.arguments?.entity_id === 'light.hall, switch.heater', 'and keeps the call arguments intact for the generic card')
+
+  // Device count matches the call's targets (both single-target and multi-target calls, and direct target count override).
+  const twoNamed = rawToApproval({
+    ...rest,
+    card: card({
+      targets: ['light.hall', 'switch.heater'],
+      extension_preview: {
+        untrusted: true,
+        label: 'From the ha extension, not checked by Prometheus',
+        preview: {
+          tier: 'sensitive',
+          devices: [
+            { id: 'light.hall', name: 'Hall light', tier: 'ordinary', current: 'off', requested: 'on' },
+            { id: 'switch.heater', name: 'Space heater', tier: 'sensitive', current: 'off', requested: 'on' }
+          ]
+        }
+      }
+    })
+  } as RawApprovalPush)!
+  const twoView = homeCardView(twoNamed)
+  assert(twoNamed.extensionClaim?.targets?.length === 2, 'Prometheus card targets are carried on extensionClaim')
+  assert(twoView.deviceCount === 2 && twoView.deviceCountLabel === '2 devices' && twoView.title === '2 devices', 'device count and title match the two call targets')
+  const oneTargetView = homeCardView(ok)
+  assert(oneTargetView.deviceCount === 1 && oneTargetView.deviceCountLabel === '1 device' && oneTargetView.title === 'Hall light', 'single-target call shows deviceCount 1 and the device name')
+  const countFromCall = homeCardView({
+    home: ok.home,
+    extensionClaim: { targets: ['light.hall', 'switch.heater'] }
+  })
+  assert(countFromCall.deviceCount === 2 && countFromCall.title === '2 devices', 'homeCardView uses the call target count even if preview has fewer rows')
+  const targetMismatch = rawToApproval({
+    ...rest,
+    card: card({
+      targets: ['light.hall', 'switch.heater'],
+      extension_preview: { untrusted: true, label: 'From the ha extension, not checked by Prometheus', preview }
+    })
+  } as RawApprovalPush)!
+  assert(targetMismatch.home === undefined && !showHomeCard(targetMismatch, ['ha']), 'a preview with fewer devices than card.targets is refused (generic card)')
+  const previewMoreThanTargets = rawToApproval({
+    ...rest,
+    card: card({
+      targets: ['light.hall'],
+      extension_preview: {
+        untrusted: true,
+        label: 'From the ha extension, not checked by Prometheus',
+        preview: {
+          tier: 'sensitive',
+          devices: [
+            { id: 'light.hall', name: 'Hall light', tier: 'ordinary', current: 'off', requested: 'on' },
+            { id: 'switch.heater', name: 'Space heater', tier: 'sensitive', current: 'off', requested: 'on' }
+          ]
+        }
+      }
+    })
+  } as RawApprovalPush)!
+  assert(previewMoreThanTargets.home === undefined && !showHomeCard(previewMoreThanTargets, ['ha']), 'a preview with more devices than card.targets is refused (generic card)')
+  const emptyTargetsWithPreview = rawToApproval({
+    ...rest,
+    card: card({ targets: [] })
+  } as RawApprovalPush)!
+  assert(emptyTargetsWithPreview.home === undefined, 'card.targets: [] with non-empty preview is refused (generic card)')
+  for (const badTargets of ['light.hall', null, {}, [''], ['   '], [42], ['light.hall', 'light.hall']]) {
+    const bad = rawToApproval({ ...rest, card: card({ targets: badTargets }) } as RawApprovalPush)!
+    assert(bad.home === undefined, `malformed or duplicate card.targets (${JSON.stringify(badTargets)}) refuses Home card`)
+  }
+
+  // Two qualifying home/1 extensions: BOTH get the Home card; a non-qualifying third extension stays generic.
+  const fromFirst = rawToApproval({ ...rest, card: card({ extension: 'assistant' }) } as RawApprovalPush)!
+  const fromSecond = rawToApproval({ ...rest, card: card({ extension: 'home' }) } as RawApprovalPush)!
+  const fromOther = rawToApproval({ ...rest, card: card({ extension: 'gym' }) } as RawApprovalPush)!
+  const twoExts = ['assistant', 'home']
+  assert(showHomeCard(fromFirst, twoExts) === true && showHomeCard(fromSecond, twoExts) === true, 'with two qualifying home/1 extensions, calls from BOTH get the Home card')
+  assert(showHomeCard(fromSecond, new Set(twoExts)) === true, 'showHomeCard also accepts a ReadonlySet of qualifying extensions')
+  assert(showHomeCard(fromOther, twoExts) === false && showHomeCard(fromSecond, []) === false && showHomeCard(fromSecond, '') === false && showHomeCard(approval(ORDINARY_LIGHT), ['']) === false, 'a non-qualifying extension stays generic and empty/blank extension lists show no Home card')
+  assert(droppedHomeApprovals([fromFirst, fromSecond, fromOther], [], new Set(), twoExts).length === 2, 'droppedHomeApprovals tracks both qualifying Home extensions and ignores non-Home ones')
 }
 
 // ── 5d. a link out is safe ───────────────────────────────────────────────────
@@ -423,7 +541,7 @@ assert(!/\bfetch\(|XMLHttpRequest|WebSocket/.test(card), 'the card never calls a
 assert(/canApprove/.test(card) && /criticalNote/.test(card), 'the card honours Critical')
 assert(/aria-expanded/.test(card), 'the "and N more" control says whether it is open')
 assert(/HomeApprovalCard/.test(main) && /\.home\b/.test(main), 'MainView mounts the Home card for an approval that has home')
-assert(/useHomeExtension\(\)/.test(main) && /showHomeCard\(/.test(main), 'MainView shows the Home card only as showHomeCard says, from the advertised capability')
+assert(/useHomeExtensions\(\)/.test(main) && /showHomeCard\(/.test(main), 'MainView shows the Home card only as showHomeCard says, from all qualifying advertised Home extensions')
 assert(/HomeAnsweredCard/.test(main) && /droppedHomeApprovals\(/.test(main) && /coerceResolved\(/.test(main), 'MainView turns a Home card answered elsewhere into the answered card')
 assert(/answeredShown/.test(main), 'and makes at most one answered card per request, whatever order a frame and a poll arrive in')
 {
@@ -431,7 +549,7 @@ assert(/answeredShown/.test(main), 'and makes at most one answered card per requ
   assert(!/approval-btn-approve|onResolve|Approve once|Deny/.test(answered), 'the answered card has no way to approve or deny')
   assert(/Dismiss/.test(answered), 'it can be dismissed')
   const store = read('../../src/renderer/src/home-capability-store.ts')
-  assert(/daemon\s*\.get\(EXTENSIONS_PATH\)/.test(store) && /homeExtensionName/.test(store), 'the capability is read from /api/extensions, through the bridge')
+  assert(/daemon\s*\.get\(EXTENSIONS_PATH\)/.test(store) && /homeExtensionNames/.test(store), 'the capability is read from /api/extensions, through the bridge')
   assert(/onStatus/.test(store), 'and read again when the connection changes, so it follows the Prometheus Beacon is on')
 }
 assert(/homeActionPath/.test(read('../../src/renderer/src/components/HomeResultCard.tsx')), 'the result card reads the daemon route through homeActionPath')
