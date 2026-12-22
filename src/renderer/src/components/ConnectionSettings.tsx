@@ -615,7 +615,7 @@ function OwnerSection({ bare = false }: { bare?: boolean }) {
       {bare ? null : <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--c-text-dim)' }}>{C.title}</div>}
       <div style={hint}>
         {before}
-        <code style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--c-text)' }}>{C.command}</code>
+        <code style={{ fontFamily: 'var(--font-code, var(--font-mono))', fontSize: 11, color: 'var(--c-text)' }}>{C.command}</code>
         {after}
       </div>
       <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--c-text)' }}>

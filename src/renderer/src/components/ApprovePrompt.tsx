@@ -156,7 +156,7 @@ export function ApprovePrompt(): React.JSX.Element | null {
               ))}
             </ol>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <code data-testid="owner-command" style={{ flex: 1, fontFamily: 'var(--font-mono)', fontSize: 12, padding: '6px 8px', borderRadius: 6, background: 'var(--c-inset)', color: 'var(--c-text)', userSelect: 'all' }}>
+              <code data-testid="owner-command" style={{ flex: 1, fontFamily: 'var(--font-code, var(--font-mono))', fontSize: 12, padding: '6px 8px', borderRadius: 6, background: 'var(--c-inset)', color: 'var(--c-text)', userSelect: 'all' }}>
                 {steps.command}
               </code>
               <button

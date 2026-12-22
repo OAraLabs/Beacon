@@ -1,8 +1,20 @@
-import { coerceThemeChoice, SYSTEM_CHOICE, THEMES, THEME_KEY, type Theme, type ThemeChoice } from '@shared/theme'
+import { coerceThemeChoice, DEFAULT_THEME, SYSTEM_CHOICE, THEMES, THEME_KEY, type Theme, type ThemeChoice } from '@shared/theme'
 import { coerceFontPreset, DEFAULT_FONT_PRESET, FONT_PRESET_KEY, type FontPreset } from '@shared/typography'
 import { THEME_INSTANCE_KEY, skinForInstance, type FolderChange } from '@shared/theme-instance'
 import { createThemeApplier } from '@shared/theme-applier'
 import { OMARCHY_CSS_VARS, type OmarchyThemeSnapshot } from '@shared/omarchy-theme'
+import {
+  ACTIVE_CUSTOM_SKIN_KEY,
+  CUSTOM_SKINS_KEY,
+  CUSTOM_SKIN_CSS_VARS,
+  customSkinToSnapshot,
+  normalizeUserSkinForSave,
+  parseCustomSkinJson,
+  parseSavedCustomSkins,
+  removeSavedCustomSkin,
+  upsertSavedCustomSkin,
+  type CustomSkinSpec
+} from '@shared/custom-skin'
 import { syncTitlebarOverlay, syncWcoAttribute } from './window-chrome'
 
 // Codex re-skin — DOM apply + persistence (renderer-only; no new IPC). Flipping `data-theme` on
@@ -15,6 +27,102 @@ import { syncTitlebarOverlay, syncWcoAttribute } from './window-chrome'
 
 let latestOmarchy: OmarchyThemeSnapshot | null = null
 let omarchySubscribed = false
+let activeCustomSkin: CustomSkinSpec | null = null
+const customSkinListeners = new Set<(spec: CustomSkinSpec | null) => void>()
+
+function notifyCustomSkin(spec: CustomSkinSpec | null): void {
+  activeCustomSkin = spec
+  for (const cb of customSkinListeners) cb(spec)
+}
+
+function clearCustomSkinDom(): void {
+  const root = document.documentElement
+  for (const name of CUSTOM_SKIN_CSS_VARS) {
+    root.style.removeProperty(name)
+  }
+  root.removeAttribute('data-chrome')
+  root.removeAttribute('data-radius')
+}
+
+function applyCustomSkinDom(spec: CustomSkinSpec): void {
+  applyOmarchyVars(null)
+  const snap = customSkinToSnapshot(spec)
+  const root = document.documentElement
+  root.setAttribute('data-theme', snap.isDark ? 'dark' : 'light')
+  if (spec.chrome === 'codex') root.removeAttribute('data-chrome')
+  else root.setAttribute('data-chrome', spec.chrome)
+  root.setAttribute('data-radius', spec.radius)
+  root.setAttribute('data-font', spec.font)
+  for (const name of CUSTOM_SKIN_CSS_VARS) {
+    const val = snap.vars[name]
+    if (val) root.style.setProperty(name, val)
+    else root.style.removeProperty(name)
+  }
+  syncWcoAttribute()
+  syncTitlebarOverlay()
+}
+
+/** Subscribe to active custom skin changes across this window. */
+export function onCustomSkinChange(cb: (spec: CustomSkinSpec | null) => void): () => void {
+  customSkinListeners.add(cb)
+  return () => {
+    customSkinListeners.delete(cb)
+  }
+}
+
+/** The custom skin currently worn in this window, or null when wearing a Codex plate. */
+export function currentCustomSkin(): CustomSkinSpec | null {
+  return activeCustomSkin
+}
+
+/** Read the user's saved custom skins library from settings. */
+export async function listSavedCustomSkins(): Promise<CustomSkinSpec[]> {
+  const raw = await window.beacon?.settings.get(CUSTOM_SKINS_KEY).catch(() => null)
+  return parseSavedCustomSkins(raw)
+}
+
+/** Save or update a custom skin in the user's library. */
+export async function saveCustomSkin(spec: CustomSkinSpec): Promise<CustomSkinSpec[]> {
+  const existing = await listSavedCustomSkins()
+  const next = upsertSavedCustomSkin(existing, spec)
+  await window.beacon?.settings.set(CUSTOM_SKINS_KEY, JSON.stringify(next)).catch(() => undefined)
+  return next
+}
+
+/** Remove a saved custom skin by id (and revert to Codex if it was active). */
+export async function deleteSavedCustomSkin(id: string): Promise<CustomSkinSpec[]> {
+  const existing = await listSavedCustomSkins()
+  const next = removeSavedCustomSkin(existing, id)
+  await window.beacon?.settings.set(CUSTOM_SKINS_KEY, JSON.stringify(next)).catch(() => undefined)
+  if (activeCustomSkin?.id === id) {
+    await clearCustomSkin()
+  }
+  return next
+}
+
+/** Apply a validated custom skin immediately and persist it as active (and optionally save to library). */
+export async function applyCustomSkin(spec: CustomSkinSpec, opts?: { save?: boolean }): Promise<CustomSkinSpec> {
+  const effective = opts?.save ? normalizeUserSkinForSave(spec) : spec
+  applyCustomSkinDom(effective)
+  notifyCustomSkin(effective)
+  await window.beacon?.settings.set(ACTIVE_CUSTOM_SKIN_KEY, JSON.stringify(effective)).catch(() => undefined)
+  if (opts?.save) {
+    await saveCustomSkin(effective)
+  }
+  return effective
+}
+
+/** Revert from any active custom skin back to the user's Codex plate + typography preset with zero residue. */
+export async function clearCustomSkin(): Promise<Theme> {
+  clearCustomSkinDom()
+  activeCustomSkin = null
+  applyFontPreset(activeFont)
+  const choice = applier.currentChoice() ?? DEFAULT_THEME
+  const worn = await applier.applyChoice(choice)
+  notifyCustomSkin(null)
+  await window.beacon?.settings.set(ACTIVE_CUSTOM_SKIN_KEY, '').catch(() => undefined)
+  return worn
+}
 
 function applyOmarchyVars(snapshot: OmarchyThemeSnapshot | null): void {
   const rootStyle = document.documentElement.style
@@ -28,6 +136,7 @@ function applyOmarchyVars(snapshot: OmarchyThemeSnapshot | null): void {
 }
 
 function syncOmarchyOverlay(): void {
+  if (activeCustomSkin) return
   if (applier.currentChoice() === SYSTEM_CHOICE && latestOmarchy) {
     document.documentElement.setAttribute('data-theme', latestOmarchy.isDark ? 'dark' : 'light')
     applyOmarchyVars(latestOmarchy)
@@ -50,6 +159,7 @@ function ensureOmarchySubscription(): void {
     .catch(() => undefined)
   window.beacon?.omarchyTheme?.onChange((snap) => {
     latestOmarchy = snap
+    if (activeCustomSkin) return
     if (applier.currentChoice() === SYSTEM_CHOICE) {
       if (snap) {
         syncOmarchyOverlay()
@@ -68,6 +178,11 @@ function ensureOmarchySubscription(): void {
  *  subscription all route via it. Putting it at either call site would leave the other one wearing
  *  the previous skin's buttons. */
 export function applyTheme(t: Theme): void {
+  if (activeCustomSkin) {
+    applyCustomSkinDom(activeCustomSkin)
+    return
+  }
+  clearCustomSkinDom()
   document.documentElement.setAttribute('data-theme', t)
   if (applier.currentChoice() === SYSTEM_CHOICE && latestOmarchy) {
     document.documentElement.setAttribute('data-theme', latestOmarchy.isDark ? 'dark' : 'light')
@@ -102,14 +217,21 @@ export function currentThemeChoice(): ThemeChoice | null {
 /** Read the persisted choice, apply it, return the PLATE actually worn. Defaults to NOX. Call once
  *  on app mount. An old-build-persisted garbage value coerces to the default plate, as before. */
 export async function loadAndApplyTheme(): Promise<Theme> {
-  void loadAndApplyFont()
+  await loadAndApplyFont()
   ensureOmarchySubscription()
   // The open Prometheus's own skin, else the skin last worn (an existing Beacon's one skin, or a Prometheus with none yet).
   const [own, last] = await Promise.all([window.beacon?.settings.get(THEME_INSTANCE_KEY).catch(() => null), window.beacon?.settings.get(THEME_KEY).catch(() => null)])
   // Main settles a Prometheus's skin when its folder opens (instance-skin.ts), so its own is there to read; the skin last worn is
   // only the paint when no folder is open yet. The window never writes a skin for a Prometheus it did not pick on.
   const { choice } = skinForInstance(own, last == null ? null : coerceThemeChoice(last))
-  return applier.applyChoice(choice)
+  const worn = await applier.applyChoice(choice)
+  const rawCustom = await window.beacon?.settings.get(ACTIVE_CUSTOM_SKIN_KEY).catch(() => null)
+  const savedCustom = rawCustom ? parseCustomSkinJson(rawCustom) : null
+  if (savedCustom) {
+    applyCustomSkinDom(savedCustom)
+    notifyCustomSkin(savedCustom)
+  }
+  return worn
 }
 
 let activeFont: FontPreset = DEFAULT_FONT_PRESET
@@ -139,12 +261,25 @@ export function currentFontPreset(): FontPreset {
 export async function loadAndApplyFont(): Promise<FontPreset> {
   const raw = await window.beacon?.settings.get(FONT_PRESET_KEY).catch(() => null)
   const preset = coerceFontPreset(raw)
-  applyFontPreset(preset)
+  activeFont = preset
+  if (!activeCustomSkin) {
+    applyFontPreset(preset)
+  }
   return preset
 }
 
-/** Persist and immediately apply a typography preset across this window. */
+/** Persist and immediately apply a typography preset across this window.
+ *  When a custom skin is active, updates that custom skin's font cleanly without clobbering
+ *  the user's underlying Codex typography preset. */
 export async function setFontPreset(preset: FontPreset): Promise<FontPreset> {
+  if (activeCustomSkin) {
+    const updated: CustomSkinSpec = { ...activeCustomSkin, font: preset }
+    applyCustomSkinDom(updated)
+    notifyCustomSkin(updated)
+    for (const cb of fontListeners) cb(preset)
+    await window.beacon?.settings.set(ACTIVE_CUSTOM_SKIN_KEY, JSON.stringify(updated)).catch(() => undefined)
+    return preset
+  }
   applyFontPreset(preset)
   await window.beacon?.settings.set(FONT_PRESET_KEY, preset).catch(() => undefined)
   return preset
@@ -157,6 +292,13 @@ export async function setFontPreset(preset: FontPreset): Promise<FontPreset> {
  */
 export function wearInstanceTheme(change: FolderChange): void {
   ensureOmarchySubscription()
+  if (activeCustomSkin) {
+    clearCustomSkinDom()
+    activeCustomSkin = null
+    applyFontPreset(activeFont)
+    notifyCustomSkin(null)
+    void window.beacon?.settings.set(ACTIVE_CUSTOM_SKIN_KEY, '').catch(() => undefined)
+  }
   const { choice } = skinForInstance(change.theme, applier.currentChoice())
   void applier.applyChoice(choice, change.dark)
   // The skin last worn follows (a Beacon-wide setting, so it can land in no Prometheus's folder).
@@ -166,7 +308,18 @@ export function wearInstanceTheme(change: FolderChange): void {
 /** Persist + apply a theme CHOICE (a plate, or 'system'). Resolves to the plate worn afterwards. */
 export async function setThemeChoice(choice: ThemeChoice): Promise<Theme> {
   ensureOmarchySubscription()
-  return applier.setThemeChoice(choice)
+  const hadCustom = activeCustomSkin !== null
+  if (hadCustom) {
+    clearCustomSkinDom()
+    activeCustomSkin = null
+    applyFontPreset(activeFont)
+  }
+  const worn = await applier.setThemeChoice(choice)
+  if (hadCustom) {
+    notifyCustomSkin(null)
+    await window.beacon?.settings.set(ACTIVE_CUSTOM_SKIN_KEY, '').catch(() => undefined)
+  }
+  return worn
 }
 
 /** Persist + apply a fixed PLATE. Kept because it is the right call for every existing caller that

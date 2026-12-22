@@ -9,7 +9,8 @@ import {
   type Theme,
   type ThemeChoice
 } from '@shared/theme'
-import { currentThemeChoice, setThemeChoice } from '../theme/apply-theme'
+import { currentCustomSkin, currentThemeChoice, onCustomSkinChange, setThemeChoice } from '../theme/apply-theme'
+import type { CustomSkinSpec } from '@shared/custom-skin'
 
 /** Skin Codex picker for the status bar (successor to the LVX/NOX ThemeToggle). A line pill
  * showing the worn plate's mono label; clicking opens a menu of the nine plates plus SYSTEMA —
@@ -39,6 +40,7 @@ function PlateTile({ t }: { t: Theme }) {
 export function SkinPicker() {
   const [choice, setChoice] = useState<ThemeChoice>(() => currentThemeChoice() ?? THEMES[0])
   const [worn, setWorn] = useState<Theme>(() => (document.documentElement.getAttribute('data-theme') as Theme) ?? THEMES[0])
+  const [customSkin, setCustomSkin] = useState<CustomSkinSpec | null>(() => currentCustomSkin())
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -46,6 +48,8 @@ export function SkinPicker() {
   useEffect(() => {
     setChoice(currentThemeChoice() ?? THEMES[0])
     setWorn((document.documentElement.getAttribute('data-theme') as Theme) ?? THEMES[0])
+    setCustomSkin(currentCustomSkin())
+    return onCustomSkinChange(setCustomSkin)
   }, [])
 
   // While SYSTEMA is worn, an OS flip changes which plate renders. apply-theme owns the re-skin;
@@ -75,9 +79,13 @@ export function SkinPicker() {
     }
   }, [open])
 
-  // Focus the worn choice's row when the menu opens (keyboard flow starts from "you are here").
+  // Focus the worn choice's row when the menu opens (or the first menuitem when wearing a custom skin).
   useEffect(() => {
-    if (open) menuRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus()
+    if (!open) return
+    const target =
+      menuRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]') ??
+      menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitemradio"]')
+    target?.focus()
   }, [open])
 
   const pick = (c: ThemeChoice): void => {
@@ -88,8 +96,12 @@ export function SkinPicker() {
     void setThemeChoice(c).then(setWorn)
   }
 
-  const pillLabel = choice === SYSTEM_CHOICE ? SYSTEM_LABEL : THEME_LABEL[choice]
-  const pillEpithet = choice === SYSTEM_CHOICE ? `${SYSTEM_EPITHET} — ${THEME_LABEL[worn]} right now` : THEME_EPITHET[choice]
+  const pillLabel = customSkin ? customSkin.name : choice === SYSTEM_CHOICE ? SYSTEM_LABEL : THEME_LABEL[choice]
+  const pillEpithet = customSkin
+    ? customSkin.epithet ?? 'Custom skin'
+    : choice === SYSTEM_CHOICE
+      ? `${SYSTEM_EPITHET} — ${THEME_LABEL[worn]} right now`
+      : THEME_EPITHET[choice]
 
   return (
     <div className="skin-picker" ref={rootRef}>
@@ -111,7 +123,7 @@ export function SkinPicker() {
           <div className="skin-menu-title">The Skin Codex</div>
           <button
             role="menuitemradio"
-            aria-checked={choice === SYSTEM_CHOICE}
+            aria-checked={!customSkin && choice === SYSTEM_CHOICE}
             className="skin-item"
             onClick={() => pick(SYSTEM_CHOICE)}
           >
@@ -122,7 +134,7 @@ export function SkinPicker() {
             <span className="skin-item-epithet">{SYSTEM_EPITHET}</span>
           </button>
           {THEMES.map((t) => (
-            <button key={t} role="menuitemradio" aria-checked={choice === t} className="skin-item" onClick={() => pick(t)}>
+            <button key={t} role="menuitemradio" aria-checked={!customSkin && choice === t} className="skin-item" onClick={() => pick(t)}>
               <PlateTile t={t} />
               <span className="skin-item-name">{THEME_LABEL[t]}</span>
               <span className="skin-item-epithet">{THEME_EPITHET[t]}</span>

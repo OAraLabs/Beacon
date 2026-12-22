@@ -200,6 +200,7 @@ export default defineConfig({
           'retire-optimistic-smoke': resolve('src/main/retire-optimistic-smoke.ts'),
           'dictation-smoke': resolve('src/main/dictation-smoke.ts'),
           'theme-smoke': resolve('src/main/theme-smoke.ts'),
+          'custom-skin-smoke': resolve('src/main/custom-skin-smoke.ts'),
           'doc-redline-smoke': resolve('src/main/doc-redline-smoke.ts'),
           'pairing-smoke': resolve('src/main/pairing-smoke.ts'),
           'setup-wizard-smoke': resolve('src/main/setup-wizard-smoke.ts'),

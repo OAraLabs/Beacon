@@ -12,6 +12,8 @@ import { requestPaneLink } from '../link-open'
 import { rehypeTrimStructuralWhitespace } from '../markdown-whitespace'
 import { usePreview } from '../preview-store'
 import { Icon } from './Icon'
+import { BeaconSkinCard } from './BeaconSkinCard'
+import { parseCustomSkinJson } from '@shared/custom-skin'
 import { ToolTimeline } from './ToolTimeline'
 
 /**
@@ -292,9 +294,12 @@ function CodeBlock({ className, children }: { className?: string; children?: Rea
   const [lines, setLines] = useState(0)
   const [expanded, setExpanded] = useState(false)
   const lang = (className ?? '').match(/language-([\w+#-]+)/)?.[1] ?? ''
-  // ```mermaid fences default to the DIAGRAM view with a source toggle.
+  // ```mermaid fences default to the DIAGRAM view; ```beacon-skin fences render a live preview card.
   const isMermaid = lang === 'mermaid'
+  const isBeaconSkin = lang === 'beacon-skin'
   const [showSource, setShowSource] = useState(false)
+  const rawCode = isMermaid || isBeaconSkin ? flattenText(children) : ''
+  const parsedSkin = isBeaconSkin ? parseCustomSkinJson(rawCode) : null
 
   // Count rendered lines from the DOM (robust against highlight spans); re-count as streaming grows.
   useEffect(() => {
@@ -304,7 +309,7 @@ function CodeBlock({ className, children }: { className?: string; children?: Rea
 
   const collapsed = lines > COLLAPSE_LINES && !expanded
   const copy = (): void => {
-    const t = preRef.current?.textContent ?? ''
+    const t = preRef.current?.textContent ?? rawCode
     void navigator.clipboard?.writeText(t).then(() => {
       setCopied(true)
       setTimeout(() => setCopied(false), 1200)
@@ -312,6 +317,7 @@ function CodeBlock({ className, children }: { className?: string; children?: Rea
   }
 
   const showDiagram = isMermaid && !showSource
+  const showSkinCard = isBeaconSkin && parsedSkin !== null && !showSource
   return (
     <div style={codeWrap}>
       <div style={codeHead}>
@@ -327,6 +333,16 @@ function CodeBlock({ className, children }: { className?: string; children?: Rea
               {showSource ? '▶ diagram' : '⌗ source'}
             </button>
           ) : null}
+          {isBeaconSkin && parsedSkin ? (
+            <button
+              style={codeCopyBtn}
+              onClick={() => setShowSource((s) => !s)}
+              aria-pressed={showSource}
+              title={showSource ? 'Show skin preview' : 'Show JSON'}
+            >
+              {showSource ? '▶ preview' : '⌗ json'}
+            </button>
+          ) : null}
           <button style={codeCopyBtn} onClick={copy} title="Copy code" aria-label="Copy code">
             <Icon name={copied ? 'check' : 'copy'} size={12} />
             {copied ? 'copied' : 'copy'}
@@ -334,7 +350,11 @@ function CodeBlock({ className, children }: { className?: string; children?: Rea
         </span>
       </div>
       {showDiagram ? (
-        <MermaidDiagram code={flattenText(children)} />
+        <MermaidDiagram code={rawCode} />
+      ) : showSkinCard && parsedSkin ? (
+        <div style={{ padding: 10 }}>
+          <BeaconSkinCard spec={parsedSkin} />
+        </div>
       ) : (
         <pre ref={preRef} style={{ ...codePre, ...(collapsed ? { maxHeight: 420, overflowY: 'hidden' } : {}) }}>
           <code className={className} style={{ color: 'var(--c-text)' }}>
@@ -342,7 +362,7 @@ function CodeBlock({ className, children }: { className?: string; children?: Rea
           </code>
         </pre>
       )}
-      {collapsed && !showDiagram ? (
+      {collapsed && !showDiagram && !showSkinCard ? (
         <button style={codeExpand} onClick={() => setExpanded(true)}>
           Show all {lines} lines
         </button>

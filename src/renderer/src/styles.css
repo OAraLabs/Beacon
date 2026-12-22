@@ -10030,6 +10030,393 @@ button.git-file:focus-visible {
   box-sizing: border-box;
 }
 
+/* ===== Custom skin chrome surfaces (opt-in via data-chrome on <html>; Codex default untouched) ===== */
+[data-chrome='ios'] {
+  /* Native Apple / macOS chrome sets nav labels, pills, timestamps & badges in SF Pro (tabular numerals),
+     reserving monospace strictly for actual code blocks, terminals, diffs, and raw JSON/YAML. */
+  --font-mono: var(--font-ui);
+  --track-caps: 0.015em;
+}
+[data-chrome='ios'] code,
+[data-chrome='ios'] pre,
+[data-chrome='ios'] pre code,
+[data-chrome='ios'] kbd,
+[data-chrome='ios'] .empty code,
+[data-chrome='ios'] .msg-body code,
+[data-chrome='ios'] .md-body code,
+[data-chrome='ios'] .md-body pre,
+[data-chrome='ios'] .setup-sub code,
+[data-chrome='ios'] .git-commit code,
+[data-chrome='ios'] .git-diff,
+[data-chrome='ios'] .git-diff pre,
+[data-chrome='ios'] .git-diff-line,
+[data-chrome='ios'] .worker-card-output pre,
+[data-chrome='ios'] .machine-notice-unaudited pre,
+[data-chrome='ios'] .onb-code,
+[data-chrome='ios'] .ws-thumb-code,
+[data-chrome='ios'] .ws-thumb-code-line,
+[data-chrome='ios'] .cd-mono,
+[data-chrome='ios'] .items-card-mono,
+[data-chrome='ios'] .custom-skin-raw,
+[data-chrome='ios'] .xterm,
+[data-chrome='ios'] .xterm * {
+  font-family: var(--font-code);
+}
+:where([data-chrome='ios']) .session-time,
+:where([data-chrome='ios']) .pill-n,
+:where([data-chrome='ios']) .scope-n,
+:where([data-chrome='ios']) .ctx-composer-n,
+:where([data-chrome='ios']) .gw-chip-n,
+:where([data-chrome='ios']) .run-readout,
+:where([data-chrome='ios']) .run-tdur,
+:where([data-chrome='ios']) .filter-btn-n,
+:where([data-chrome='ios']) .sidebar-manage-n {
+  font-variant-numeric: tabular-nums;
+}
+:where([data-chrome='ios']) nav[aria-label='Views'] button {
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+:where([data-chrome='ios']) .hud-grid {
+  background-image: none;
+}
+:where([data-chrome='ios']) .topbar {
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+:where([data-chrome='ios']) .thread-name {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.022em;
+}
+:where([data-chrome='ios']) .thread-sub {
+  letter-spacing: -0.005em;
+}
+:where([data-chrome='ios']) .sidebar-head {
+  text-transform: none;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+  border-bottom: none;
+  padding: 12px 14px 4px;
+}
+:where([data-chrome='ios']) .sidebar-search {
+  margin: 4px 10px 6px;
+  padding: 0 10px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--line3);
+  border-bottom: none;
+}
+:where([data-chrome='ios']) .sidebar-search input {
+  font-size: 12.5px;
+  letter-spacing: -0.005em;
+}
+:where([data-chrome='ios']) .session-group-head {
+  text-transform: none;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  border-bottom: none;
+  padding: 10px 14px 4px;
+}
+:where([data-chrome='ios']) .session-row {
+  width: calc(100% - 14px);
+  margin: 1px 7px;
+  padding: 0 9px;
+  height: 32px;
+  border-radius: 8px;
+}
+:where([data-chrome='ios']) .session-row.is-active {
+  font-weight: 500;
+  color: var(--ink);
+}
+:where([data-chrome='ios']) .session-title {
+  font-size: 13px;
+  letter-spacing: -0.01em;
+}
+:where([data-chrome='ios']) .gw {
+  border-radius: 6px;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+:where([data-chrome='ios']) .subnav {
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-bottom-color: var(--line2);
+}
+:where([data-chrome='ios']) .subnav-title {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.022em;
+}
+:where([data-chrome='ios']) .subnav-pills {
+  background: var(--line3);
+  padding: 3px;
+  border-radius: 12px;
+  gap: 2px;
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 10px;
+}
+:where([data-chrome='ios']) .pill {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 9px;
+  background: transparent;
+  font-weight: 500;
+}
+[data-chrome='ios'] .pill.is-active {
+  background: var(--node);
+  color: var(--ink);
+  box-shadow: var(--elev-1);
+}
+[data-chrome='ios'] .pill.is-active .pill-n {
+  color: var(--ink3);
+}
+:where([data-chrome='ios']) .msg-user .msg-body {
+  background: var(--sang);
+  color: var(--on-sang);
+  border-color: transparent;
+  border-radius: 18px 18px 4px 18px;
+  padding: 9px 14px;
+}
+/* Re-bind inline-styled MessageRenderer aliases inside iOS user bubbles (scoped to .md-body so edit textarea is untouched) */
+[data-chrome='ios'] .msg-user .msg-body .md-body {
+  --c-text: var(--on-sang);
+  --c-text-dim: var(--on-sang);
+  --c-arc: var(--on-sang);
+  --c-arc-text: var(--on-sang);
+  --c-inset: color-mix(in srgb, var(--on-sang) 18%, transparent);
+  color: var(--on-sang);
+}
+[data-chrome='ios'] .msg-user .msg-body .md-body a {
+  text-decoration: underline;
+}
+:where([data-chrome='ios']) .composer .composer-shell:not(:focus-within) {
+  border-color: var(--line2);
+}
+:where([data-chrome='ios']) .composer .composer-shell {
+  border-radius: 20px;
+  background: var(--node);
+  box-shadow: var(--elev-1);
+}
+:where([data-chrome='ios']) .composer .send-btn {
+  border-radius: 999px;
+}
+:where([data-chrome='ios']) .skin-card {
+  border-radius: 14px;
+  box-shadow: var(--elev-1);
+}
+:where([data-chrome='ios']) .skin-card:not(.is-active):not(:hover) {
+  border-color: var(--line2);
+}
+:where([data-chrome='ios']) .font-card {
+  border-radius: 14px;
+  box-shadow: var(--elev-1);
+}
+:where([data-chrome='ios']) .font-card:not(.is-active):not(:hover) {
+  background: var(--node);
+  border-color: var(--line2);
+}
+
+[data-chrome='minimal'] {
+  --track-caps: 0.04em;
+}
+:where([data-chrome='minimal']) .hud-grid {
+  background-image: none;
+}
+:where([data-chrome='minimal']) .subnav-title {
+  font-family: var(--font-ui);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+:where([data-chrome='minimal']) .pill {
+  border-radius: var(--r-2);
+  background: transparent;
+  border: 1px solid transparent;
+}
+[data-chrome='minimal'] .pill.is-active {
+  background: var(--node);
+  border-color: var(--line);
+  color: var(--ink);
+}
+:where([data-chrome='minimal']) .composer .composer-shell {
+  background: var(--node);
+}
+:where([data-chrome='minimal']) .composer .composer-shell:not(:focus-within) {
+  border-color: var(--line);
+}
+
+[data-chrome='terminal'] {
+  --font-display: var(--font-mono);
+  --font-ui: var(--font-mono);
+  --track-caps: 0.08em;
+}
+:where([data-chrome='terminal']) .pill {
+  border-radius: var(--r-1);
+  border: 1px solid var(--line2);
+}
+:where([data-chrome='terminal']) .composer .composer-shell,
+:where([data-chrome='terminal']) .skin-card,
+:where([data-chrome='terminal']) .font-card {
+  border-radius: var(--r-1);
+}
+:where([data-chrome='terminal']) .composer .composer-shell:not(:focus-within),
+:where([data-chrome='terminal']) .skin-card:not(.is-active):not(:hover),
+:where([data-chrome='terminal']) .font-card:not(.is-active):not(:hover) {
+  border-color: var(--line);
+}
+
+/* ===== In-chat & Appearance Custom Skin preview cards ===== */
+.custom-skin-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--r-3);
+  border: 1px solid var(--line);
+  background: var(--node);
+  color: var(--ink);
+}
+.custom-skin-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--line2);
+  background: var(--paper);
+  color: var(--ink);
+}
+.custom-skin-preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line2);
+}
+.custom-skin-preview-pills {
+  display: inline-flex;
+  gap: 4px;
+}
+.custom-skin-preview-pill {
+  padding: 2px 8px;
+  border-radius: var(--r-round);
+  font-size: 10px;
+  background: var(--line3);
+  color: var(--ink2);
+}
+.custom-skin-preview-pill.is-active {
+  background: var(--sang-soft);
+  color: var(--sang-text);
+}
+.custom-skin-preview-bubbles {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.custom-skin-preview-user {
+  align-self: flex-end;
+  padding: 5px 10px;
+  border-radius: var(--r-3);
+  background: var(--sang);
+  color: var(--on-sang);
+  font-size: 11px;
+}
+.custom-skin-preview-ai {
+  align-self: flex-start;
+  padding: 5px 10px;
+  border-radius: var(--r-2);
+  background: var(--node);
+  border: 1px solid var(--line2);
+  color: var(--ink-soft);
+  font-size: 11px;
+}
+.custom-skin-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.custom-skin-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.custom-skin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.custom-skin-btn {
+  padding: 5px 12px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.custom-skin-btn.is-primary {
+  background: var(--sang);
+  border-color: var(--sang);
+  color: var(--on-sang);
+}
+.custom-skin-btn.is-active {
+  background: var(--sang-soft);
+  border-color: var(--sang);
+  color: var(--sang-text);
+}
+.custom-skin-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink3);
+}
+.custom-skin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 10px;
+}
+.custom-skin-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--r-3);
+  border: 1px solid var(--line2);
+  background: var(--node);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--font-ui);
+}
+.custom-skin-tile.is-active {
+  border-color: var(--sang);
+  background: var(--sang-soft);
+}
+.custom-skin-tile-bands {
+  display: flex;
+  height: 18px;
+  border-radius: var(--r-1);
+  overflow: hidden;
+  border: 1px solid var(--line2);
+}
+.custom-skin-tile-band {
+  flex: 1;
+}
+
+
 
 
 

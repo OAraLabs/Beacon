@@ -9,7 +9,7 @@ import { Icon } from './Icon'
 // folder to navigate in place; click a FILE to open it in the global Hermes preview pane (so the list
 // stays put while you read). The desktop is remote from the workspace, so this is its only file access.
 
-const MONO = 'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)'
+const MONO = 'var(--font-code, var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace))'
 const panel: CSSProperties = { flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }
 const head: CSSProperties = { padding: '10px 16px', borderBottom: '1px solid var(--c-line)', background: 'var(--c-raise)', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }
 const rowBtn = (active: boolean): CSSProperties => ({
