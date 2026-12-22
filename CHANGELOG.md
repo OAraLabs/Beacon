@@ -4,6 +4,31 @@ Beacon's releases, newest first. Installers for each published version are on th
 [Releases](https://github.com/OAraLabs/beacon/releases) page, which is also the update feed: Beacon 0.3.0 and
 later update themselves.
 
+## 0.6.8 (2026-12-22)
+
+Beacon 0.6.8 adds custom skins: Apple/iOS, minimal and terminal looks out of the box, and skins that Prometheus
+designs for you in chat and you apply with one click. It also finalizes the Beacon crest and regroups Workspace's
+tabs.
+
+> **Prometheus version note:** designing a skin in chat uses the `beacon-skin` skill, which ships in
+> **Prometheus 0.10.6**. The skins, the presets and the preview card itself work with any supported Prometheus.
+
+### Appearance
+- **Custom skins (`#173`).** Pick an Apple/iOS, minimal or terminal skin, or ask Prometheus in chat to design one.
+  A design arrives as a live preview card with **Apply skin**, **Save**, **Return to Codex** and its JSON; nothing is
+  applied until you click. A skin can set only plain hex colours and a fixed set of chrome, font and corner
+  styles, and Beacon adjusts its text colours to stay readable (WCAG 2.1, at least 4.5:1). Starter presets: iOS
+  Light, iOS Dark, Minimal Light and Phosphor CRT.
+- **The finished Beacon crest (`#172`).** The ΩA mark keeps its brass and red on every skin and stays sharp at
+  small sizes.
+
+### Workspace
+- **Tabs in three groups (`#172`).** Artifacts · Board · Files, Wiki · Documents, and Checkpoints · Skills ·
+  Integrations. Workspace opens on Artifacts and remembers the last tab you used in a session, and Artifacts and
+  Board show the owner a count when they have items.
+- **Hidden files stay hidden (`#172`).** The Files panel hides dotfiles, `venv` and `__pycache__` until you turn on
+  **Show hidden**.
+
 ## 0.6.7 (2026-12-20)
 
 Beacon 0.6.7 puts bots front and centre: each bot opens on its own live chat, and its editor covers the new per-bot
