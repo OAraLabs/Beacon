@@ -1,4 +1,5 @@
-import { NAV_VIEWS, subNavForView, type ViewId } from '@shared/views'
+import { Fragment } from 'react'
+import { NAV_VIEWS, subNavBreaksAfter, subNavForView, type ViewId } from '@shared/views'
 import { navTreeFor } from '@shared/ui-mode'
 import type { PromotedEmbedWorkspace } from '@shared/integrations'
 import { useUiMode } from '../ui-mode-store'
@@ -50,6 +51,7 @@ export function SubNav({
     Boolean(embeddedWorkspaces && embeddedWorkspaces.length > 0 && onSelectEmbed)
   const activeEmbed = showEmbeds && activeEmbedId ? embeddedWorkspaces?.find((w) => w.id === activeEmbedId) ?? null : null
   const hint = activeEmbed ? activeEmbed.viewTitle : SUBNAV_HINT[view]
+  const breaksAfter = subNavBreaksAfter(group.id, group.children)
   return (
     <header className="subnav" data-testid="subnav">
       <div className="subnav-top">
@@ -61,15 +63,17 @@ export function SubNav({
           const active = id === view && !activeEmbedId
           const n = counts?.[id]
           return (
-            <button
-              key={id}
-              className={`pill${active ? ' is-active' : ''}`}
-              onClick={() => onSelect(id)}
-              aria-current={active ? 'page' : undefined}
-            >
-              {LABEL[id]}
-              {n !== undefined && n !== '' ? <span className="pill-n">{n}</span> : null}
-            </button>
+            <Fragment key={id}>
+              <button
+                className={`pill${active ? ' is-active' : ''}`}
+                onClick={() => onSelect(id)}
+                aria-current={active ? 'page' : undefined}
+              >
+                {LABEL[id]}
+                {n !== undefined && n !== '' ? <span className="pill-n">{n}</span> : null}
+              </button>
+              {breaksAfter.has(id) ? <span className="subnav-sep" aria-hidden="true" data-testid={`subnav-sep-${id}`} /> : null}
+            </Fragment>
           )
         })}
         {showEmbeds ? (

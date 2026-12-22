@@ -134,10 +134,9 @@ export const NAV_TREE: NavEntry[] = [
   // read as a drill-down rather than two tabs — hence layout 'column' (2026-09-03).
   { kind: 'group', group: { id: 'grp:coding', label: 'Coding', children: ['coding', 'loop-manager', 'handoffs', 'blackboard'], layout: 'column' } },
   // Things you manage. Board lives here (NOT under Coding): it dispatches stories to chat sessions.
-  // Artifacts and Board moved up behind Files (2026-09-03): they are what the agent produced and
-  // what you have queued, and at the tail of a nine-pill row they were the two nobody found.
+  // Artifacts leads as the default Workspace landing; grouped as outputs & files | knowledge & writing | system & tools.
   // Devices left for Config (a setting, not a place); Integrations stayed, so this is 8 pills.
-  { kind: 'group', group: { id: 'grp:workspace', label: 'Workspace', children: ['files', 'artifacts', 'board', 'documents', 'wiki', 'checkpoints', 'skills', 'integrations'] } },
+  { kind: 'group', group: { id: 'grp:workspace', label: 'Workspace', children: ['artifacts', 'board', 'files', 'wiki', 'documents', 'checkpoints', 'skills', 'integrations'] } },
   // "What's happening": Live · Tool Feed · Status · Gym.
   { kind: 'group', group: { id: 'grp:activity', label: 'Activity', children: ['activity', 'toolfeed', 'status', 'gym'] } },
   // Declarative bots roster & manager — its own top-level destination right under Activity (owner-only, hidden in Everyday mode).
@@ -181,6 +180,45 @@ export function railEntryActive(entry: NavEntry, view: ViewId): boolean {
 export function subNavForView(id: ViewId, tree: NavEntry[] = NAV_TREE): NavGroup | null {
   const g = groupForView(id, tree)
   return g && g.children.length > 1 ? g : null
+}
+
+/** Logical sub-groups within Workspace's pill row: outputs & files | knowledge & writing | system & tools. */
+export const WORKSPACE_TAB_GROUPS: readonly (readonly ViewId[])[] = [
+  ['artifacts', 'board', 'files'],
+  ['wiki', 'documents'],
+  ['checkpoints', 'skills', 'integrations']
+]
+
+/**
+ * View IDs after which SubNav draws a subtle vertical hairline divider between logical groups.
+ * Computed from the visible children so hidden tabs never produce leading, trailing, or doubled dividers.
+ */
+export function subNavBreaksAfter(groupId: NavGroupId, children: readonly ViewId[]): Set<ViewId> {
+  const breaks = new Set<ViewId>()
+  if (groupId !== 'grp:workspace') return breaks
+  const groupIndex = new Map<ViewId, number>()
+  WORKSPACE_TAB_GROUPS.forEach((grp, idx) => grp.forEach((v) => groupIndex.set(v, idx)))
+  for (let i = 0; i < children.length - 1; i++) {
+    const a = groupIndex.get(children[i])
+    const b = groupIndex.get(children[i + 1])
+    if (a === undefined || b === undefined) continue
+    // If the visible tabs are intentionally interleaved (e.g. Everyday mode's order), omit group dividers
+    // rather than drawing a divider between nearly every individual pill.
+    if (b < a) return new Set<ViewId>()
+    if (a !== b) breaks.add(children[i])
+  }
+  return breaks
+}
+
+/** Where a rail entry lands when clicked, honoring an optional in-session remembered child for groups. */
+export function groupDestination(
+  entry: NavEntry,
+  lastInGroup?: Partial<Record<NavGroupId, ViewId>>
+): ViewId {
+  if (entry.kind === 'view') return entry.id
+  const remembered = lastInGroup?.[entry.group.id]
+  if (remembered && entry.group.children.includes(remembered)) return remembered
+  return entry.group.children[0]
 }
 
 /** True when this view's second level is drawn as R2's pill row (the default presentation). */
