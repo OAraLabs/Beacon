@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react'
-import { breadcrumbs, joinFilePath, parentFilePath, fmtBytes, asList, isAuthError, type FileEntry, type FileListDTO } from '@shared/daemon-api'
+import { breadcrumbs, isHiddenWorkspaceEntry, joinFilePath, parentFilePath, fmtBytes, asList, isAuthError, type FileEntry, type FileListDTO } from '@shared/daemon-api'
 import { NotAuthorized } from './NotAuthorized'
 import { usePreview } from '../preview-store'
 import { FileTypeIcon } from './ServiceBadge'
@@ -76,6 +76,7 @@ export function FilesPanel() {
   const [path, setPath] = useState('')
   const [entries, setEntries] = useState<FileEntry[]>([])
   const [query, setQuery] = useState('')
+  const [showHidden, setShowHidden] = useState(false)
   const [copiedPath, setCopiedPath] = useState<string | null>(null)
   const [listErr, setListErr] = useState(false)
   const [authErr, setAuthErr] = useState(false)
@@ -109,9 +110,11 @@ export function FilesPanel() {
   }, [path])
 
   const crumbs = breadcrumbs(path)
+  const hiddenCount = entries.filter((e) => isHiddenWorkspaceEntry(e.name)).length
+  const visibleEntries = showHidden ? entries : entries.filter((e) => !isHiddenWorkspaceEntry(e.name))
   const filtered = query.trim()
-    ? entries.filter((e) => e.name.toLowerCase().includes(query.trim().toLowerCase()))
-    : entries
+    ? visibleEntries.filter((e) => e.name.toLowerCase().includes(query.trim().toLowerCase()))
+    : visibleEntries
 
   if (authErr)
     return (
@@ -142,6 +145,26 @@ export function FilesPanel() {
           </span>
         ))}
         <span style={{ flex: 1 }} />
+        {hiddenCount > 0 || showHidden ? (
+          <button
+            type="button"
+            data-testid="files-toggle-hidden"
+            aria-pressed={showHidden}
+            onClick={() => setShowHidden((v) => !v)}
+            style={{
+              padding: '4px 10px',
+              fontFamily: 'inherit',
+              fontSize: 12,
+              borderRadius: 'var(--r-1)',
+              border: `1px solid ${showHidden ? 'var(--sang)' : 'var(--c-line)'}`,
+              background: showHidden ? 'var(--sang-soft)' : 'transparent',
+              color: showHidden ? 'var(--sang-text)' : 'var(--c-text-dim)',
+              cursor: 'pointer'
+            }}
+          >
+            {showHidden ? 'Hide hidden' : `Show hidden (${hiddenCount})`}
+          </button>
+        ) : null}
         <input
           className="cd-input"
           style={{ width: 190, padding: '4px 10px', fontSize: 12 }}
@@ -171,9 +194,11 @@ export function FilesPanel() {
           <div style={{ padding: 14, color: 'var(--c-text-dim)', fontSize: 13 }}>
             {query.trim()
               ? `No files match “${query.trim()}” in this folder.`
-              : path
-                ? 'Empty folder.'
-                : 'Nothing here yet — this browses the agent’s workspace on the daemon. Ask it to save a file and it shows up here.'}
+              : !showHidden && hiddenCount > 0
+                ? `All ${hiddenCount} item${hiddenCount === 1 ? '' : 's'} here are hidden (dotfiles, venv, or __pycache__). Click “Show hidden” to view them.`
+                : path
+                  ? 'Empty folder.'
+                  : 'Nothing here yet — this browses the agent’s workspace on the daemon. Ask it to save a file and it shows up here.'}
           </div>
         ) : (
           filtered.map((e) => {

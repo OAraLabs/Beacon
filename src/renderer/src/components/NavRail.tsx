@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import { RAIL_MAX, railDestination, railEntryActive, type NavEntry, type ViewId } from '@shared/views'
+import { RAIL_MAX, groupDestination, railEntryActive, type NavEntry, type NavGroupId, type ViewId } from '@shared/views'
 import { homeLabel, navTreeFor } from '@shared/ui-mode'
 import { useUiMode } from '../ui-mode-store'
 import { ConnectionIndicator } from './ConnectionIndicator'
@@ -69,7 +69,16 @@ function rowStyle(active: boolean, foot = false): CSSProperties {
   }
 }
 
-export function NavRail({ view, onSelect }: { view: ViewId; onSelect: (v: ViewId) => void }) {
+export function NavRail({
+  view,
+  onSelect,
+  lastInGroup
+}: {
+  view: ViewId
+  onSelect: (v: ViewId) => void
+  /** Optional in-session remembered sub-view per rail group (e.g. last visited Workspace tab). */
+  lastInGroup?: Partial<Record<NavGroupId, ViewId>>
+}) {
   // Labels come from NAV_VIEWS via the tree's own view entries; groups carry their own label.
   // The rail is the mode's tree (@shared/ui-mode): everything, or the everyday views, where the
   // home is called Today.
@@ -92,10 +101,10 @@ export function NavRail({ view, onSelect }: { view: ViewId; onSelect: (v: ViewId
           <button
             key={entryKey(entry)}
             style={rowStyle(active, foot)}
-            // A group's entry lands on its first child; when you are already inside the group,
-            // the click is a no-op rather than a jump away from the sub-view you chose.
+            // A group's entry lands on its remembered in-session sub-view (or children[0] on a
+            // fresh session); when you are already inside the group, the click is a no-op.
             onClick={() => {
-              if (!active) onSelect(railDestination(entry))
+              if (!active) onSelect(groupDestination(entry, lastInGroup))
             }}
             title={label}
             aria-current={active ? 'page' : undefined}

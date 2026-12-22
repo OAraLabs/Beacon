@@ -826,6 +826,14 @@ export interface FileEntry {
   size?: number
   mtime?: number
 }
+
+const HIDDEN_WORKSPACE_NAMES = new Set(['venv', '__pycache__'])
+
+/** True for dotfiles/dotdirs and noisy Python environment/cache folders hidden by default in Files. */
+export function isHiddenWorkspaceEntry(name: string): boolean {
+  return name.startsWith('.') || HIDDEN_WORKSPACE_NAMES.has(name)
+}
+
 export interface FileListDTO {
   path?: string
   entries?: FileEntry[]

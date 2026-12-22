@@ -98,7 +98,7 @@ import type { ComposerInsert } from '@shared/browser-pane'
 import { starters } from '@shared/saved-prompts'
 import { useSavedPrompts } from '../saved-prompts-store'
 import { SavedPromptsDialog } from './SavedPromptsDialog'
-import type { FileEntry, FileListDTO } from '@shared/daemon-api'
+import { asList, type FileEntry, type FileListDTO } from '@shared/daemon-api'
 import { SidePanel } from './SidePanel'
 import {
   DEFAULT_PANEL_STATE,
@@ -140,7 +140,7 @@ import { noteView } from '../view-trail-store'
 import { initialViewHistory, pushViewHistory, stepViewBack, stepViewForward, type ViewHistory } from '@shared/view-history'
 import { FONT_PRESET_META } from '@shared/typography'
 import { setFontPreset } from '../theme/apply-theme'
-import { DEFAULT_VIEW, NAV_VIEWS, usesPillRow as usesPillRowIn, viewLabel, type ViewId } from '@shared/views'
+import { DEFAULT_VIEW, NAV_VIEWS, groupForView, usesPillRow as usesPillRowIn, viewLabel, type ViewId } from '@shared/views'
 import { configTabVisible, homeLabel, navTreeFor, viewInMode, viewVisible } from '@shared/ui-mode'
 import { setUiMode, useUiMode } from '../ui-mode-store'
 import { TodayHome } from './TodayHome'
@@ -835,6 +835,49 @@ export function MainView() {
   }, [])
   /** Whether a view has a pill row in THIS mode's navigation (everyday mode's groups are smaller). */
   const usesPillRow = (v: ViewId): boolean => usesPillRowIn(v, navTreeFor(uiMode))
+  // Remember the last-visited Workspace tab within this session so switching back from Chat/Mission
+  // returns there, while a fresh session lands on Workspace's default tab (Artifacts).
+  const [lastWorkspaceView, setLastWorkspaceView] = useState<ViewId | null>(null)
+  const inWorkspace = groupForView(view, navTreeFor(uiMode))?.id === 'grp:workspace'
+  useEffect(() => {
+    if (inWorkspace) setLastWorkspaceView(view)
+  }, [inWorkspace, view])
+  // Lightweight pill counts for Artifacts & Board while inside Workspace (owner-only, never blocks).
+  const [workspaceCounts, setWorkspaceCounts] = useState<{ artifacts?: number; board?: number }>({})
+  useEffect(() => {
+    if (role !== 'owner') {
+      setWorkspaceCounts({})
+      return
+    }
+    if (!inWorkspace) return
+    const b = window.beacon
+    if (!b) return
+    let live = true
+    if (viewVisible('artifacts', uiMode)) {
+      void b.artifacts
+        .list()
+        .then((rows) => {
+          if (live && Array.isArray(rows)) setWorkspaceCounts((c) => ({ ...c, artifacts: rows.length }))
+        })
+        .catch(() => undefined)
+    }
+    if (viewVisible('board', uiMode)) {
+      void b.daemon
+        .get('/api/stories')
+        .then((d) => {
+          if (live) setWorkspaceCounts((c) => ({ ...c, board: asList(d).length }))
+        })
+        .catch(() => undefined)
+    }
+    return () => {
+      live = false
+    }
+  }, [inWorkspace, view, role, uiMode])
+  const subNavCounts: Partial<Record<ViewId, number>> = {
+    sessions: sessions.length,
+    ...(role === 'owner' && workspaceCounts.artifacts ? { artifacts: workspaceCounts.artifacts } : {}),
+    ...(role === 'owner' && workspaceCounts.board ? { board: workspaceCounts.board } : {})
+  }
   const shownView = useRef<ViewId | null>(null)
   useEffect(() => {
     keptView = view
@@ -2347,7 +2390,11 @@ export function MainView() {
         </div>
       ) : null}
       <div className="shell">
-        <NavRail view={view} onSelect={setView} />
+        <NavRail
+          view={view}
+          onSelect={setView}
+          lastInGroup={lastWorkspaceView ? { 'grp:workspace': lastWorkspaceView } : undefined}
+        />
         <InspectorSync view={view} panel={panel} showPane={showPane} closePreviewWhenHidden />
         <div className="view-area">
           {view === 'chat' ? (
@@ -2548,7 +2595,7 @@ export function MainView() {
           ) : (
             // R2: every other surface is its pill row (when it has a second level) over the view.
             <div className="surface">
-              {usesPillRow(view) ? <SubNav view={view} onSelect={setView} counts={{ sessions: sessions.length }} embeddedWorkspaces={promotedEmbeds} activeEmbedId={effectiveEmbedId} onSelectEmbed={openEmbedWorkspace} /> : null}
+              {usesPillRow(view) ? <SubNav view={view} onSelect={setView} counts={subNavCounts} embeddedWorkspaces={promotedEmbeds} activeEmbedId={effectiveEmbedId} onSelectEmbed={openEmbedWorkspace} /> : null}
               {/* SubNav is deliberately OUTSIDE this boundary: it is the way out of a broken view.
                   A boundary around the whole surface would take the pill row with it, leaving a
                   person staring at a dead panel with no route to any other one. */}

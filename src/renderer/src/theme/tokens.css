@@ -35,6 +35,13 @@
   --online: #46a98c; /* teal-green — healthy/connected/online (the owner's override of the README's sang-for-health, so "up" reads as go, not alarm) */
   --online-soft: rgba(70, 169, 140, 0.14);
 
+  /* ===== OAra Labs brand crest (OaraMark ΩA) — warm Brass + Sanguine across all skins ===== */
+  --mark-brass-0: #e3d6ad;
+  --mark-brass-1: #c2ae7c;
+  --mark-brass-2: #8a7a4e;
+  --mark-sang-0: #d95745;
+  --mark-sang-1: #9e3328;
+
   /* ===== Type (Codex) ===== */
   --font-display: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
   --font-body: 'Iowan Old Style', 'Literata Variable', Georgia, 'Times New Roman', serif;
