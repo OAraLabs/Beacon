@@ -10032,10 +10032,115 @@ button.git-file:focus-visible {
 
 /* ===== Custom skin chrome surfaces (opt-in via data-chrome on <html>; Codex default untouched) ===== */
 [data-chrome='ios'] {
-  --track-caps: 0.03em;
+  /* Native Apple / macOS chrome sets nav labels, pills, timestamps & badges in SF Pro (tabular numerals),
+     reserving monospace strictly for actual code blocks, terminals, diffs, and raw JSON/YAML. */
+  --font-mono: var(--font-ui);
+  --track-caps: 0.015em;
+}
+[data-chrome='ios'] code,
+[data-chrome='ios'] pre,
+[data-chrome='ios'] pre code,
+[data-chrome='ios'] kbd,
+[data-chrome='ios'] .empty code,
+[data-chrome='ios'] .msg-body code,
+[data-chrome='ios'] .md-body code,
+[data-chrome='ios'] .md-body pre,
+[data-chrome='ios'] .setup-sub code,
+[data-chrome='ios'] .git-commit code,
+[data-chrome='ios'] .git-diff,
+[data-chrome='ios'] .git-diff pre,
+[data-chrome='ios'] .git-diff-line,
+[data-chrome='ios'] .worker-card-output pre,
+[data-chrome='ios'] .machine-notice-unaudited pre,
+[data-chrome='ios'] .onb-code,
+[data-chrome='ios'] .ws-thumb-code,
+[data-chrome='ios'] .ws-thumb-code-line,
+[data-chrome='ios'] .cd-mono,
+[data-chrome='ios'] .items-card-mono,
+[data-chrome='ios'] .custom-skin-raw,
+[data-chrome='ios'] .xterm,
+[data-chrome='ios'] .xterm * {
+  font-family: var(--font-code);
+}
+:where([data-chrome='ios']) .session-time,
+:where([data-chrome='ios']) .pill-n,
+:where([data-chrome='ios']) .scope-n,
+:where([data-chrome='ios']) .ctx-composer-n,
+:where([data-chrome='ios']) .gw-chip-n,
+:where([data-chrome='ios']) .run-readout,
+:where([data-chrome='ios']) .run-tdur,
+:where([data-chrome='ios']) .filter-btn-n,
+:where([data-chrome='ios']) .sidebar-manage-n {
+  font-variant-numeric: tabular-nums;
+}
+:where([data-chrome='ios']) nav[aria-label='Views'] button {
+  font-weight: 500;
+  letter-spacing: -0.01em;
 }
 :where([data-chrome='ios']) .hud-grid {
   background-image: none;
+}
+:where([data-chrome='ios']) .topbar {
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+:where([data-chrome='ios']) .thread-name {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.022em;
+}
+:where([data-chrome='ios']) .thread-sub {
+  letter-spacing: -0.005em;
+}
+:where([data-chrome='ios']) .sidebar-head {
+  text-transform: none;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+  border-bottom: none;
+  padding: 12px 14px 4px;
+}
+:where([data-chrome='ios']) .sidebar-search {
+  margin: 4px 10px 6px;
+  padding: 0 10px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--line3);
+  border-bottom: none;
+}
+:where([data-chrome='ios']) .sidebar-search input {
+  font-size: 12.5px;
+  letter-spacing: -0.005em;
+}
+:where([data-chrome='ios']) .session-group-head {
+  text-transform: none;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  border-bottom: none;
+  padding: 10px 14px 4px;
+}
+:where([data-chrome='ios']) .session-row {
+  width: calc(100% - 14px);
+  margin: 1px 7px;
+  padding: 0 9px;
+  height: 32px;
+  border-radius: 8px;
+}
+:where([data-chrome='ios']) .session-row.is-active {
+  font-weight: 500;
+  color: var(--ink);
+}
+:where([data-chrome='ios']) .session-title {
+  font-size: 13px;
+  letter-spacing: -0.01em;
+}
+:where([data-chrome='ios']) .gw {
+  border-radius: 6px;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 :where([data-chrome='ios']) .subnav {
   backdrop-filter: blur(20px);
@@ -10043,9 +10148,9 @@ button.git-file:focus-visible {
   border-bottom-color: var(--line2);
 }
 :where([data-chrome='ios']) .subnav-title {
-  font-family: var(--font-ui);
+  font-family: var(--font-display);
   font-weight: 600;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.022em;
 }
 :where([data-chrome='ios']) .subnav-pills {
   background: var(--line3);

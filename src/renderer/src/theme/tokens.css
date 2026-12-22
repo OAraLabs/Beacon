@@ -38,6 +38,7 @@
   /* ===== Type (Codex) ===== */
   --font-display: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
   --font-body: 'Iowan Old Style', 'Literata Variable', Georgia, 'Times New Roman', serif;
+  --font-code: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   --font-ui: 'Optima', 'Ysabeau Variable', -apple-system, BlinkMacSystemFont, sans-serif;
 
@@ -250,7 +251,28 @@
    55%-opacity wash across roughly 1000x620px of the top-left. Neutralising paper
    alone leaves that wash in place and the plate still reads yellow
    (measured: #fdfaf2, G-B +8.0). Paper, node and BOTH glows move together. */
+/* Explicit NOX plate tokens on [data-theme='dark'] so child swatch cards (.skin-card[data-theme='dark'])
+   keep true NOX pigments even when a custom skin sets inline CSS vars on <html>. */
+[data-theme='dark'] {
+  --sang: #b8473a;
+  --sang-deep: #a23b2e;
+  --sang-soft: rgba(184, 71, 58, 0.12);
+  --on-sang: #f6f1e6;
+  --paper: #0f1219;
+  --ink: #ece3cc;
+  --ink4: #a4987b;
+  --geo: #8a7a4e;
+  --node: #161a24;
+  --line: rgba(190, 168, 110, 0.26);
+  --line2: rgba(190, 168, 110, 0.15);
+  --line3: rgba(190, 168, 110, 0.1);
+}
+
 [data-theme='light'] {
+  --sang: #b8473a;
+  --sang-deep: #a23b2e;
+  --sang-soft: rgba(184, 71, 58, 0.12);
+  --on-sang: #f6f1e6;
   --paper: #f5f3ee; /* calm archival alabaster — clean 10-point lift below #ffffff cards, zero yellow cast */
   --ink: #2e2418;
   --ink2: #5f503c;

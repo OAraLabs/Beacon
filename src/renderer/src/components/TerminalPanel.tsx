@@ -21,7 +21,7 @@ import {
 } from '@shared/terminal'
 import { sshCommand, sshReadiness, type TailnetPeer, type TailnetStatus } from '@shared/tailscale'
 
-const MONO = 'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)'
+const MONO = 'var(--font-code, var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace))'
 // Fills whatever hosts it: the side panel's body (a column) or the pop-out window (a row).
 const panel: CSSProperties = { flex: 1, minWidth: 0, minHeight: 0, height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }
 const head: CSSProperties = { padding: '10px 16px', borderBottom: '1px solid var(--c-line)', background: 'var(--c-raise)', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }
