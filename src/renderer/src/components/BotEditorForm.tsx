@@ -601,14 +601,14 @@ export function BotEditorForm({
           schedule: '0 9 * * *',
           prompt: '',
           enabled: true,
-          missedPolicy: 'skip',
+          missedPolicy: botCapabilities.wakeCatchup ? 'run_once' : 'skip',
           missedWindowHours: String(DEFAULT_ROUTINE_MISSED_WINDOW_HOURS)
         }
       ]
     }))
     setError(null)
     setPendingConfirm(null)
-  }, [])
+  }, [botCapabilities.wakeCatchup])
 
   const updateRoutine = useCallback((index: number, delta: Partial<BotFormRoutine>) => {
     setDraft((prev) => ({
@@ -822,7 +822,8 @@ export function BotEditorForm({
             initialBrowserEnabled: mode === 'edit' ? initialDraft.browserEnabled : undefined,
             initialWatchFoldersCount: mode === 'edit' ? initialDraft.watchFolders.length : undefined,
             initialDelegatesTo: mode === 'edit' ? initialDraft.delegatesTo : undefined,
-            initialTriggersCount: mode === 'edit' ? initialDraft.triggers.length : undefined
+            initialTriggersCount: mode === 'edit' ? initialDraft.triggers.length : undefined,
+            wakeCatchupSupported: botCapabilities.wakeCatchup
           })
 
       const seq = ++submitSeqRef.current
@@ -855,6 +856,7 @@ export function BotEditorForm({
       }
     },
     [
+      botCapabilities.wakeCatchup,
       draft,
       initialDraft.approvalMode,
       initialDraft.browserEnabled,
@@ -2132,7 +2134,7 @@ export function BotEditorForm({
                           <label style={labelStyle}>
                             <span>If computer was asleep</span>
                             <select
-                              value={r.missedPolicy ?? 'skip'}
+                              value={r.missedPolicy ?? 'run_once'}
                               disabled={saving}
                               style={selectStyle(saving)}
                               onChange={(e) =>
@@ -2143,11 +2145,11 @@ export function BotEditorForm({
                                 })
                               }
                             >
-                              <option value="skip">Skip missed runs (default)</option>
-                              <option value="run_once">Run once on wake</option>
+                              <option value="run_once">Run once on wake (default)</option>
+                              <option value="skip">Skip missed runs</option>
                             </select>
                           </label>
-                          {(r.missedPolicy ?? 'skip') === 'run_once' && (
+                          {(r.missedPolicy ?? 'run_once') === 'run_once' && (
                             <label style={labelStyle}>
                               <span>Catch-up window (1–72 hrs)</span>
                               <input
