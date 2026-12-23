@@ -285,7 +285,7 @@ async function main(): Promise<void> {
 
   // ── 9. config tabs: every tab path is an allowed daemon path ────────────────
   console.log('\n[smoke] === 9. config tabs ===')
-  assert(CONFIG_TABS.length === 15, 'fifteen config tabs (+ Devices, + Skin — the plate belongs where you change it, not in every session header; + Soul)')
+  assert(CONFIG_TABS.length === 16, 'sixteen config tabs (+ Devices, + Skin — the plate belongs where you change it, not in every session header; + Soul; + Pillars)')
   // A tab is either daemon-backed (its path must be allowed) or LOCAL-ONLY (path ''). Skin is the
   // second kind: the plate is a renderer setting, so fetching anything would only invent a way to
   // fail. The check keeps its teeth — a non-empty path that is not allowed still fails.

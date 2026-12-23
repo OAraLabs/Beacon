@@ -46,12 +46,14 @@ import { usePreview } from '../preview-store'
 import { ServiceBadge } from './ServiceBadge'
 import type { ServiceIconId } from '@shared/service-icons'
 import { ModelKeysTab } from './ModelKeysTab'
+import { PillarsTab } from './PillarsTab'
 import { ConnectorsTab } from './ConnectorsTab'
 import { DevicesPanel } from './DevicesPanel'
 import { SkinTab } from './SkinTab'
 import { NotAuthorized } from './NotAuthorized'
 import { isOwnerOnlyConfigTab } from '@shared/device-role'
 import { OwnerOnlyNote, useDeviceRole } from './OwnerOnlyNote'
+import { usePillarsCapability } from '../pillars-capability-store'
 
 // Config view (Phase 5b) — tabs over the daemon's endpoints (models / skills / telemetry / memory /
 // sentinel / wiki / cron / config / profiles), each seeded via the scoped daemon.get. Models (keys),
@@ -66,7 +68,7 @@ interface ConfigNavGroup {
 
 const CONFIG_NAV_GROUPS: ConfigNavGroup[] = (() => {
   const base: ConfigNavGroup[] = [
-    { title: 'Agent', ids: ['models', 'memory', 'soul', 'profiles', 'skills'] },
+    { title: 'Agent', ids: ['models', 'pillars', 'memory', 'soul', 'profiles', 'skills'] },
     { title: 'Routines & Knowledge', ids: ['cron', 'wiki'] },
     { title: 'Connections & Access', ids: ['connectors', 'devices', 'grants'] },
     { title: 'Observability & Daemon', ids: ['usage', 'telemetry', 'sentinel', 'skin', 'config'] }
@@ -86,6 +88,7 @@ const CONFIG_DISPLAY_LABEL: Record<string, string> = {
 
 const CONFIG_NAV_ICON: Record<string, ServiceIconId> = {
   models: 'openai',
+  pillars: 'agents',
   memory: 'memory',
   soul: 'gemini',
   profiles: 'agents',
@@ -975,6 +978,8 @@ function TabView({ id, data, reload }: { id: string; data: unknown; reload: () =
       return <CronTab data={data} />
     case 'grants':
       return <GrantsTab data={data} reload={reload} />
+    case 'pillars':
+      return <PillarsTab data={data} reload={reload} />
     default: {
       const arr = asList(data)
       return arr.length === 0 ? <div style={muted}>None</div> : <Json value={data} />
@@ -986,10 +991,12 @@ export function ConfigPanel({ initialTab }: { initialTab?: string }) {
   // Everyday mode shows the tabs a person sets something in (@shared/ui-mode). A tab asked for
   // that this mode has put away opens the first one it does show.
   const mode = useUiMode()
+  const hasPillars = usePillarsCapability()
   const [picked, setActive] = useState<string>(
     CONFIG_TABS.some((t) => t.id === initialTab) ? (initialTab as string) : CONFIG_TABS[0].id
   )
-  const active = configTabInMode(picked, mode)
+  const modeActive = configTabInMode(picked, mode)
+  const active = modeActive === 'pillars' && !hasPillars ? CONFIG_TABS[0].id : modeActive
   const [data, setData] = useState<unknown>(null)
   const [loading, setLoading] = useState(true)
   const [authErr, setAuthErr] = useState(false)
@@ -1044,7 +1051,10 @@ export function ConfigPanel({ initialTab }: { initialTab?: string }) {
         {CONFIG_NAV_GROUPS.map((group) => {
           const items = group.ids
             .map((id) => CONFIG_TABS.find((t) => t.id === id))
-            .filter((t): t is (typeof CONFIG_TABS)[number] => !!t && configTabVisible(t.id, mode))
+            .filter(
+              (t): t is (typeof CONFIG_TABS)[number] =>
+                !!t && configTabVisible(t.id, mode) && (t.id !== 'pillars' || hasPillars)
+            )
           if (items.length === 0) return null
           return (
             <div key={group.title} className="config-nav-group">

@@ -635,6 +635,9 @@ export interface ConfigTab {
 export const CONFIG_TABS: ConfigTab[] = [
   // Models first — the friendliest tab (per-provider API keys + models overview).
   { id: 'models', label: 'Models', path: '/api/providers/keys' },
+  // Pillars: small local helper models (e.g. Instinct). Owner-only, Full mode only, shown only
+  // when the connected Prometheus advertises `pillars` in `subscribed.server_capabilities`.
+  { id: 'pillars', label: 'Pillars', path: '/api/pillars' },
   // Connectors: the daemon's MCP servers. The endpoint is Prometheus#332 and
   // may not exist yet — the tab owns that state rather than showing a blank pane.
   { id: 'connectors', label: 'Connectors', path: '/api/mcp/servers' },
