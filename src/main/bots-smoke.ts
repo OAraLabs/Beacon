@@ -1033,19 +1033,28 @@ assert(
   'parseBotDetail parses routine wake catch-up, watch_folders, and recent_runs cleanly'
 )
 
-const skipRoutinePayload = buildBotPayload(
+const skipRoutineCapOffPayload = buildBotPayload(
   {
     ...internalDraft,
     routines: [{ id: 'daily', schedule: '0 9 * * *', prompt: 'Hi', enabled: true, missedPolicy: 'skip', missedWindowHours: '6' }]
   },
   'create'
 )
+const skipRoutineCapOnPayload = buildBotPayload(
+  {
+    ...internalDraft,
+    routines: [{ id: 'daily', schedule: '0 9 * * *', prompt: 'Hi', enabled: true, missedPolicy: 'skip', missedWindowHours: '6' }]
+  },
+  'create',
+  { wakeCatchupSupported: true }
+)
 const wakeRoutinePayload = buildBotPayload(
   {
     ...internalDraft,
     routines: [{ id: 'daily', schedule: '0 9 * * *', prompt: 'Hi', enabled: true, missedPolicy: 'run_once', missedWindowHours: '12' }]
   },
-  'create'
+  'create',
+  { wakeCatchupSupported: true }
 )
 const badWakeWindowErr = validateBotFormDraft(
   {
@@ -1054,15 +1063,18 @@ const badWakeWindowErr = validateBotFormDraft(
   },
   'create'
 )
-const skipRoutineOut = (skipRoutinePayload.routines as Record<string, unknown>[])[0]
+const skipRoutineCapOffOut = (skipRoutineCapOffPayload.routines as Record<string, unknown>[])[0]
+const skipRoutineCapOnOut = (skipRoutineCapOnPayload.routines as Record<string, unknown>[])[0]
 const wakeRoutineOut = (wakeRoutinePayload.routines as Record<string, unknown>[])[0]
 assert(
-  !('missed_policy' in skipRoutineOut) &&
-    !('missed_window_hours' in skipRoutineOut) &&
+  !('missed_policy' in skipRoutineCapOffOut) &&
+    !('missed_window_hours' in skipRoutineCapOffOut) &&
+    skipRoutineCapOnOut.missed_policy === 'skip' &&
+    skipRoutineCapOnOut.missed_window_hours === 6 &&
     wakeRoutineOut.missed_policy === 'run_once' &&
     wakeRoutineOut.missed_window_hours === 12 &&
     badWakeWindowErr?.includes('1 and 72') === true,
-  'routine missed_policy omits skip default for older daemons, emits run_once + window, and validates 1..72 range'
+  'routine missed_policy omits skip when capability is off, sends skip + window when wakeCatchupSupported is on, emits run_once + window, and validates 1..72 range'
 )
 
 const noWatchPayload = buildBotPayload({ ...internalDraft, watchFolders: [] }, 'create')
@@ -1458,6 +1470,22 @@ const olderPayload = olderDraft
     })
   : null
 const olderRoutine = olderPayload ? (olderPayload.routines as Record<string, unknown>[])[0] : null
+const switchedToSkipPayload = existingDraft
+  ? buildBotPayload(
+      {
+        ...existingDraft,
+        routines: existingDraft.routines.map((r) => ({ ...r, missedPolicy: 'skip' }))
+      },
+      'edit',
+      {
+        initialWatchFoldersCount: existingDraft.watchFolders.length,
+        wakeCatchupSupported: true
+      }
+    )
+  : null
+const switchedToSkipRoutine = switchedToSkipPayload
+  ? (switchedToSkipPayload.routines as Record<string, unknown>[])[0]
+  : null
 assert(
   existingDraft !== null &&
     preservedPayload !== null &&
@@ -1470,8 +1498,11 @@ assert(
     olderRoutine !== null &&
     !('missed_policy' in olderRoutine) &&
     !('missed_window_hours' in olderRoutine) &&
-    !('watch_folders' in olderPayload),
-  'editing a bot without capabilities keeps existing wake catch-up & watch_folders (never strips) and omits them for 0.10.5 bots'
+    !('watch_folders' in olderPayload) &&
+    switchedToSkipRoutine !== null &&
+    switchedToSkipRoutine.missed_policy === 'skip' &&
+    switchedToSkipRoutine.missed_window_hours === 12,
+  'editing a bot without capabilities keeps existing wake catch-up & watch_folders (never strips), omits them for 0.10.5 bots, and sends skip + window when switching run_once to skip with wakeCatchupSupported'
 )
 
 const connSrc = readFileSync('src/main/connection/index.ts', 'utf8')
@@ -1508,9 +1539,13 @@ assert(
     editorSrc.includes('{botCapabilities.folderTriggers && draft.watchFolders.length > 0 && (') &&
     editorSrc.includes('{botCapabilities.wakeCatchup && (') &&
     editorSrc.includes('data-testid="bot-routine-wake-catchup-controls"') &&
+    editorSrc.includes('wakeCatchupSupported: botCapabilities.wakeCatchup') &&
+    editorSrc.includes("missedPolicy: botCapabilities.wakeCatchup ? 'run_once' : 'skip'") &&
+    editorSrc.includes('<option value="run_once">Run once on wake (default)</option>') &&
+    editorSrc.includes('<option value="skip">Skip missed runs</option>') &&
     editorSrc.includes('{botCapabilities.folderTriggers && (') &&
     editorSrc.includes('data-testid="bot-watch-folders-editor"'),
-  'BotEditorForm defaults fail-closed and hides wake catch-up & folder trigger controls unless advertised'
+  'BotEditorForm defaults fail-closed, starts new routines on run_once when wakeCatchup is advertised, passes wakeCatchupSupported, and hides wake catch-up & folder trigger controls unless advertised'
 )
 
 // Live loopback WS wire smoke: ConnectionManager reads botCapabilities BOTH ways (advertised vs 0.10.5 omitted) and clears on drop

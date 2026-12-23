@@ -2015,6 +2015,7 @@ export function buildBotPayload(
     initialWatchFoldersCount?: number
     initialDelegatesTo?: readonly string[]
     initialTriggersCount?: number
+    wakeCatchupSupported?: boolean
   }
 ): Record<string, unknown> {
   const memory: BotMemoryMode = draft.exposure === 'internet-facing' ? 'isolated' : draft.memory
@@ -2126,18 +2127,27 @@ export function buildBotPayload(
       paths: parseCsvList(draft.extraCriticalPathsText)
     },
     routines: draft.routines.map((r) => {
-      const mp: BotRoutineMissedPolicy = r.missedPolicy === 'run_once' ? 'run_once' : 'skip'
+      const wakeSupported = opts?.wakeCatchupSupported === true
+      const mp: BotRoutineMissedPolicy =
+        r.missedPolicy === 'run_once'
+          ? 'run_once'
+          : r.missedPolicy === 'skip'
+            ? 'skip'
+            : wakeSupported
+              ? 'run_once'
+              : 'skip'
       const rawWin = Number((r.missedWindowHours ?? String(DEFAULT_ROUTINE_MISSED_WINDOW_HOURS)).trim())
       const win =
         Number.isInteger(rawWin) && rawWin >= 1 && rawWin <= MAX_ROUTINE_MISSED_WINDOW_HOURS
           ? rawWin
           : DEFAULT_ROUTINE_MISSED_WINDOW_HOURS
+      const includeWakeFields = wakeSupported || mp === 'run_once'
       return {
         id: r.id.trim(),
         schedule: r.schedule.trim(),
         prompt: r.prompt.trim(),
         enabled: r.enabled,
-        ...(mp === 'run_once' ? { missed_policy: 'run_once', missed_window_hours: win } : {})
+        ...(includeWakeFields ? { missed_policy: mp, missed_window_hours: win } : {})
       }
     }),
     ...((draft.exposure === 'internal' && (draft.watchFolders?.length ?? 0) > 0) ||
