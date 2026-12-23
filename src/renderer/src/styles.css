@@ -10416,6 +10416,376 @@ button.git-file:focus-visible {
   flex: 1;
 }
 
+/* ===== Config → Pillars (owner-only, Full mode, gated on daemon `pillars` capability) ===== */
+.pillars-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 780px;
+}
+.pillars-intro-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.pillars-intro-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink2);
+}
+.pillars-refresh-btn {
+  padding: 5px 12px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--btn-sec-border);
+  background: var(--btn-sec-bg);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.pillars-refresh-btn:hover:not(:disabled) {
+  background: var(--btn-sec-bg-hover);
+}
+.pillars-refresh-btn:disabled {
+  color: var(--ink4);
+  background: var(--line3);
+  border-color: var(--line2);
+  cursor: not-allowed;
+}
+.pillars-empty {
+  padding: 18px 20px;
+  border-radius: var(--r-3);
+  border: 1px solid var(--line2);
+  background: var(--node);
+  color: var(--ink2);
+  font-size: 13px;
+}
+.pillars-error-banner {
+  padding: 10px 12px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--c-err);
+  background: var(--sang-soft);
+  color: var(--c-err-text);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.pillars-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.pillar-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+  border-radius: var(--r-4);
+  border: 1px solid var(--card-border);
+  background: var(--card-surface);
+  box-shadow: var(--card-shadow);
+}
+.pillar-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pillar-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.pillar-status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--ink4);
+}
+.pillar-status-dot.is-ok {
+  background: var(--c-ok);
+}
+.pillar-status-dot.is-warn {
+  background: var(--c-warn);
+}
+.pillar-status-dot.is-err {
+  background: var(--c-err);
+}
+.pillar-status-dot.is-muted {
+  background: var(--ink4);
+}
+.pillar-card-name {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.2;
+}
+.pillar-state-pill {
+  padding: 2px 8px;
+  border-radius: var(--r-round);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  background: var(--line3);
+  color: var(--ink3);
+}
+.pillar-state-pill.is-ok {
+  background: var(--online-soft);
+  color: var(--c-ok-text);
+}
+.pillar-state-pill.is-warn {
+  background: var(--c-amber-soft);
+  color: var(--c-warn-text);
+}
+.pillar-state-pill.is-err {
+  background: var(--sang-soft);
+  color: var(--c-err-text);
+}
+.pillar-saving-tag {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink4);
+}
+.pillar-card-meta {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink4);
+}
+.pillar-card-desc {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--ink-soft);
+  line-height: 1.45;
+}
+.pillar-state-banner {
+  padding: 10px 12px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--line2);
+  background: var(--paper);
+  color: var(--ink2);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.pillar-state-banner.is-ok {
+  border-color: var(--line2);
+  background: var(--online-soft);
+  color: var(--c-ok-text);
+}
+.pillar-state-banner.is-warn {
+  border-color: var(--c-warn);
+  background: var(--c-amber-soft);
+  color: var(--c-warn-text);
+}
+.pillar-state-banner.is-err {
+  border-color: var(--c-err);
+  background: var(--sang-soft);
+  color: var(--c-err-text);
+}
+.pillar-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line3);
+}
+.pillar-section-label {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: var(--track-caps);
+  text-transform: uppercase;
+  color: var(--ink3);
+}
+.pillar-mode-group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.pillar-mode-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 40px;
+  padding: 8px 10px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--btn-sec-border);
+  background: var(--btn-sec-bg);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.pillar-mode-btn:hover:not(:disabled):not(.is-selected) {
+  background: var(--btn-sec-bg-hover);
+}
+.pillar-mode-btn.is-selected {
+  background: var(--btn-pri-bg);
+  border-color: var(--btn-pri-border);
+  color: var(--on-sang);
+  box-shadow: var(--btn-pri-shadow);
+}
+.pillar-mode-btn:disabled {
+  background: var(--line3);
+  border-color: var(--line2);
+  color: var(--ink4);
+  cursor: not-allowed;
+  box-shadow: none;
+}
+.pillar-mode-btn-label {
+  line-height: 1.2;
+}
+.pillar-mode-unavail-note {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink4);
+  line-height: 1.2;
+}
+.pillar-mode-explain {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink2);
+  line-height: 1.45;
+}
+.pillar-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.pillar-toggle-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pillar-toggle-label {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.pillar-local-only-note {
+  font-size: 12px;
+  color: var(--ink3);
+}
+.pillar-switch {
+  position: relative;
+  width: 42px;
+  height: 24px;
+  padding: 2px;
+  border-radius: var(--r-round);
+  border: 1px solid var(--line);
+  background: var(--line3);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.pillar-switch.is-on {
+  background: var(--sang);
+  border-color: var(--sang);
+}
+.pillar-switch:disabled {
+  background: var(--line3);
+  border-color: var(--line2);
+  cursor: not-allowed;
+}
+.pillar-switch-thumb {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--ink);
+  transform: translateX(0);
+  transition: transform var(--t-fast) var(--ease);
+}
+.pillar-switch.is-on .pillar-switch-thumb {
+  background: var(--on-sang);
+  transform: translateX(18px);
+}
+.pillar-switch:disabled .pillar-switch-thumb {
+  background: var(--ink4);
+}
+.pillar-confirm-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--c-warn);
+  background: var(--c-amber-soft);
+}
+.pillar-confirm-text {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink);
+  line-height: 1.45;
+}
+.pillar-confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pillar-btn-primary {
+  padding: 5px 12px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--btn-pri-border);
+  background: var(--btn-pri-bg);
+  color: var(--on-sang);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.pillar-btn-primary:disabled {
+  background: var(--line3);
+  border-color: var(--line2);
+  color: var(--ink4);
+  cursor: not-allowed;
+}
+.pillar-btn-secondary {
+  padding: 5px 12px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--btn-sec-border);
+  background: var(--btn-sec-bg);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.pillar-btn-secondary:disabled {
+  background: var(--line3);
+  border-color: var(--line2);
+  color: var(--ink4);
+  cursor: not-allowed;
+}
+.pillar-stats-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--ink-soft);
+  line-height: 1.45;
+}
+.pillar-stats-empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink3);
+}
+.pillar-card-foot {
+  padding-top: 10px;
+  border-top: 1px solid var(--line3);
+  font-size: 12px;
+  color: var(--ink4);
+}
+
 
 
 
