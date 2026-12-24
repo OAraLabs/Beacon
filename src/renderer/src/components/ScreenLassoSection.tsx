@@ -383,7 +383,7 @@ export function ScreenLassoSection() {
       {/* Private Apps & Sites Denylist ("Never send to AI") */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }} data-testid="lasso-private-apps-section">
         <span style={{ fontSize: 11, color: 'var(--c-text-dim)' }}>
-          Never send to AI (private apps &amp; window titles — macOS window-overlap guard; password managers are always blocked automatically):
+          Never send to AI (private apps &amp; window titles — macOS window-overlap guard; password managers are always blocked automatically; SkillForge recording checks at recording start only, not mid-recording):
         </span>
         <div style={rowStyle}>
           <input

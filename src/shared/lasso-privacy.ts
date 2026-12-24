@@ -6,6 +6,7 @@ import type { LassoRect, LassoWindowTarget } from './lasso'
 
 export const LASSO_MAX_PRIVATE_APPS = 64
 export const LASSO_MAX_PRIVATE_ENTRY_LEN = 80
+const MIN_EXPOSED_PX = 4
 
 export interface PrivateOverlapHit {
   kind: 'vault' | 'private'
@@ -38,8 +39,26 @@ const VAULT_APP_EXACT = new Set([
 const VAULT_APP_RE =
   /(?:1password|agilebits|bitwarden|vaultwarden|lastpass|dashlane|nordpass|keepass(?:xc)?|keepersecurity|keeper\s+password|enpass|roboform|strongbox|proton(?:\s+|\.)?pass|keychain\s+access|com\.apple\.passwords|passwords\s+and\s+keys|icloud\s+passwords|seahorse|kwalletmanager|gnome-keyring)/i
 
-const VAULT_TITLE_RE =
-  /(?:\b(?:bitwarden(?:\s+web)?\s+vault|vault\s*[|\-—–]\s*bitwarden|my\s+vault\b.{0,60}\b(?:bitwarden|1password|lastpass|nordpass|dashlane|roboform|zoho|keeper)|vaultwarden(?:\s+web)?|(?:google\s+)?password\s+manager|logins\s*(?:&|and)\s*passwords|passwords\s*[|\-—–]\s*(?:mozilla\s+)?(?:firefox|safari|chrome|edge|brave)|icloud\s+passwords|keeper\s+vault|(?:all\s+items\s*[|\-—–]\s*)?1password|proton(?:\s+|\.)?pass|dashlane(?:\s+web)?\s+vault|lastpass\s+vault|nordpass\s+vault)\b|(?:chrome|edge|brave|vivaldi|opera):\/\/(?:password-manager|settings\/passwords|wallet\/passwords)|about:logins\b|(?:vault\.bitwarden\.(?:com|eu)|passwords\.google\.com|pass\.proton\.me|app\.dashlane\.com|icloud\.com\/passwords|(?:my|app|team)\.[a-z0-9-]+\.1password\.(?:com|eu|ca)|my\.1password\.(?:com|eu|ca)))/i
+// Anchored vault-page titles only (matching Prometheus privacy.py) so web search results or
+// articles mentioning "password manager" or "1Password" are NOT false-blocked.
+const BROWSER_SUFFIX =
+  '(?:google\\s+chrome|chromium|brave|microsoft\\s+edge|edge|safari|mozilla\\s+firefox|firefox|vivaldi|opera|arc)'
+const VAULT_TITLE_RE = new RegExp(
+  `^(?:` +
+    `(?:google\\s+)?password\\s+manager(?:\\s*[-—–|]\\s*${BROWSER_SUFFIX})?$|` +
+    `(?:logins\\s*(?:&|and)\\s*passwords|passwords)\\s*[-—–|]\\s*(?:mozilla\\s+)?firefox$|` +
+    `icloud\\s+passwords(?:\\s*[-—–|]\\s*${BROWSER_SUFFIX})?$|` +
+    `(?:bitwarden(?:\\s+web)?\\s+vault|vaultwarden(?:\\s+web)?|(?:my\\s+)?vault\\s*[-—–|]\\s*bitwarden)(?:\\s*[-—–|].*)?$|` +
+    `(?:all\\s+items|favorites|vaults?|my\\s+vault)\\s*[-—–|]\\s*1password(?:\\s*[-—–|].*)?$|` +
+    `1password(?:\\s+(?:web|vault))?(?:\\s*[-—–|]\\s*${BROWSER_SUFFIX})?$|` +
+    `proton(?:\\s+|\\.)?pass(?:\\s*[-—–|]\\s*(?:${BROWSER_SUFFIX}|vault))?$|` +
+    `(?:dashlane(?:\\s+web)?\\s+vault|(?:my\\s+)?vault\\s*[-—–|]\\s*lastpass|lastpass\\s+vault|nordpass\\s+vault|keeper\\s+(?:web\\s+)?vault)(?:\\s*[-—–|].*)?$` +
+    `)`,
+  'i'
+)
+
+const VAULT_URL_RE =
+  /(?:(?:chrome|edge|brave|vivaldi|opera):\/\/(?:password-manager|settings\/passwords|wallet\/passwords)|about:logins\b|(?:vault\.bitwarden\.(?:com|eu)|passwords\.google\.com|pass\.proton\.me|app\.dashlane\.com|icloud\.com\/passwords|(?:my|app|team)\.[a-z0-9-]+\.1password\.(?:com|eu|ca)|my\.1password\.(?:com|eu|ca)))/i
 
 /** Strip combining marks, format/zero-width/bidi chars, and control chars (aligned with lasso-voice-commands). */
 function stripControls(text: string): string {
@@ -89,7 +108,7 @@ export function isVaultWindowTarget(win: Pick<LassoWindowTarget, 'app' | 'title'
     return true
   }
   const title = fold(win.title)
-  if (title && VAULT_TITLE_RE.test(title)) {
+  if (title && (VAULT_TITLE_RE.test(title) || VAULT_URL_RE.test(title))) {
     return true
   }
   return false
@@ -116,42 +135,93 @@ export function classifyPrivateWindow(
   return null
 }
 
-function rectsOverlap(a: LassoRect, b: LassoRect, minPx = 4): boolean {
-  const xOverlap = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)
-  const yOverlap = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)
-  return xOverlap >= minPx && yOverlap >= minPx
+function intersectRect(a: LassoRect, b: LassoRect): LassoRect | null {
+  const x1 = Math.max(a.x, b.x)
+  const y1 = Math.max(a.y, b.y)
+  const x2 = Math.min(a.x + a.width, b.x + b.width)
+  const y2 = Math.min(a.y + a.height, b.y + b.height)
+  const width = x2 - x1
+  const height = y2 - y1
+  if (width < MIN_EXPOSED_PX || height < MIN_EXPOSED_PX) return null
+  return { x: x1, y: y1, width, height }
 }
 
-function rectContains(outer: LassoRect, inner: LassoRect): boolean {
-  return (
-    outer.x <= inner.x &&
-    outer.y <= inner.y &&
-    outer.x + outer.width >= inner.x + inner.width &&
-    outer.y + outer.height >= inner.y + inner.height
-  )
+/** Subtract `cover` from `base`, returning up to 4 non-overlapping remaining rectangles. */
+function subtractRect(base: LassoRect, cover: LassoRect): LassoRect[] {
+  const bx1 = base.x
+  const by1 = base.y
+  const bx2 = base.x + base.width
+  const by2 = base.y + base.height
+  const cx1 = Math.max(bx1, cover.x)
+  const cy1 = Math.max(by1, cover.y)
+  const cx2 = Math.min(bx2, cover.x + cover.width)
+  const cy2 = Math.min(by2, cover.y + cover.height)
+  if (cx2 <= cx1 || cy2 <= cy1) return [base]
+
+  const out: LassoRect[] = []
+  // Top strip
+  if (cy1 > by1) out.push({ x: bx1, y: by1, width: bx2 - bx1, height: cy1 - by1 })
+  // Bottom strip
+  if (by2 > cy2) out.push({ x: bx1, y: cy2, width: bx2 - bx1, height: by2 - cy2 })
+  // Left strip (between cy1 and cy2)
+  if (cx1 > bx1) out.push({ x: bx1, y: cy1, width: cx1 - bx1, height: cy2 - cy1 })
+  // Right strip (between cy1 and cy2)
+  if (bx2 > cx2) out.push({ x: cx2, y: cy1, width: bx2 - cx2, height: cy2 - cy1 })
+  return out
+}
+
+/** True when any >= MIN_EXPOSED_PX x MIN_EXPOSED_PX region of `target` remains uncovered by `covers`. */
+function hasExposedArea(target: LassoRect, covers: readonly LassoRect[]): boolean {
+  let pieces: LassoRect[] = [target]
+  for (const cover of covers) {
+    const next: LassoRect[] = []
+    for (const p of pieces) {
+      for (const rem of subtractRect(p, cover)) {
+        if (rem.width >= MIN_EXPOSED_PX && rem.height >= MIN_EXPOSED_PX) {
+          next.push(rem)
+        }
+      }
+    }
+    if (next.length === 0) return false
+    pieces = next
+  }
+  return pieces.length > 0
 }
 
 /**
  * Scan front-to-back on-screen windows overlapping `selection` and return the first
- * password-manager vault or user-listed private window exposed inside the crop.
+ * password-manager vault or user-listed private window that has an uncovered patch
+ * exposed inside `selection`.
  *
- * Invisible windows (alpha <= 0) are skipped. Occlusion short-circuiting only runs
- * when a covering front window is guaranteed opaque (alpha >= 1 and normal layer 0),
- * so translucent overlays or floating popups never hide a vault underneath.
+ * Invisible windows (alpha <= 0) are skipped. Each opaque normal front window
+ * (alpha >= 1 and layer === 0) adds its overlap to `opaqueCovers`, and a private/vault
+ * window behind it only blocks when its own intersection with `selection` is NOT
+ * completely covered by the opaque front windows above it (even if `selection` is
+ * larger than the covering window).
  */
 export function findPrivateWindowOverlap(
   selection: LassoRect,
   windows: readonly LassoWindowTarget[],
   privateApps: readonly string[]
 ): PrivateOverlapHit | null {
+  const opaqueCovers: LassoRect[] = []
   for (const win of windows) {
     if (typeof win.alpha === 'number' && win.alpha <= 0) continue
-    if (!rectsOverlap(selection, win.rect)) continue
+    const overlap = intersectRect(selection, win.rect)
+    if (!overlap) continue
     const hit = classifyPrivateWindow(win, privateApps)
-    if (hit) return hit
+    if (hit) {
+      if (hasExposedArea(overlap, opaqueCovers)) {
+        return hit
+      }
+      continue
+    }
     const isOpaqueNormal = (win.alpha ?? 1) >= 1 && (win.layer ?? 0) === 0
-    if (isOpaqueNormal && rectContains(win.rect, selection)) {
-      return null
+    if (isOpaqueNormal) {
+      opaqueCovers.push(overlap)
+      if (!hasExposedArea(selection, opaqueCovers)) {
+        return null
+      }
     }
   }
   return null

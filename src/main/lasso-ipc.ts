@@ -106,6 +106,7 @@ const QUICK_CAPTURE_W = 620
 const QUICK_CAPTURE_H = 380
 
 const ALLOWED_COMMIT_ACTIONS = new Set(['copy', 'save', 'record', 'handoff'])
+const TRANSIENT_BEACON_TITLES = ['Beacon Screen Lasso', 'Beacon Quick Capture', 'Beacon HUD']
 
 interface DisplayWindowListResult {
   ok: boolean
@@ -115,27 +116,35 @@ interface DisplayWindowListResult {
 
 /**
  * Stock macOS CoreGraphics front-to-back on-screen window list via JXA (no native addon, no shell).
- * Includes floating/panel layers (>= 0) and window alpha so password-manager popups and translucent
- * overlays are classified accurately. Filters Beacon's own windows by PID instead of title alone.
+ * - Includes floating/panel/popup layers (0..105) and window alpha so password-manager popups and
+ *   translucent overlays are classified accurately.
+ * - Skips menu bar chrome & status bar icons (layer 24/25 with small height <= 48px) so a
+ *   password manager icon in the menu bar never blocks whole-screen lassos, while keeping real
+ *   popups (height > 48px).
+ * - Drops ONLY Beacon's own transient overlay/popover windows (own PID AND transient title),
+ *   keeping Beacon's normal windows for hover-highlight and opaque cover over windows behind it.
  */
 function buildMacosWindowListJxa(selfPid: number): string {
   return [
     'ObjC.import("CoreGraphics");',
     'ObjC.import("Foundation");',
     `const selfPid = ${Math.floor(selfPid)};`,
+    `const transientTitles = new Set(${JSON.stringify(TRANSIENT_BEACON_TITLES)});`,
     'const list = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0);',
     'const arr = ObjC.deepUnwrap(ObjC.castRefToObject(list)) || [];',
     'const out = [];',
     'for (const w of arr) {',
     '  const ownerPid = Number(w.kCGWindowOwnerPID || 0);',
-    '  if (ownerPid === selfPid) continue;',
+    '  const title = String(w.kCGWindowName || "");',
+    '  if (ownerPid === selfPid && transientTitles.has(title)) continue;',
     '  const layer = Number(w.kCGWindowLayer || 0);',
     '  if (layer < 0 || layer > 105) continue;',
     '  const alpha = w.kCGWindowAlpha === undefined ? 1 : Number(w.kCGWindowAlpha);',
     '  if (!Number.isFinite(alpha) || alpha <= 0) continue;',
     '  const b = w.kCGWindowBounds;',
     '  if (!b || b.Width < 24 || b.Height < 24) continue;',
-    '  out.push({ id: Number(w.kCGWindowNumber || 0), app: String(w.kCGWindowOwnerName || ""), title: String(w.kCGWindowName || ""), x: Math.round(b.X), y: Math.round(b.Y), width: Math.round(b.Width), height: Math.round(b.Height), alpha, layer });',
+    '  if ((layer === 24 || layer === 25) && b.Height <= 48) continue;',
+    '  out.push({ id: Number(w.kCGWindowNumber || 0), app: String(w.kCGWindowOwnerName || ""), title, x: Math.round(b.X), y: Math.round(b.Y), width: Math.round(b.Width), height: Math.round(b.Height), alpha, layer });',
     '}',
     'JSON.stringify(out.slice(0, 200));'
   ].join('\n')
