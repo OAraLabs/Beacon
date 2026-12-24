@@ -103,7 +103,8 @@ export class TerminalSessions {
       rows,
       createdAt: Date.now(),
       exit: null,
-      command: [...command]
+      command: [...command],
+      ...(req.peer ? { peer: { ...req.peer } } : {})
     }
     const entry: Live = { session, proc, scrollback: new ScrollbackBuffer(this.opts.scrollbackLimit ?? SCROLLBACK_LIMIT), sinks: new Set() }
     this.live.set(session.id, entry)

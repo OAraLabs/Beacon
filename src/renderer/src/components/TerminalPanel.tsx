@@ -16,10 +16,23 @@ import {
   isTerminalOpenError,
   xtermThemeFromTokens,
   type TerminalOpenRequest,
+  type TerminalPeerMeta,
   type TerminalPlacement,
   type TerminalSession
 } from '@shared/terminal'
-import { sshCommand, sshReadiness, type TailnetPeer, type TailnetStatus } from '@shared/tailscale'
+import {
+  SSH_USERS_STORAGE_KEY,
+  diagnoseSshFailure,
+  getSavedSshUser,
+  isSafeSshUser,
+  parseSavedSshUsers,
+  pickSshTarget,
+  sshCommand,
+  sshReadiness,
+  withSavedSshUser,
+  type TailnetPeer,
+  type TailnetStatus
+} from '@shared/tailscale'
 
 const MONO = 'var(--font-code, var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace))'
 // Fills whatever hosts it: the side panel's body (a column) or the pop-out window (a row).
@@ -64,6 +77,7 @@ const tabAdd: CSSProperties = { ...tabClose, padding: '2px 8px', alignSelf: 'cen
 const renameInput: CSSProperties = { font: 'inherit', fontFamily: MONO, fontSize: 12, width: 120, padding: '1px 4px', border: '1px solid var(--c-arc)', borderRadius: 'var(--r-1, 4px)', background: 'var(--c-base)', color: 'var(--c-text)' }
 // Peer row (Phase 4) — tailnet boxes as buttons; derived from `tailscale status`, never a stored list.
 const peersRow: CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, padding: '4px 10px', background: 'var(--c-raise)', borderBottom: '1px solid var(--c-line)', flexShrink: 0, overflowX: 'auto', fontFamily: MONO, fontSize: 11, color: 'var(--c-text-dim)' }
+const peerGroup: CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }
 const peerBtn = (online: boolean): CSSProperties => ({
   font: 'inherit',
   fontFamily: MONO,
@@ -79,11 +93,47 @@ const peerBtn = (online: boolean): CSSProperties => ({
   cursor: 'pointer',
   whiteSpace: 'nowrap'
 })
+const peerAsBtn: CSSProperties = {
+  font: 'inherit',
+  fontFamily: MONO,
+  fontSize: 11,
+  padding: '2px 6px',
+  borderRadius: 'var(--r-round, 999px)',
+  border: '1px solid var(--c-line)',
+  background: 'transparent',
+  color: 'var(--c-text-dim)',
+  cursor: 'pointer',
+  whiteSpace: 'nowrap'
+}
 const peerDot = (online: boolean): CSSProperties => ({ width: 6, height: 6, borderRadius: '50%', background: online ? 'var(--c-ok)' : 'var(--c-idle)', flexShrink: 0 })
+const connectAsBar: CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', background: 'var(--c-raise)', borderBottom: '1px solid var(--c-line)', flexShrink: 0, flexWrap: 'wrap', fontFamily: MONO, fontSize: 11, color: 'var(--c-text)' }
+const connectAsInput: CSSProperties = { font: 'inherit', fontFamily: MONO, fontSize: 12, width: 140, padding: '3px 7px', border: '1px solid var(--c-line)', borderRadius: 'var(--r-1, 4px)', background: 'var(--c-base)', color: 'var(--c-text)' }
+const connectAsErr: CSSProperties = { color: 'var(--c-err)', fontSize: 11 }
 const placeholder: CSSProperties = { flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, color: 'var(--c-text-dim)', fontFamily: MONO, fontSize: 13 }
 const body: CSSProperties = { flex: 1, minHeight: 0, background: 'var(--c-base)', padding: '6px 0 0 8px', position: 'relative' }
 const host: CSSProperties = { width: '100%', height: '100%' }
-const exitBar: CSSProperties = { position: 'absolute', left: 0, right: 0, bottom: 0, padding: '8px 16px', background: 'var(--c-raise)', borderTop: '1px solid var(--c-line)', color: 'var(--c-text)', fontFamily: MONO, fontSize: 12, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }
+const exitBar: CSSProperties = { position: 'absolute', left: 0, right: 0, bottom: 0, padding: '8px 16px', background: 'var(--c-raise)', borderTop: '1px solid var(--c-line)', color: 'var(--c-text)', fontFamily: MONO, fontSize: 12, display: 'flex', flexDirection: 'column', gap: 6 }
+const exitRow: CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }
+const exitHint: CSSProperties = { color: 'var(--c-text-dim)', fontSize: 12, lineHeight: 1.4 }
+
+/** Max bytes of recent pty output kept per tab in the renderer to explain non-zero ssh exits. */
+const TAIL_CAPTURE_MAX = 4096
+
+function readSavedUsers(): Record<string, string> {
+  try {
+    return parseSavedSshUsers(window.localStorage.getItem(SSH_USERS_STORAGE_KEY))
+  } catch {
+    return {}
+  }
+}
+
+function writeSavedUsers(next: Record<string, string>): void {
+  try {
+    window.localStorage.setItem(SSH_USERS_STORAGE_KEY, JSON.stringify(next))
+  } catch {
+    /* ignore storage quota / private mode failures */
+  }
+}
 
 /** The live token values, read at call time so a theme flip re-paints the terminal. */
 const readTheme = (): Record<string, string> => {
@@ -105,11 +155,17 @@ export interface TerminalPanelProps {
 
 export function TerminalPanel({ popout = false, openRequest = null }: TerminalPanelProps = {}): ReactElement {
   const hostRef = useRef<HTMLDivElement | null>(null)
+  const tailOutputRef = useRef<Map<string, string>>(new Map())
+  const exitedIdsRef = useRef<Set<string>>(new Set())
   const [sessions, setSessions] = useState<TerminalSession[]>([])
   const [activeId, setActiveId] = useState<string | null>(lastActiveId)
   const [error, setError] = useState<string | null>(null)
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null)
   const [tailnet, setTailnet] = useState<TailnetStatus | null>(null)
+  const [savedUsers, setSavedUsers] = useState<Record<string, string>>(() => readSavedUsers())
+  const [connectAsEditor, setConnectAsEditor] = useState<{ peer: TailnetPeer; value: string; error: string | null } | null>(null)
+  const [exitConnectAs, setExitConnectAs] = useState<{ tabId: string; value: string; error: string | null } | null>(null)
+  const [exitOutputs, setExitOutputs] = useState<Record<string, string>>({})
   // null until main answers; the main-window pane must not attach before it knows.
   const [placement, setPlacement] = useState<TerminalPlacement | null>(null)
 
@@ -117,6 +173,14 @@ export function TerminalPanel({ popout = false, openRequest = null }: TerminalPa
     const list = (await window.beacon?.terminal.list()) ?? []
     setSessions(list)
     return list
+  }, [])
+
+  useEffect(() => {
+    const onStorage = (ev: StorageEvent): void => {
+      if (ev.key === null || ev.key === SSH_USERS_STORAGE_KEY) setSavedUsers(readSavedUsers())
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
   }, [])
 
   useEffect(() => {
@@ -175,20 +239,88 @@ export function TerminalPanel({ popout = false, openRequest = null }: TerminalPa
     void loadPeers()
   }, [ready, yields, loadPeers])
 
-  /** A peer button: opens `ssh <host>` in a new tab only when no credential could ever be asked
+  const persistPeerUser = useCallback((dnsName: string, user: string | null): void => {
+    setSavedUsers((prev) => {
+      const next = withSavedSshUser(prev, dnsName, user)
+      writeSavedUsers(next)
+      return next
+    })
+  }, [])
+
+  /** A peer button: opens `ssh <target>` in a new tab only when no credential could ever be asked
    *  for; otherwise reports why and does nothing. */
-  const openPeer = (peer: TailnetPeer): void => {
+  const openPeer = (peer: TailnetPeer, userOverride?: string | null): void => {
     if (!tailnet) return
     const r = sshReadiness(peer, tailnet)
     if (!r.ok) { setError(r.reason); return }
-    void openTab({ cols: 80, rows: 24, command: sshCommand(peer), title: `ssh ${peer.hostName}` })
+    const target = pickSshTarget(peer)
+    if (!target) { setError('Refused unsafe host name for this machine.'); return }
+    const effectiveUser = peer.sshConfigMatched
+      ? undefined
+      : (userOverride !== undefined ? (userOverride ?? '').trim() : (getSavedSshUser(savedUsers, peer.dnsName) ?? ''))
+    const cmd = sshCommand(peer, {
+      user: effectiveUser || undefined,
+      acceptNewHostKey: true
+    })
+    if (!cmd) { setError('Refused unsafe host name or username for this machine.'); return }
+    const peerMeta: TerminalPeerMeta = {
+      dnsName: peer.dnsName,
+      hostName: peer.hostName,
+      target,
+      sshConfigMatched: peer.sshConfigMatched === true,
+      ...(effectiveUser ? { user: effectiveUser } : {})
+    }
+    const label = effectiveUser ? `ssh ${effectiveUser}@${peer.hostName}` : `ssh ${peer.hostName}`
+    void openTab({ cols: 80, rows: 24, command: cmd, title: label, peer: peerMeta })
   }
 
-  // Any tab may exit while another is shown: keep the strip's status dots truthful.
+  const openPeerFromMeta = (meta: TerminalPeerMeta, user: string): void => {
+    const livePeer = tailnet?.peers.find((p) => p.dnsName === meta.dnsName)
+    if (livePeer) {
+      openPeer(livePeer, user)
+      return
+    }
+    const syntheticPeer: TailnetPeer = {
+      hostName: meta.hostName,
+      dnsName: meta.dnsName,
+      os: 'linux',
+      online: true,
+      tailscaleSsh: false,
+      sshTarget: meta.target,
+      sshConfigMatched: meta.sshConfigMatched
+    }
+    const cmd = sshCommand(syntheticPeer, { user: user || undefined, acceptNewHostKey: true })
+    if (!cmd) { setError('Refused unsafe host name or username for this machine.'); return }
+    const nextMeta: TerminalPeerMeta = { ...meta, ...(user ? { user } : { user: undefined }) }
+    const label = user ? `ssh ${user}@${meta.hostName}` : `ssh ${meta.hostName}`
+    void openTab({ cols: 80, rows: 24, command: cmd, title: label, peer: nextMeta })
+  }
+
+  const submitConnectAsBar = (alsoConnect: boolean): void => {
+    if (!connectAsEditor) return
+    const trimmed = connectAsEditor.value.trim()
+    if (trimmed && !isSafeSshUser(trimmed)) {
+      setConnectAsEditor({ ...connectAsEditor, error: 'Username cannot start with "-" or contain spaces/special characters.' })
+      return
+    }
+    const peer = connectAsEditor.peer
+    persistPeerUser(peer.dnsName, trimmed || null)
+    setConnectAsEditor(null)
+    if (alsoConnect) openPeer(peer, trimmed || null)
+  }
+
+  // Any tab may exit while another is shown: keep the strip's status dots truthful and capture tail output.
   useEffect(() => {
     const b = window.beacon
     if (!b) return
-    return b.terminal.onExit(() => { void refresh() })
+    return b.terminal.onExit((m) => {
+      exitedIdsRef.current.add(m.id)
+      const captured = tailOutputRef.current.get(m.id)
+      if (captured !== undefined) {
+        setExitOutputs((prev) => ({ ...prev, [m.id]: captured }))
+      }
+      void refresh()
+    })
   }, [refresh])
 
   // The xterm surface for the ACTIVE tab. Re-created per tab: dispose + attach-with-replay is what
@@ -233,14 +365,32 @@ export function TerminalPanel({ popout = false, openRequest = null }: TerminalPa
     // THE only writer: what the keyboard/paste produced inside xterm.
     unsubs.push(term.onData((data) => { b.terminal.write(id, data) }).dispose)
 
-    unsubs.push(b.terminal.onData((m) => { if (m.id === id) term.write(m.data) }))
+    unsubs.push(b.terminal.onData((m) => {
+      if (m.id !== id) return
+      term.write(m.data)
+      const prev = tailOutputRef.current.get(id) ?? ''
+      const combined = prev + m.data
+      const tail = combined.length > TAIL_CAPTURE_MAX ? combined.slice(-TAIL_CAPTURE_MAX) : combined
+      tailOutputRef.current.set(id, tail)
+      if (exitedIdsRef.current.has(id)) {
+        setExitOutputs((old) => ({ ...old, [id]: tail }))
+      }
+    }))
 
     void (async () => {
       const attached = await b.terminal.attach(id, term.cols, term.rows)
       if (disposed) { if (attached) b.terminal.detach(id); return }
       if (!attached) { setError('session vanished before attach'); await refresh(); return }
       setError(null)
-      if (attached.replay) term.write(attached.replay)
+      if (attached.session.exit) exitedIdsRef.current.add(id)
+      if (attached.replay) {
+        term.write(attached.replay)
+        const tail = attached.replay.length > TAIL_CAPTURE_MAX ? attached.replay.slice(-TAIL_CAPTURE_MAX) : attached.replay
+        tailOutputRef.current.set(id, tail)
+        if (attached.session.exit) {
+          setExitOutputs((prev) => ({ ...prev, [id]: tail }))
+        }
+      }
       term.focus()
     })()
 
@@ -253,9 +403,42 @@ export function TerminalPanel({ popout = false, openRequest = null }: TerminalPa
   }, [activeId, ready, yields, refresh])
 
   const active = sessions.find((s) => s.id === activeId) ?? null
+  const activeIsSsh = active !== null && (active.shell === 'ssh' || active.shell.endsWith('/ssh'))
+  const activeTarget = active?.peer?.target ?? active?.command[active.command.length - 1]
+  const activeDiagnosis =
+    active?.exit && activeIsSsh
+      ? diagnoseSshFailure(exitOutputs[active.id] ?? tailOutputRef.current.get(active.id) ?? '', active.exit.exitCode, {
+          target: activeTarget,
+          sshConfigMatched: active.peer?.sshConfigMatched
+        })
+      : null
+
+  // Sync the exit-bar "Connect as" input when switching to a Permission-denied tab.
+  useEffect(() => {
+    if (!active?.exit || !active.peer || active.peer.sshConfigMatched || !activeDiagnosis?.offerConnectAs) {
+      setExitConnectAs((prev) => (prev?.tabId === active?.id ? null : prev))
+      return
+    }
+    const existing = getSavedSshUser(savedUsers, active.peer.dnsName) ?? active.peer.user ?? ''
+    setExitConnectAs((prev) => (prev && prev.tabId === active.id ? prev : { tabId: active.id, value: existing, error: null }))
+  }, [active?.id, active?.exit, active?.peer, activeDiagnosis?.offerConnectAs, savedUsers])
+
+  const submitExitConnectAs = (): void => {
+    if (!active?.peer || !exitConnectAs) return
+    const trimmed = exitConnectAs.value.trim()
+    if (!trimmed || !isSafeSshUser(trimmed)) {
+      setExitConnectAs({ ...exitConnectAs, error: 'Enter a valid username (cannot start with "-" or contain spaces).' })
+      return
+    }
+    persistPeerUser(active.peer.dnsName, trimmed)
+    setExitConnectAs(null)
+    openPeerFromMeta(active.peer, trimmed)
+  }
 
   const selectTab = (id: string): void => { lastActiveId = id; setActiveId(id); setError(null) }
   const closeTab = async (id: string): Promise<void> => {
+    tailOutputRef.current.delete(id)
+    exitedIdsRef.current.delete(id)
     await window.beacon?.terminal.close(id)
     const list = await refresh()
     if (activeId === id) {
@@ -276,7 +459,7 @@ export function TerminalPanel({ popout = false, openRequest = null }: TerminalPa
     <div style={panel}>
       <div style={head}>
         <span style={title}>Terminal</span>
-        <span style={sub} title="These shells run on this Mac, outside the daemon and its gate. The agent cannot write into them.">
+        <span style={sub} title="These shells run on this Mac, outside the security gate. The agent cannot write into them.">
           {active ? `${active.shell}  pid ${active.pid}  ·  ${active.cwd}` : error ? `unavailable — ${error}` : 'starting shell…'}
         </span>
         <span style={spacer} />
@@ -335,7 +518,7 @@ export function TerminalPanel({ popout = false, openRequest = null }: TerminalPa
             <button type="button" style={tabAdd} title="New shell" aria-label="New shell" onClick={() => void openTab({ cols: 80, rows: 24 })}>+</button>
           </div>
           <div style={peersRow} aria-label="Tailnet peers">
-            <span title="Boxes on your tailnet, from `tailscale status`. Auth is Tailscale SSH or your ssh-agent — Beacon never asks for, sees, or stores a credential.">tailnet</span>
+            <span title="Boxes on your tailnet, from `tailscale status`. Auth is Tailscale SSH, your ssh config, or your ssh-agent — Beacon never asks for, sees, or stores a password.">tailnet</span>
             {tailnet === null ? (
               <span>…</span>
             ) : !tailnet.available ? (
@@ -345,24 +528,83 @@ export function TerminalPanel({ popout = false, openRequest = null }: TerminalPa
             ) : (
               tailnet.peers.map((peer) => {
                 const r = sshReadiness(peer, tailnet)
+                const safeTarget = pickSshTarget(peer)
+                const savedUser = !peer.sshConfigMatched ? getSavedSshUser(savedUsers, peer.dnsName) : undefined
+                const target = safeTarget ?? peer.dnsName
+                const hoverTitle = r.ok
+                  ? peer.sshConfigMatched
+                    ? `ssh ${target} (from ~/.ssh/config, ${r.mode}) — ${peer.os}`
+                    : savedUser
+                      ? `ssh ${savedUser}@${target} (${r.mode}) — ${peer.os}`
+                      : `ssh ${target} (${r.mode}) — ${peer.os}`
+                  : r.reason
                 return (
-                  <button
-                    key={peer.dnsName}
-                    type="button"
-                    style={peerBtn(peer.online)}
-                    onClick={() => openPeer(peer)}
-                    data-peer={peer.hostName}
-                    data-ready={r.ok ? r.mode : 'no'}
-                    title={r.ok ? `ssh ${peer.dnsName} (${r.mode}) — ${peer.os}` : r.reason}
-                  >
-                    <span style={peerDot(peer.online)} aria-label={peer.online ? 'online' : 'offline'} />
-                    {peer.hostName}
-                  </button>
+                  <span key={peer.dnsName} style={peerGroup}>
+                    <button
+                      type="button"
+                      style={peerBtn(peer.online)}
+                      onClick={() => openPeer(peer)}
+                      onContextMenu={!peer.sshConfigMatched && safeTarget ? (e) => {
+                        e.preventDefault()
+                        setConnectAsEditor({ peer, value: getSavedSshUser(savedUsers, peer.dnsName) ?? '', error: null })
+                      } : undefined}
+                      data-peer={peer.hostName}
+                      data-ready={r.ok ? r.mode : 'no'}
+                      title={hoverTitle}
+                    >
+                      <span style={peerDot(peer.online)} aria-label={peer.online ? 'online' : 'offline'} />
+                      {peer.hostName}
+                    </button>
+                    {!peer.sshConfigMatched && safeTarget && (
+                      <button
+                        type="button"
+                        style={peerAsBtn}
+                        onClick={() => setConnectAsEditor({ peer, value: getSavedSshUser(savedUsers, peer.dnsName) ?? '', error: null })}
+                        aria-label={`Connect as username for ${peer.hostName}`}
+                        title={savedUser ? `Connect as ${savedUser} (click to change)` : `Set "Connect as" username for ${peer.hostName}`}
+                      >
+                        {savedUser ? `as ${savedUser}` : 'Connect as'}
+                      </button>
+                    )}
+                  </span>
                 )
               })
             )}
             <button type="button" style={tabClose} title="Refresh the peer list" aria-label="Refresh peers" onClick={() => void loadPeers()}>↻</button>
           </div>
+          {connectAsEditor && (
+            <div style={connectAsBar} data-testid="terminal-connect-as-bar">
+              <span>Connect to {connectAsEditor.peer.hostName} as</span>
+              <input
+                autoFocus
+                style={connectAsInput}
+                value={connectAsEditor.value}
+                placeholder="username"
+                aria-label={`Connect as for ${connectAsEditor.peer.hostName}`}
+                onChange={(e) => setConnectAsEditor({ ...connectAsEditor, value: e.target.value, error: null })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') submitConnectAsBar(true)
+                  else if (e.key === 'Escape') setConnectAsEditor(null)
+                }}
+              />
+              <button type="button" style={btn(false)} onClick={() => submitConnectAsBar(true)}>Save & connect</button>
+              <button type="button" style={btn(false)} onClick={() => submitConnectAsBar(false)}>Save</button>
+              {getSavedSshUser(savedUsers, connectAsEditor.peer.dnsName) && (
+                <button
+                  type="button"
+                  style={btn(false)}
+                  onClick={() => {
+                    persistPeerUser(connectAsEditor.peer.dnsName, null)
+                    setConnectAsEditor(null)
+                  }}
+                >
+                  Clear
+                </button>
+              )}
+              <button type="button" style={btn(false)} onClick={() => setConnectAsEditor(null)}>Cancel</button>
+              {connectAsEditor.error && <span style={connectAsErr}>{connectAsEditor.error}</span>}
+            </div>
+          )}
           <div style={body}>
             <div ref={hostRef} style={host} />
             {error && !active?.exit && (
@@ -372,9 +614,38 @@ export function TerminalPanel({ popout = false, openRequest = null }: TerminalPa
             )}
             {active?.exit && (
               <div style={exitBar} role="status">
-                <span>{describeExit(active.exit, active.shell)}</span>
-                <button type="button" style={btn(false)} onClick={() => void openTab({ cols: 80, rows: 24, command: active.command, title: active.title })}>Start it again</button>
-                <button type="button" style={btn(false)} onClick={() => void closeTab(active.id)}>Close tab</button>
+                {error && (
+                  <div style={connectAsErr} role="alert" data-testid="terminal-exit-error">
+                    {error}
+                  </div>
+                )}
+                <div style={exitRow}>
+                  <span>{describeExit(active.exit, active.shell)}</span>
+                  <button type="button" style={btn(false)} onClick={() => void openTab({ cols: 80, rows: 24, command: active.command, title: active.title, peer: active.peer })}>Start it again</button>
+                  <button type="button" style={btn(false)} onClick={() => void closeTab(active.id)}>Close tab</button>
+                </div>
+                {activeDiagnosis && (
+                  <div style={exitHint} data-testid="terminal-ssh-diagnosis">
+                    {activeDiagnosis.message}
+                  </div>
+                )}
+                {activeDiagnosis?.offerConnectAs && active.peer && !active.peer.sshConfigMatched && exitConnectAs?.tabId === active.id && (
+                  <div style={exitRow} data-testid="terminal-exit-connect-as">
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <span>Connect as</span>
+                      <input
+                        style={connectAsInput}
+                        value={exitConnectAs.value}
+                        placeholder="username"
+                        aria-label={`Connect as for ${active.peer.hostName}`}
+                        onChange={(e) => setExitConnectAs({ ...exitConnectAs, value: e.target.value, error: null })}
+                        onKeyDown={(e) => { if (e.key === 'Enter') submitExitConnectAs() }}
+                      />
+                    </label>
+                    <button type="button" style={btn(false)} onClick={submitExitConnectAs}>Save & connect</button>
+                    {exitConnectAs.error && <span style={connectAsErr}>{exitConnectAs.error}</span>}
+                  </div>
+                )}
               </div>
             )}
           </div>
