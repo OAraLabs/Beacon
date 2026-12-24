@@ -30,6 +30,7 @@ import { CLOSE_MODE_KEY, TRAY_HINT_SHOWN_KEY } from './tray-hint'
 import { VOICE_DEVICE_FALLBACK_KEY, VOICE_HANDS_FREE_KEY, VOICE_PTT_KEY } from './voice-prefs'
 import { BLACKBOARD_MISSION_KEY, BLACKBOARD_REPO_KEY } from './blackboard'
 import { ARMILLA_FRAME_KEY } from './armilla-model'
+import { SSH_USERS_STORAGE_KEY } from './tailscale'
 
 /** hello's `fp`: the first 16 hex of the SHA-256 of the instance key, which Prometheus never regenerates. */
 export const FP_PATTERN = /^[0-9a-f]{16}$/
@@ -103,6 +104,7 @@ export const BEACON_SETTING_KEYS: readonly string[] = [
   ARTIFACT_CDN_SETTING_KEY, // opt-in external CDN libraries for rendered HTML artifacts (default off)
   'beacon:artifacts:viewMode', // ArtifactsPanel Cards | List view preference (localStorage)
   'beacon:skills:viewMode', // SkillsPanel Cards | List view preference (localStorage)
+  SSH_USERS_STORAGE_KEY, // Terminal pane per-machine "Connect as" usernames on this computer (usernames only, zero secrets)
   GYM_CONTROL_ADDRESS_KEY, // where the gym's control service is (Promote / Roll back): this Beacon's, whichever Prometheus is open
   'daemons:layout', // src/main/cache/daemon-folders.ts LAYOUT_KEY: app.db's own marker that the folders are in place
   'daemons:active' // src/main/cache/daemon-folders.ts ACTIVE_KEY: which Prometheus Beacon connects to at launch
