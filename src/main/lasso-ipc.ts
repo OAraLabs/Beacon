@@ -130,7 +130,7 @@ function buildMacosWindowListJxa(selfPid: number): string {
     '  const ownerPid = Number(w.kCGWindowOwnerPID || 0);',
     '  if (ownerPid === selfPid) continue;',
     '  const layer = Number(w.kCGWindowLayer || 0);',
-    '  if (layer < 0 || layer > 100) continue;',
+    '  if (layer < 0 || layer > 105) continue;',
     '  const alpha = w.kCGWindowAlpha === undefined ? 1 : Number(w.kCGWindowAlpha);',
     '  if (!Number.isFinite(alpha) || alpha <= 0) continue;',
     '  const b = w.kCGWindowBounds;',
@@ -394,7 +394,9 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
       seedGoal: active.seedGoal,
       skillName: active.skillName,
       destination: { ...active.destination },
-      windows: prefs.windowHighlight ? active.windows.map((w) => ({ ...w, rect: { ...w.rect } })) : []
+      windows: prefs.windowHighlight
+        ? active.windows.filter((w) => (w.layer ?? 0) === 0).map((w) => ({ ...w, rect: { ...w.rect } }))
+        : []
     }
   })
 
