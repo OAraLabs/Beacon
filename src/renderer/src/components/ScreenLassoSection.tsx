@@ -15,6 +15,7 @@ import {
   type LassoPreset,
   type LassoReplyDelivery
 } from '@shared/lasso'
+import { LASSO_MAX_PRIVATE_APPS, LASSO_MAX_PRIVATE_ENTRY_LEN, parsePrivateApps } from '@shared/lasso-privacy'
 
 const sectionBox: CSSProperties = {
   display: 'flex',
@@ -145,6 +146,7 @@ export function ScreenLassoSection() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const [draft, setDraft] = useState<DraftCardForm>(EMPTY_DRAFT)
+  const [privateInput, setPrivateInput] = useState('')
   const [note, setNote] = useState('')
 
   useEffect(() => {
@@ -378,6 +380,75 @@ export function ScreenLassoSection() {
         Local models always work. When off (default), Screen Lasso refuses to send screenshots whenever Prometheus&apos;s active model is hosted — Copy and Save PNG still stay local.
       </div>
 
+      {/* Private Apps & Sites Denylist ("Never send to AI") */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }} data-testid="lasso-private-apps-section">
+        <span style={{ fontSize: 11, color: 'var(--c-text-dim)' }}>
+          Never send to AI (private apps &amp; window titles — macOS window-overlap guard; password managers are always blocked automatically; SkillForge recording checks at recording start only, not mid-recording):
+        </span>
+        <div style={rowStyle}>
+          <input
+            type="text"
+            value={privateInput}
+            maxLength={LASSO_MAX_PRIVATE_ENTRY_LEN}
+            onChange={(e) => setPrivateInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && privateInput.trim()) {
+                e.preventDefault()
+                const nextList = parsePrivateApps([...prefs.privateApps, privateInput])
+                setPrivateInput('')
+                void persist({ ...prefs, privateApps: nextList })
+              }
+            }}
+            placeholder="e.g. Chase, Signal, Schwab"
+            style={{ ...inputStyle, minWidth: 210 }}
+            disabled={saving || prefs.privateApps.length >= LASSO_MAX_PRIVATE_APPS}
+          />
+          <button
+            type="button"
+            style={smallBtn(false, saving || !privateInput.trim() || prefs.privateApps.length >= LASSO_MAX_PRIVATE_APPS)}
+            disabled={saving || !privateInput.trim() || prefs.privateApps.length >= LASSO_MAX_PRIVATE_APPS}
+            onClick={() => {
+              const nextList = parsePrivateApps([...prefs.privateApps, privateInput])
+              setPrivateInput('')
+              void persist({ ...prefs, privateApps: nextList })
+            }}
+          >
+            + Add private rule
+          </button>
+        </div>
+        {prefs.privateApps.length > 0 ? (
+          <div style={rowStyle}>
+            {prefs.privateApps.map((entry) => (
+              <span key={entry} style={{ ...pillBadge, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                {entry}
+                <button
+                  type="button"
+                  aria-label={`Remove ${entry}`}
+                  disabled={saving}
+                  onClick={() =>
+                    void persist({
+                      ...prefs,
+                      privateApps: prefs.privateApps.filter((x) => x !== entry)
+                    })
+                  }
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'inherit',
+                    cursor: 'pointer',
+                    padding: 0,
+                    fontSize: 11,
+                    lineHeight: 1
+                  }}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
       {/* Starter Micro-Soul Templates */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <span style={{ fontSize: 11, color: 'var(--c-text-dim)' }}>
@@ -413,7 +484,11 @@ export function ScreenLassoSection() {
                 {adding ? 'Cancel' : '+ New card'}
               </button>
             ) : null}
-            <button style={smallBtn(false, saving)} disabled={saving} onClick={() => void persist(defaultLassoPrefs())}>
+            <button
+              style={smallBtn(false, saving)}
+              disabled={saving}
+              onClick={() => void persist({ ...defaultLassoPrefs(), privateApps: prefs.privateApps })}
+            >
               Reset
             </button>
           </div>

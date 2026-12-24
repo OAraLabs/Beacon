@@ -12,6 +12,7 @@
     "computer_task_started",
     "computer_step",
     "computer_task_ended",
-    "computer_stream_error"
+    "computer_stream_error",
+    "computer_watch_update"
   ]
 }

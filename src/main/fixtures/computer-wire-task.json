@@ -346,6 +346,21 @@
           "in_flight_at_stop": false,
           "duration_ms": 1913
         }
+      },
+      {
+        "type": "computer_watch_update",
+        "timestamp": 1791145502.100,
+        "payload": {
+          "watch_id": "w1234567",
+          "session_id": "desktop:7c1e9a40-cu-fixture",
+          "target": "local",
+          "app": "gedit",
+          "what": "\"Build Succeeded\" in gedit",
+          "mode": "shows",
+          "status": "happened",
+          "detail": "gedit now shows \"Build Succeeded\"",
+          "polls": 3
+        }
       }
     ]
   }

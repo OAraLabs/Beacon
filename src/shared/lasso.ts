@@ -1,6 +1,8 @@
 // Screen Lasso — pure headless model shared by main (lasso-ipc), the #lasso overlay,
 // QuickCapture handoff, AppChrome title bar, Settings, and the headless smoke test. Zero Electron imports.
 
+import { parsePrivateApps } from './lasso-privacy'
+
 export const DEFAULT_LASSO_ACCELERATOR = 'CommandOrControl+Shift+2'
 export const LASSO_MIN_SIDE_PX = 16
 export const LASSO_WINDOW_MIN_SIDE_PX = 24
@@ -73,6 +75,10 @@ export interface LassoWindowTarget {
   app: string
   title: string
   rect: LassoRect
+  /** Window opacity in [0, 1] when reported by OS compositor (used for occlusion safety). */
+  alpha?: number
+  /** OS compositor window layer (0 = normal desktop window; >0 = floating/panel/popup). */
+  layer?: number
 }
 
 export interface RawDesktopWindow {
@@ -83,6 +89,8 @@ export interface RawDesktopWindow {
   y: number
   width: number
   height: number
+  alpha?: number
+  layer?: number
 }
 
 /** Structured micro-soul programming for a Lasso card (persona + outcome + tone rules + local context). */
@@ -133,6 +141,8 @@ export interface LassoPrefs {
   revealRecordingOnStop: boolean
   /** Allow sending cropped screenshots to hosted/cloud models (default false — local models only). */
   allowHostedCaptures: boolean
+  /** Operator-declared private apps/sites never sent to AI (additive on hardcoded password-manager floor). */
+  privateApps: string[]
   presets: LassoPreset[]
 }
 
@@ -462,6 +472,7 @@ export function defaultLassoPrefs(): LassoPrefs {
     recordMicAudio: false,
     revealRecordingOnStop: true,
     allowHostedCaptures: false,
+    privateApps: [],
     presets: DEFAULT_LASSO_PRESETS.map(clonePreset)
   }
 }
@@ -570,6 +581,7 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
   const recordMicAudio = obj.recordMicAudio === true
   const revealRecordingOnStop = obj.revealRecordingOnStop !== false
   const allowHostedCaptures = obj.allowHostedCaptures === true
+  const privateApps = parsePrivateApps(obj.privateApps)
 
   if (!Array.isArray(obj.presets) || obj.presets.length === 0) {
     return {
@@ -582,6 +594,7 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
       recordMicAudio,
       revealRecordingOnStop,
       allowHostedCaptures,
+      privateApps,
       presets: DEFAULT_LASSO_PRESETS.map(clonePreset)
     }
   }
@@ -630,6 +643,7 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
       recordMicAudio,
       revealRecordingOnStop,
       allowHostedCaptures,
+      privateApps,
       presets: DEFAULT_LASSO_PRESETS.map(clonePreset)
     }
   }
@@ -643,6 +657,7 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
     recordMicAudio,
     revealRecordingOnStop,
     allowHostedCaptures,
+    privateApps,
     presets: cleaned
   }
 }
@@ -686,13 +701,17 @@ export function clipWindowToDisplay(raw: RawDesktopWindow, displayBounds: LassoB
   const height = bottom - top
   if (width < LASSO_WINDOW_MIN_SIDE_PX || height < LASSO_WINDOW_MIN_SIDE_PX) return null
   const app = cleanStr(raw.app, 64)
-  const title = cleanStr(raw.title, 120)
+  const title = cleanStr(raw.title, 512)
   if (!app && !title) return null
+  const alpha = typeof raw.alpha === 'number' && Number.isFinite(raw.alpha) ? raw.alpha : undefined
+  const layer = typeof raw.layer === 'number' && Number.isFinite(raw.layer) ? raw.layer : undefined
   return {
     id: Number(raw.id) || 0,
     app: app || title,
     title,
-    rect: { x: left, y: top, width, height }
+    rect: { x: left, y: top, width, height },
+    ...(alpha !== undefined ? { alpha } : {}),
+    ...(layer !== undefined ? { layer } : {})
   }
 }
 

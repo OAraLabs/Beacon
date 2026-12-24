@@ -24,6 +24,12 @@ import {
 } from '@shared/lasso-annotations'
 import { parseLassoVoiceCommand } from '@shared/lasso-voice-commands'
 import {
+  findPrivateWindowOverlap,
+  formatPrivateBlockMessage,
+  isVaultWindowTarget,
+  parsePrivateApps
+} from '@shared/lasso-privacy'
+import {
   DEFAULT_LASSO_ACCELERATOR,
   DEFAULT_LASSO_ASK_PROMPT,
   LASSO_BAR_MAX_PINNED,
@@ -468,6 +474,128 @@ check(
     overlaySrc.includes("voiceIntent.kind === 'act'") &&
     overlaySrc.includes("mode: 'act'"),
   'LassoOverlay wires parseLassoVoiceCommand and keeps Act handoffs non-autoSend'
+)
+
+// 12. Screen Lasso password-manager vault floor & user "Never send to AI" denylist
+check(isVaultWindowTarget({ app: '1Password', title: 'Vault' }), 'vault floor catches 1Password desktop app')
+check(
+  isVaultWindowTarget({ app: 'Google Chrome', title: 'Bitwarden Web Vault - Google Chrome' }),
+  'vault floor catches unlocked Bitwarden Web Vault tab'
+)
+check(
+  !isVaultWindowTarget({ app: 'Notes', title: 'Meeting Notes' }),
+  'vault floor does not false-trigger on benign windows'
+)
+
+const privWindows = [
+  { id: 1, app: 'Notes', title: 'Daily', rect: { x: 0, y: 0, width: 300, height: 300 } },
+  { id: 2, app: '1Password', title: '1Password Vault', rect: { x: 200, y: 0, width: 400, height: 400 } },
+  { id: 3, app: 'Safari', title: 'Checking - Chase', rect: { x: 650, y: 0, width: 400, height: 400 } }
+]
+check(
+  findPrivateWindowOverlap({ x: 10, y: 10, width: 180, height: 180 }, privWindows, ['Chase']) === null,
+  'private overlap ignores occluded vault windows fully behind an opaque front window'
+)
+const vaultHit = findPrivateWindowOverlap({ x: 250, y: 50, width: 200, height: 200 }, privWindows, [])
+check(
+  vaultHit?.kind === 'vault' && formatPrivateBlockMessage(vaultHit).includes('1Password'),
+  'hardcoded vault floor blocks 1Password overlap even when user privateApps is empty'
+)
+const chaseHit = findPrivateWindowOverlap({ x: 700, y: 50, width: 200, height: 200 }, privWindows, ['Chase'])
+check(
+  chaseHit?.kind === 'private' && chaseHit.matchedRule === 'Chase',
+  'user privateApps denylist blocks overlapping Safari Chase window'
+)
+check(
+  parsePrivateApps(['  Chase ', 'chase', '', 'Signal']).join(',') === 'Chase,Signal',
+  'parsePrivateApps trims, deduplicates case-insensitively, and drops blanks'
+)
+check(
+  parseLassoPrefs({ privateApps: ['Chase', 'Signal'] }).privateApps.join(',') === 'Chase,Signal',
+  'parseLassoPrefs persists privateApps cleanly'
+)
+check(
+  ipcSrc.includes('findPrivateWindowOverlap(') && ipcSrc.includes('formatPrivateBlockMessage('),
+  'lasso-ipc enforces vault & private-window guard before AI handoff and recording'
+)
+const sectionSrc = readFileSync(resolve('src/renderer/src/components/ScreenLassoSection.tsx'), 'utf8')
+check(
+  sectionSrc.includes('data-testid="lasso-private-apps-section"') && sectionSrc.includes('parsePrivateApps('),
+  'ScreenLassoSection exposes user "Never send to AI" private-apps editor'
+)
+// Review #1 + #2 regression checks: floating/translucent occlusion, per-vault cover check,
+// menu-bar icon exclusion, narrow vault titles, transient-only Beacon filtering
+check(
+  isVaultWindowTarget({ app: 'Google Chrome', title: 'All Items — 1P\u00adassword - Google Chrome' }) &&
+    isVaultWindowTarget({ app: 'Mozilla Firefox', title: 'Logins & Passwords — Mozilla Firefox' }) &&
+    isVaultWindowTarget({ app: 'Google Chrome', title: 'Password Manager - Google Chrome' }),
+  'vault floor catches real browser vault titles and soft-hyphen spoofing'
+)
+check(
+  !isVaultWindowTarget({ app: 'Google Chrome', title: 'Best password manager 2026 - Google Search' }) &&
+    !isVaultWindowTarget({ app: 'Safari', title: 'How 1Password works - TechBlog' }),
+  'narrow vault title rule does not false-block search results or articles mentioning password managers'
+)
+const vaultPageTitles = [
+  'Vaults | Bitwarden Web Vault', 'Vaults | Bitwarden Web vault - Google Chrome - Work', 'Vaults | Vaultwarden Web',
+  'Personal | 1Password', 'My LastPass Vault', 'Vault — LastPass', 'Passwords - Google Password Manager',
+  'All items - Proton Pass', 'Passwords — Mozilla Firefox'
+]
+const ordinaryTitles = [
+  'The best password manager in 2026', 'Password manager - Wikipedia', '1Password - Wikipedia',
+  'How to use Bitwarden Web Vault - YouTube', 'Bitwarden review - Wirecutter', 'Passwords - Wikipedia - Google Chrome',
+  'Google Chrome', '- | -'
+]
+check(
+  vaultPageTitles.every((title) => isVaultWindowTarget({ app: 'Google Chrome', title })),
+  'vault pages are recognised when the vault name is the last part of the title'
+)
+check(
+  ordinaryTitles.every((title) => !isVaultWindowTarget({ app: 'Google Chrome', title })),
+  'words inside one part of a title never make it a vault'
+)
+const translucentOverVault = [
+  { id: 10, app: 'OverlayHelper', title: 'HUD', rect: { x: 0, y: 0, width: 600, height: 600 }, alpha: 0.5, layer: 0 },
+  { id: 11, app: '1Password', title: 'Quick Access', rect: { x: 100, y: 100, width: 300, height: 200 }, alpha: 1, layer: 8 }
+]
+check(
+  findPrivateWindowOverlap({ x: 120, y: 120, width: 150, height: 100 }, translucentOverVault, [])?.kind === 'vault',
+  'translucent front window does not occlude floating password-manager popup behind it'
+)
+// Selection larger than covering opaque window, where the vault behind is 100% covered by the front window
+const largeSelectionCoveringVault = [
+  { id: 20, app: 'Beacon', title: 'MacBook Pro — Beacon', rect: { x: 150, y: 150, width: 350, height: 350 }, alpha: 1, layer: 0 },
+  { id: 21, app: '1Password', title: '1Password', rect: { x: 200, y: 200, width: 200, height: 200 }, alpha: 1, layer: 0 }
+]
+check(
+  findPrivateWindowOverlap({ x: 0, y: 0, width: 900, height: 700 }, largeSelectionCoveringVault, []) === null,
+  'vault fully covered by an opaque front window does not block even when selection is larger than the front window'
+)
+// Two side-by-side opaque windows jointly covering a vault behind them
+const twoWindowsCoveringVault = [
+  { id: 30, app: 'Notes', title: 'Left', rect: { x: 100, y: 100, width: 150, height: 300 }, alpha: 1, layer: 0 },
+  { id: 31, app: 'Terminal', title: 'Right', rect: { x: 250, y: 100, width: 150, height: 300 }, alpha: 1, layer: 0 },
+  { id: 32, app: '1Password', title: '1Password', rect: { x: 150, y: 150, width: 200, height: 200 }, alpha: 1, layer: 0 }
+]
+check(
+  findPrivateWindowOverlap({ x: 0, y: 0, width: 800, height: 600 }, twoWindowsCoveringVault, []) === null,
+  'vault jointly covered by multiple opaque front windows does not block'
+)
+// Vault peeking out by 20px past the right edge of covering window DOES block
+const partiallyExposedVault = [
+  { id: 40, app: 'Notes', title: 'Front', rect: { x: 100, y: 100, width: 200, height: 300 }, alpha: 1, layer: 0 },
+  { id: 41, app: '1Password', title: '1Password', rect: { x: 150, y: 150, width: 170, height: 200 }, alpha: 1, layer: 0 }
+]
+check(
+  findPrivateWindowOverlap({ x: 0, y: 0, width: 800, height: 600 }, partiallyExposedVault, [])?.kind === 'vault',
+  'vault peeking out past an opaque front window inside selection is blocked'
+)
+check(
+  ipcSrc.includes('ALLOWED_COMMIT_ACTIONS') &&
+    ipcSrc.includes('windowsChecked') &&
+    ipcSrc.includes('ownerPid === selfPid && transientTitles.has(title)') &&
+    ipcSrc.includes('(layer === 24 || layer === 25) && b.Height <= 48'),
+  'lasso-ipc allowlists commit actions, fails closed on enum error, skips status-bar icons, and drops only transient Beacon windows'
 )
 
 console.log('lasso-smoke: PASS')
