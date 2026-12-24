@@ -635,10 +635,44 @@ async function main(): Promise<void> {
         stopCompSrc.includes('stopTask(t.taskId)') &&
         stopCompSrc.includes('e.stopPropagation()')
     )
+
+    // ── 12. Passive read-only Window Watch updates ────────────────────────────────────────────
+    const watchFrame = {
+      type: 'computer_watch_update',
+      payload: {
+        watch_id: 'w1234567',
+        session_id: SID,
+        target: 'local',
+        app: 'Xcode',
+        what: '"Build Succeeded" in Xcode',
+        mode: 'shows',
+        status: 'happened',
+        detail: 'Xcode now shows "Build Succeeded"',
+        polls: 4
+      },
+      ts: 1_700_000_000_000
+    }
+    const wd = decodeComputerEvent(watchFrame)
+    check(
+      'computer_watch_update decodes with watchId, status, and detail',
+      wd.kind === 'computer_watch_update' &&
+        wd.watch.watchId === 'w1234567' &&
+        wd.watch.status === 'happened' &&
+        wd.watch.polls === 4
+    )
+    const afterWatch = reduceComputer(EMPTY_COMPUTER, watchFrame)
+    check(
+      'reduceComputer stores computer_watch_update under session watches',
+      afterWatch.sessions[SID]?.watches?.['w1234567']?.status === 'happened'
+    )
+    check(
+      'duplicate computer_watch_update returns same state ref',
+      reduceComputer(afterWatch, watchFrame) === afterWatch
+    )
   }
 
   // Last, so it covers every section above it.
-  const MIN_CHECKS = 174
+  const MIN_CHECKS = 177
   if (checks < MIN_CHECKS) {
     check(`at least ${MIN_CHECKS} checks ran (got ${checks}) — a section stopped running`, false)
   }

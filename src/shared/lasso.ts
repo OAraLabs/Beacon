@@ -1,6 +1,8 @@
 // Screen Lasso — pure headless model shared by main (lasso-ipc), the #lasso overlay,
 // QuickCapture handoff, AppChrome title bar, Settings, and the headless smoke test. Zero Electron imports.
 
+import { parsePrivateApps } from './lasso-privacy'
+
 export const DEFAULT_LASSO_ACCELERATOR = 'CommandOrControl+Shift+2'
 export const LASSO_MIN_SIDE_PX = 16
 export const LASSO_WINDOW_MIN_SIDE_PX = 24
@@ -133,6 +135,8 @@ export interface LassoPrefs {
   revealRecordingOnStop: boolean
   /** Allow sending cropped screenshots to hosted/cloud models (default false — local models only). */
   allowHostedCaptures: boolean
+  /** Operator-declared private apps/sites never sent to AI (additive on hardcoded password-manager floor). */
+  privateApps: string[]
   presets: LassoPreset[]
 }
 
@@ -462,6 +466,7 @@ export function defaultLassoPrefs(): LassoPrefs {
     recordMicAudio: false,
     revealRecordingOnStop: true,
     allowHostedCaptures: false,
+    privateApps: [],
     presets: DEFAULT_LASSO_PRESETS.map(clonePreset)
   }
 }
@@ -570,6 +575,7 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
   const recordMicAudio = obj.recordMicAudio === true
   const revealRecordingOnStop = obj.revealRecordingOnStop !== false
   const allowHostedCaptures = obj.allowHostedCaptures === true
+  const privateApps = parsePrivateApps(obj.privateApps)
 
   if (!Array.isArray(obj.presets) || obj.presets.length === 0) {
     return {
@@ -582,6 +588,7 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
       recordMicAudio,
       revealRecordingOnStop,
       allowHostedCaptures,
+      privateApps,
       presets: DEFAULT_LASSO_PRESETS.map(clonePreset)
     }
   }
@@ -630,6 +637,7 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
       recordMicAudio,
       revealRecordingOnStop,
       allowHostedCaptures,
+      privateApps,
       presets: DEFAULT_LASSO_PRESETS.map(clonePreset)
     }
   }
@@ -643,6 +651,7 @@ export function parseLassoPrefs(raw: unknown): LassoPrefs {
     recordMicAudio,
     revealRecordingOnStop,
     allowHostedCaptures,
+    privateApps,
     presets: cleaned
   }
 }

@@ -20,7 +20,8 @@ export const COMPUTER_FRAME_KINDS = [
   'computer_task_started',
   'computer_step',
   'computer_task_ended',
-  'computer_stream_error'
+  'computer_stream_error',
+  'computer_watch_update'
 ] as const
 export type ComputerFrameKind = (typeof COMPUTER_FRAME_KINDS)[number]
 
@@ -160,6 +161,19 @@ export interface ComputerTaskEnded {
   at: number
 }
 
+export interface ComputerWatchLive {
+  watchId: string
+  target: string
+  app: string
+  what: string
+  mode: string
+  /** 'watching' | 'happened' | 'lost' | 'cancelled' */
+  status: string
+  detail: string
+  polls: number
+  at: number
+}
+
 /** One decoded frame. `unknown` is the sentinel for anything that is not a computer frame, or is
  *  one without the key needed to place it — always with the reason. */
 export type ComputerEvent =
@@ -170,6 +184,7 @@ export type ComputerEvent =
   | { kind: 'computer_stream_error'; sessionId: string | null; taskId: string | null; detail: string }
   | { kind: 'computer_task_stop_ack'; taskId: string; stopped: boolean }
   | { kind: 'computer_step_thumbnail'; sessionId: string; taskId: string; thumb: ComputerThumbnail }
+  | { kind: 'computer_watch_update'; sessionId: string; watch: ComputerWatchLive }
   | { kind: 'unknown'; type: string; why: string }
 
 /** Live state for one desktop task. */
@@ -196,6 +211,7 @@ export interface ComputerTaskLive {
 export interface ComputerSessionLive {
   binding: ComputerBinding | null
   tasks: Record<string, ComputerTaskLive>
+  watches?: Record<string, ComputerWatchLive>
   /** A stream error naming this session but no task. */
   streamError: string | null
 }
@@ -305,6 +321,26 @@ export function decodeComputerEvent(ev: { type: string; payload: Record<string, 
         expiresAt: num(p.expires_at),
         describes: strOrNull(p.describes),
         covers: Array.isArray(p.covers) ? p.covers.filter((c): c is string => typeof c === 'string') : [],
+        at
+      }
+    }
+  }
+
+  if (type === 'computer_watch_update') {
+    const watchId = str(p.watch_id)
+    if (!watchId) return unknown(`${type} without watch_id`)
+    return {
+      kind: 'computer_watch_update',
+      sessionId,
+      watch: {
+        watchId,
+        target: str(p.target),
+        app: str(p.app),
+        what: str(p.what),
+        mode: str(p.mode),
+        status: str(p.status),
+        detail: str(p.detail),
+        polls: num(p.polls) ?? 0,
         at
       }
     }
@@ -480,6 +516,25 @@ export function reduceComputer(prev: ComputerState, ev: GatewayEvent): ComputerS
       const cur = sess.binding
       if (cur && (d.binding.at < cur.at || sameBinding(cur, d.binding))) return prev
       return putSession(prev, d.sessionId, { ...sess, binding: d.binding })
+    }
+
+    case 'computer_watch_update': {
+      const sess = prev.sessions[d.sessionId] ?? EMPTY_SESSION
+      const watches = sess.watches ?? {}
+      const cur = watches[d.watch.watchId]
+      if (
+        cur &&
+        cur.status === d.watch.status &&
+        cur.detail === d.watch.detail &&
+        cur.polls === d.watch.polls &&
+        cur.what === d.watch.what
+      ) {
+        return prev
+      }
+      return putSession(prev, d.sessionId, {
+        ...sess,
+        watches: { ...watches, [d.watch.watchId]: d.watch }
+      })
     }
 
     case 'computer_task_started': {

@@ -24,6 +24,12 @@ import {
 } from '@shared/lasso-annotations'
 import { parseLassoVoiceCommand } from '@shared/lasso-voice-commands'
 import {
+  findPrivateWindowOverlap,
+  formatPrivateBlockMessage,
+  isVaultWindowTarget,
+  parsePrivateApps
+} from '@shared/lasso-privacy'
+import {
   DEFAULT_LASSO_ACCELERATOR,
   DEFAULT_LASSO_ASK_PROMPT,
   LASSO_BAR_MAX_PINNED,
@@ -468,6 +474,54 @@ check(
     overlaySrc.includes("voiceIntent.kind === 'act'") &&
     overlaySrc.includes("mode: 'act'"),
   'LassoOverlay wires parseLassoVoiceCommand and keeps Act handoffs non-autoSend'
+)
+
+// 12. Screen Lasso password-manager vault floor & user "Never send to AI" denylist
+check(isVaultWindowTarget({ app: '1Password', title: 'Vault' }), 'vault floor catches 1Password desktop app')
+check(
+  isVaultWindowTarget({ app: 'Google Chrome', title: 'Bitwarden Web Vault - Google Chrome' }),
+  'vault floor catches unlocked Bitwarden Web Vault tab'
+)
+check(
+  !isVaultWindowTarget({ app: 'Notes', title: 'Meeting Notes' }),
+  'vault floor does not false-trigger on benign windows'
+)
+
+const privWindows = [
+  { id: 1, app: 'Notes', title: 'Daily', rect: { x: 0, y: 0, width: 300, height: 300 } },
+  { id: 2, app: '1Password', title: '1Password Vault', rect: { x: 200, y: 0, width: 400, height: 400 } },
+  { id: 3, app: 'Safari', title: 'Checking - Chase', rect: { x: 650, y: 0, width: 400, height: 400 } }
+]
+check(
+  findPrivateWindowOverlap({ x: 10, y: 10, width: 180, height: 180 }, privWindows, ['Chase']) === null,
+  'private overlap ignores occluded vault windows fully behind an opaque front window'
+)
+const vaultHit = findPrivateWindowOverlap({ x: 250, y: 50, width: 200, height: 200 }, privWindows, [])
+check(
+  vaultHit?.kind === 'vault' && formatPrivateBlockMessage(vaultHit).includes('1Password'),
+  'hardcoded vault floor blocks 1Password overlap even when user privateApps is empty'
+)
+const chaseHit = findPrivateWindowOverlap({ x: 700, y: 50, width: 200, height: 200 }, privWindows, ['Chase'])
+check(
+  chaseHit?.kind === 'private' && chaseHit.matchedRule === 'Chase',
+  'user privateApps denylist blocks overlapping Safari Chase window'
+)
+check(
+  parsePrivateApps(['  Chase ', 'chase', '', 'Signal']).join(',') === 'Chase,Signal',
+  'parsePrivateApps trims, deduplicates case-insensitively, and drops blanks'
+)
+check(
+  parseLassoPrefs({ privateApps: ['Chase', 'Signal'] }).privateApps.join(',') === 'Chase,Signal',
+  'parseLassoPrefs persists privateApps cleanly'
+)
+check(
+  ipcSrc.includes('findPrivateWindowOverlap(') && ipcSrc.includes('formatPrivateBlockMessage('),
+  'lasso-ipc enforces vault & private-window guard before AI handoff and recording'
+)
+const sectionSrc = readFileSync(resolve('src/renderer/src/components/ScreenLassoSection.tsx'), 'utf8')
+check(
+  sectionSrc.includes('data-testid="lasso-private-apps-section"') && sectionSrc.includes('parsePrivateApps('),
+  'ScreenLassoSection exposes user "Never send to AI" private-apps editor'
 )
 
 console.log('lasso-smoke: PASS')

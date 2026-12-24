@@ -45,6 +45,7 @@ import {
   type LassoWindowTarget,
   type RawDesktopWindow
 } from '@shared/lasso'
+import { findPrivateWindowOverlap, formatPrivateBlockMessage } from '@shared/lasso-privacy'
 import { builtinSpellcheck } from '@shared/spellcheck'
 import { debuggingAllowedHere } from './build-flavor'
 import { fitToWire, grabDisplayImage } from './screenshot-ipc'
@@ -236,6 +237,7 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
         recordMicAudio: prefs.recordMicAudio,
         revealRecordingOnStop: prefs.revealRecordingOnStop,
         allowHostedCaptures: prefs.allowHostedCaptures,
+        privateApps: [...prefs.privateApps],
         presets: prefs.presets.map((p) => ({ ...p, ...(p.soul ? { soul: { ...p.soul } } : {}) }))
       },
       shortcutRegistered: prefs.accelerator.length > 0 && registeredAccel === prefs.accelerator
@@ -269,7 +271,7 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
           : Promise.resolve(classifyLassoDestination(null))
       const [grabbed, windows, destination] = await Promise.all([
         grabDisplayImage(display),
-        prefs.windowHighlight ? listDisplayWindows(display.bounds) : Promise.resolve([]),
+        listDisplayWindows(display.bounds),
         resolveDest()
       ])
       if (!grabbed.ok) {
@@ -372,7 +374,7 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
       seedGoal: active.seedGoal,
       skillName: active.skillName,
       destination: { ...active.destination },
-      windows: active.windows.map((w) => ({ ...w, rect: { ...w.rect } }))
+      windows: prefs.windowHighlight ? active.windows.map((w) => ({ ...w, rect: { ...w.rect } })) : []
     }
   })
 
@@ -401,6 +403,16 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
 
     committing = true
     try {
+      // Hardcoded password-manager vault floor + user "Never send to AI" denylist:
+      // blocks AI handoff and SkillForge recording whenever selection exposes a vault
+      // or private window. Copy and Save PNG stay local and never leave the machine.
+      if (req.action === 'handoff' || req.action === 'record') {
+        const privateHit = findPrivateWindowOverlap(req.rect, session.windows, prefs.privateApps)
+        if (privateHit) {
+          return { ok: false, error: formatPrivateBlockMessage(privateHit) }
+        }
+      }
+
       if (req.action === 'record') {
         const displayBounds = { ...session.display.bounds }
         clearSessionAndClose()
