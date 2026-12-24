@@ -323,8 +323,15 @@ export function summarize(ev: GatewayEvent): string {
       return `desktop task ${str(p.outcome) || 'ended'}${typeof p.steps === 'number' ? ` · ${p.steps} step${p.steps === 1 ? '' : 's'}` : ''}`
     case 'computer_stream_error':
       return `desktop log: ${trunc(str(p.detail) || 'interrupted', 60)}`
-    case 'computer_watch_update':
-      return `watch (${str(p.status) || 'update'}): ${trunc(str(p.detail) || str(p.what) || str(p.app) || 'window', 72)}`
+    case 'computer_watch_update': {
+      const clean = (v: unknown, max: number): string =>
+        typeof v === 'string'
+          ? trunc(v.replace(/[\p{Cf}\p{Cc}\r\n]+/gu, ' ').replace(/\s+/g, ' ').trim(), max)
+          : ''
+      const status = clean(p.status, 24) || 'update'
+      const app = clean(p.app, 48) || 'window'
+      return `desktop watch (${status}): ${app}`
+    }
     case 'computer_task_stop_ack':
       return p.stopped === true ? 'desktop task stop accepted' : 'desktop task stop: nothing running under that id'
     case 'turn_completed':

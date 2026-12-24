@@ -15,7 +15,7 @@ import {
   type LassoPreset,
   type LassoReplyDelivery
 } from '@shared/lasso'
-import { LASSO_MAX_PRIVATE_APPS, parsePrivateApps } from '@shared/lasso-privacy'
+import { LASSO_MAX_PRIVATE_APPS, LASSO_MAX_PRIVATE_ENTRY_LEN, parsePrivateApps } from '@shared/lasso-privacy'
 
 const sectionBox: CSSProperties = {
   display: 'flex',
@@ -383,12 +383,13 @@ export function ScreenLassoSection() {
       {/* Private Apps & Sites Denylist ("Never send to AI") */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }} data-testid="lasso-private-apps-section">
         <span style={{ fontSize: 11, color: 'var(--c-text-dim)' }}>
-          Never send to AI (private apps &amp; window titles — password managers are always blocked automatically):
+          Never send to AI (private apps &amp; window titles — macOS window-overlap guard; password managers are always blocked automatically):
         </span>
         <div style={rowStyle}>
           <input
             type="text"
             value={privateInput}
+            maxLength={LASSO_MAX_PRIVATE_ENTRY_LEN}
             onChange={(e) => setPrivateInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && privateInput.trim()) {
@@ -483,7 +484,11 @@ export function ScreenLassoSection() {
                 {adding ? 'Cancel' : '+ New card'}
               </button>
             ) : null}
-            <button style={smallBtn(false, saving)} disabled={saving} onClick={() => void persist(defaultLassoPrefs())}>
+            <button
+              style={smallBtn(false, saving)}
+              disabled={saving}
+              onClick={() => void persist({ ...defaultLassoPrefs(), privateApps: prefs.privateApps })}
+            >
               Reset
             </button>
           </div>

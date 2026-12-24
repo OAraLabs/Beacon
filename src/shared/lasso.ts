@@ -75,6 +75,10 @@ export interface LassoWindowTarget {
   app: string
   title: string
   rect: LassoRect
+  /** Window opacity in [0, 1] when reported by OS compositor (used for occlusion safety). */
+  alpha?: number
+  /** OS compositor window layer (0 = normal desktop window; >0 = floating/panel/popup). */
+  layer?: number
 }
 
 export interface RawDesktopWindow {
@@ -85,6 +89,8 @@ export interface RawDesktopWindow {
   y: number
   width: number
   height: number
+  alpha?: number
+  layer?: number
 }
 
 /** Structured micro-soul programming for a Lasso card (persona + outcome + tone rules + local context). */
@@ -695,13 +701,17 @@ export function clipWindowToDisplay(raw: RawDesktopWindow, displayBounds: LassoB
   const height = bottom - top
   if (width < LASSO_WINDOW_MIN_SIDE_PX || height < LASSO_WINDOW_MIN_SIDE_PX) return null
   const app = cleanStr(raw.app, 64)
-  const title = cleanStr(raw.title, 120)
+  const title = cleanStr(raw.title, 512)
   if (!app && !title) return null
+  const alpha = typeof raw.alpha === 'number' && Number.isFinite(raw.alpha) ? raw.alpha : undefined
+  const layer = typeof raw.layer === 'number' && Number.isFinite(raw.layer) ? raw.layer : undefined
   return {
     id: Number(raw.id) || 0,
     app: app || title,
     title,
-    rect: { x: left, y: top, width, height }
+    rect: { x: left, y: top, width, height },
+    ...(alpha !== undefined ? { alpha } : {}),
+    ...(layer !== undefined ? { layer } : {})
   }
 }
 

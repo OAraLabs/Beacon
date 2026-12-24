@@ -327,20 +327,21 @@ export function decodeComputerEvent(ev: { type: string; payload: Record<string, 
   }
 
   if (type === 'computer_watch_update') {
-    const watchId = str(p.watch_id)
+    const watchId = str(p.watch_id).slice(0, 64)
     if (!watchId) return unknown(`${type} without watch_id`)
+    const rawPolls = num(p.polls)
     return {
       kind: 'computer_watch_update',
       sessionId,
       watch: {
         watchId,
-        target: str(p.target),
-        app: str(p.app),
-        what: str(p.what),
-        mode: str(p.mode),
-        status: str(p.status),
-        detail: str(p.detail),
-        polls: num(p.polls) ?? 0,
+        target: str(p.target).slice(0, 64),
+        app: str(p.app).slice(0, 80),
+        what: str(p.what).slice(0, 140),
+        mode: str(p.mode).slice(0, 32),
+        status: str(p.status).slice(0, 32),
+        detail: str(p.detail).slice(0, 220),
+        polls: rawPolls !== null ? Math.max(0, Math.floor(rawPolls)) : 0,
         at
       }
     }
@@ -468,6 +469,17 @@ function putSession(prev: ComputerState, sessionId: string, sess: ComputerSessio
 const sameBinding = (a: ComputerBinding, b: ComputerBinding): boolean =>
   a.state === b.state && a.app === b.app && a.target === b.target && a.scope === b.scope && a.setBy === b.setBy && a.expiresAt === b.expiresAt
 
+const sameWatch = (a: ComputerWatchLive, b: ComputerWatchLive): boolean =>
+  a.watchId === b.watchId &&
+  a.target === b.target &&
+  a.app === b.app &&
+  a.what === b.what &&
+  a.mode === b.mode &&
+  a.status === b.status &&
+  a.detail === b.detail &&
+  a.polls === b.polls &&
+  a.at === b.at
+
 /** Structural equality for a thumbnail, so a reconnect replay or a duplicate frame is a no-op.
  *  Comparing by identity would never match — each decode builds a fresh object — and every fold
  *  would churn a new task, breaking the same-ref guarantee the whole reducer is built on. */
@@ -521,15 +533,12 @@ export function reduceComputer(prev: ComputerState, ev: GatewayEvent): ComputerS
     case 'computer_watch_update': {
       const sess = prev.sessions[d.sessionId] ?? EMPTY_SESSION
       const watches = sess.watches ?? {}
-      const cur = watches[d.watch.watchId]
-      if (
-        cur &&
-        cur.status === d.watch.status &&
-        cur.detail === d.watch.detail &&
-        cur.polls === d.watch.polls &&
-        cur.what === d.watch.what
-      ) {
-        return prev
+      const cur = Object.hasOwn(watches, d.watch.watchId) ? watches[d.watch.watchId] : undefined
+      if (cur) {
+        if (sameWatch(cur, d.watch)) return prev
+        // Reject stale backfill frames so an older 'watching' row never overwrites newer live state.
+        if (cur.at > 0 && d.watch.at > 0 && d.watch.at < cur.at) return prev
+        if (cur.at === d.watch.at && d.watch.polls < cur.polls) return prev
       }
       return putSession(prev, d.sessionId, {
         ...sess,

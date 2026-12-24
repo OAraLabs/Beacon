@@ -523,5 +523,26 @@ check(
   sectionSrc.includes('data-testid="lasso-private-apps-section"') && sectionSrc.includes('parsePrivateApps('),
   'ScreenLassoSection exposes user "Never send to AI" private-apps editor'
 )
+// Review #1 regression checks: floating/translucent occlusion, soft-hyphen/ZWSP folding, action allowlist, real browser vault titles
+check(
+  isVaultWindowTarget({ app: 'Google Chrome', title: 'All Items — 1P\u00adassword - Google Chrome' }) &&
+    isVaultWindowTarget({ app: 'Mozilla Firefox', title: 'Logins & Passwords — Mozilla Firefox' }) &&
+    isVaultWindowTarget({ app: 'Google Chrome', title: 'Password Manager - Google Chrome' }),
+  'vault floor catches real browser vault titles and soft-hyphen spoofing'
+)
+const translucentOverVault = [
+  { id: 10, app: 'OverlayHelper', title: 'HUD', rect: { x: 0, y: 0, width: 600, height: 600 }, alpha: 0.5, layer: 0 },
+  { id: 11, app: '1Password', title: 'Quick Access', rect: { x: 100, y: 100, width: 300, height: 200 }, alpha: 1, layer: 8 }
+]
+check(
+  findPrivateWindowOverlap({ x: 120, y: 120, width: 150, height: 100 }, translucentOverVault, [])?.kind === 'vault',
+  'translucent front window does not occlude floating password-manager popup behind it'
+)
+check(
+  ipcSrc.includes('ALLOWED_COMMIT_ACTIONS') &&
+    ipcSrc.includes('windowsChecked') &&
+    ipcSrc.includes('ownerPid === selfPid'),
+  'lasso-ipc allowlists commit actions, fails closed when window enumeration fails, and filters Beacon windows by PID'
+)
 
 console.log('lasso-smoke: PASS')

@@ -24,6 +24,8 @@ const VAULT_APP_EXACT = new Set([
   'nordpass',
   'proton pass',
   'passwords',
+  'passwords and keys',
+  'icloud passwords',
   'keychain access',
   'enpass',
   'roboform',
@@ -34,18 +36,22 @@ const VAULT_APP_EXACT = new Set([
 ])
 
 const VAULT_APP_RE =
-  /(?:1password|agilebits|bitwarden|vaultwarden|lastpass|dashlane|nordpass|keepass(?:xc)?|keepersecurity|keeper\s*password|enpass|roboform|strongbox|proton\s*\.?\s*pass|keychain\s*access|com\.apple\.passwords)/i
+  /(?:1password|agilebits|bitwarden|vaultwarden|lastpass|dashlane|nordpass|keepass(?:xc)?|keepersecurity|keeper\s+password|enpass|roboform|strongbox|proton(?:\s+|\.)?pass|keychain\s+access|com\.apple\.passwords|passwords\s+and\s+keys|icloud\s+passwords|seahorse|kwalletmanager|gnome-keyring)/i
 
 const VAULT_TITLE_RE =
-  /(?:\b(?:bitwarden(?:\s+web)?\s+vault|vaultwarden(?:\s+web)?|google\s+password\s+manager|keeper\s+vault|1password\s+(?:vault|web)|proton\s+pass|dashlane\s+(?:web\s+)?vault|lastpass\s+vault|nordpass\s+vault)\b|(?:chrome|edge|brave|vivaldi|opera):\/\/(?:password-manager|settings\/passwords|wallet\/passwords)|about:logins\b|vault\.bitwarden\.(?:com|eu)|passwords\.google\.com|pass\.proton\.me|app\.dashlane\.com|icloud\.com\/passwords)/i
+  /(?:\b(?:bitwarden(?:\s+web)?\s+vault|vault\s*[|\-—–]\s*bitwarden|my\s+vault\b.*\b(?:bitwarden|1password|lastpass|nordpass|dashlane|roboform|zoho|keeper)|vaultwarden(?:\s+web)?|(?:google\s+)?password\s+manager|logins\s*(?:&|and)\s*passwords|passwords\s*[|\-—–]\s*(?:mozilla\s+)?(?:firefox|safari|chrome|edge|brave)|icloud\s+passwords|keeper\s+vault|(?:all\s+items\s*[|\-—–]\s*)?1password|proton(?:\s+|\.)?pass|dashlane(?:\s+web)?\s+vault|lastpass\s+vault|nordpass\s+vault)\b|(?:chrome|edge|brave|vivaldi|opera):\/\/(?:password-manager|settings\/passwords|wallet\/passwords)|about:logins\b|(?:vault\.bitwarden\.(?:com|eu)|passwords\.google\.com|pass\.proton\.me|app\.dashlane\.com|icloud\.com\/passwords|(?:my|app|team)\.[a-z0-9-]+\.1password\.(?:com|eu|ca)|my\.1password\.(?:com|eu|ca)))/i
 
-function fold(text: string): string {
+/** Strip combining marks, format/zero-width/bidi chars, and control chars (aligned with lasso-voice-commands). */
+function stripControls(text: string): string {
   return (text || '')
     .normalize('NFKD')
-    .replace(/[\u0300-\u036f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, '')
+    .replace(/[\p{Mn}\p{Cf}\p{Cc}]/gu, '')
     .replace(/\s+/g, ' ')
     .trim()
-    .toLowerCase()
+}
+
+function fold(text: string): string {
+  return stripControls(text).toLowerCase()
 }
 
 function escapeRegex(text: string): string {
@@ -66,11 +72,11 @@ export function parsePrivateApps(raw: unknown): string[] {
   const out: string[] = []
   for (const item of raw) {
     if (typeof item !== 'string') continue
-    const trimmed = item.trim().slice(0, LASSO_MAX_PRIVATE_ENTRY_LEN)
-    const key = fold(trimmed)
+    const cleaned = stripControls(item).slice(0, LASSO_MAX_PRIVATE_ENTRY_LEN)
+    const key = cleaned.toLowerCase()
     if (!key || seen.has(key)) continue
     seen.add(key)
-    out.push(trimmed)
+    out.push(cleaned)
     if (out.length >= LASSO_MAX_PRIVATE_APPS) break
   }
   return out
@@ -94,7 +100,7 @@ export function classifyPrivateWindow(
   win: Pick<LassoWindowTarget, 'app' | 'title'>,
   privateApps: readonly string[]
 ): PrivateOverlapHit | null {
-  const label = (win.app || win.title || 'Private window').trim().slice(0, 60)
+  const label = stripControls(win.app || win.title || 'Private window').slice(0, 60) || 'Private window'
   if (isVaultWindowTarget(win)) {
     return { kind: 'vault', windowLabel: label, matchedRule: 'password manager' }
   }
@@ -104,7 +110,7 @@ export function classifyPrivateWindow(
     const needle = fold(entry)
     if (!needle) continue
     if (wordMatch(needle, app) || wordMatch(needle, title)) {
-      return { kind: 'private', windowLabel: label, matchedRule: entry.trim() }
+      return { kind: 'private', windowLabel: label, matchedRule: stripControls(entry) }
     }
   }
   return null
@@ -129,8 +135,9 @@ function rectContains(outer: LassoRect, inner: LassoRect): boolean {
  * Scan front-to-back on-screen windows overlapping `selection` and return the first
  * password-manager vault or user-listed private window exposed inside the crop.
  *
- * Stops scanning windows completely occluded behind an opaque front window that
- * fully covers `selection` so a buried window behind the active app does not false-block.
+ * Invisible windows (alpha <= 0) are skipped. Occlusion short-circuiting only runs
+ * when a covering front window is guaranteed opaque (alpha >= 1 and normal layer 0),
+ * so translucent overlays or floating popups never hide a vault underneath.
  */
 export function findPrivateWindowOverlap(
   selection: LassoRect,
@@ -138,10 +145,12 @@ export function findPrivateWindowOverlap(
   privateApps: readonly string[]
 ): PrivateOverlapHit | null {
   for (const win of windows) {
+    if (typeof win.alpha === 'number' && win.alpha <= 0) continue
     if (!rectsOverlap(selection, win.rect)) continue
     const hit = classifyPrivateWindow(win, privateApps)
     if (hit) return hit
-    if (rectContains(win.rect, selection)) {
+    const isOpaqueNormal = (win.alpha ?? 1) >= 1 && (win.layer ?? 0) === 0
+    if (isOpaqueNormal && rectContains(win.rect, selection)) {
       return null
     }
   }

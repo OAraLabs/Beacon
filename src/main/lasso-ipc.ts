@@ -99,60 +99,77 @@ interface ActiveLassoSession {
   skillName?: string
   destination: LassoDestination
   windows: LassoWindowTarget[]
+  windowsChecked: boolean
 }
 
 const QUICK_CAPTURE_W = 620
 const QUICK_CAPTURE_H = 380
 
-const TRANSIENT_BEACON_TITLES = new Set(['Beacon Screen Lasso', 'Beacon Quick Capture', 'Beacon HUD'])
+const ALLOWED_COMMIT_ACTIONS = new Set(['copy', 'save', 'record', 'handoff'])
+
+interface DisplayWindowListResult {
+  ok: boolean
+  supported: boolean
+  windows: LassoWindowTarget[]
+}
 
 /**
  * Stock macOS CoreGraphics front-to-back on-screen window list via JXA (no native addon, no shell).
- * Runs in ~60 ms in parallel with desktopCapturer so hovering highlights windows with zero lag.
+ * Includes floating/panel layers (>= 0) and window alpha so password-manager popups and translucent
+ * overlays are classified accurately. Filters Beacon's own windows by PID instead of title alone.
  */
-const MACOS_WINDOW_LIST_JXA = [
-  'ObjC.import("CoreGraphics");',
-  'ObjC.import("Foundation");',
-  'const list = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0);',
-  'const arr = ObjC.deepUnwrap(ObjC.castRefToObject(list)) || [];',
-  'const out = [];',
-  'for (const w of arr) {',
-  '  if ((w.kCGWindowLayer || 0) !== 0) continue;',
-  '  const b = w.kCGWindowBounds;',
-  '  if (!b || b.Width < 24 || b.Height < 24) continue;',
-  '  out.push({ id: Number(w.kCGWindowNumber || 0), app: String(w.kCGWindowOwnerName || ""), title: String(w.kCGWindowName || ""), x: Math.round(b.X), y: Math.round(b.Y), width: Math.round(b.Width), height: Math.round(b.Height) });',
-  '}',
-  'JSON.stringify(out.slice(0, 60));'
-].join('\n')
+function buildMacosWindowListJxa(selfPid: number): string {
+  return [
+    'ObjC.import("CoreGraphics");',
+    'ObjC.import("Foundation");',
+    `const selfPid = ${Math.floor(selfPid)};`,
+    'const list = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0);',
+    'const arr = ObjC.deepUnwrap(ObjC.castRefToObject(list)) || [];',
+    'const out = [];',
+    'for (const w of arr) {',
+    '  const ownerPid = Number(w.kCGWindowOwnerPID || 0);',
+    '  if (ownerPid === selfPid) continue;',
+    '  const layer = Number(w.kCGWindowLayer || 0);',
+    '  if (layer < 0 || layer > 100) continue;',
+    '  const alpha = w.kCGWindowAlpha === undefined ? 1 : Number(w.kCGWindowAlpha);',
+    '  if (!Number.isFinite(alpha) || alpha <= 0) continue;',
+    '  const b = w.kCGWindowBounds;',
+    '  if (!b || b.Width < 24 || b.Height < 24) continue;',
+    '  out.push({ id: Number(w.kCGWindowNumber || 0), app: String(w.kCGWindowOwnerName || ""), title: String(w.kCGWindowName || ""), x: Math.round(b.X), y: Math.round(b.Y), width: Math.round(b.Width), height: Math.round(b.Height), alpha, layer });',
+    '}',
+    'JSON.stringify(out.slice(0, 200));'
+  ].join('\n')
+}
 
-function listDisplayWindows(displayBounds: LassoBounds): Promise<LassoWindowTarget[]> {
-  if (process.platform !== 'darwin') return Promise.resolve([])
+function listDisplayWindows(displayBounds: LassoBounds): Promise<DisplayWindowListResult> {
+  if (process.platform !== 'darwin') {
+    return Promise.resolve({ ok: true, supported: false, windows: [] })
+  }
   return new Promise((resolve) => {
     execFile(
       '/usr/bin/osascript',
-      ['-l', 'JavaScript', '-e', MACOS_WINDOW_LIST_JXA],
-      { timeout: 900, maxBuffer: 512 * 1024 },
+      ['-l', 'JavaScript', '-e', buildMacosWindowListJxa(process.pid)],
+      { timeout: 1500, maxBuffer: 1024 * 1024 },
       (err, stdout) => {
         if (err || !stdout) {
-          resolve([])
+          resolve({ ok: false, supported: true, windows: [] })
           return
         }
         try {
           const parsed = JSON.parse(stdout.trim())
           if (!Array.isArray(parsed)) {
-            resolve([])
+            resolve({ ok: false, supported: true, windows: [] })
             return
           }
           const targets: LassoWindowTarget[] = []
           for (const item of parsed as RawDesktopWindow[]) {
             if (!item || typeof item !== 'object') continue
-            if (item.title && TRANSIENT_BEACON_TITLES.has(item.title)) continue
             const clipped = clipWindowToDisplay(item, displayBounds)
             if (clipped) targets.push(clipped)
           }
-          resolve(targets)
+          resolve({ ok: true, supported: true, windows: targets })
         } catch {
-          resolve([])
+          resolve({ ok: false, supported: true, windows: [] })
         }
       }
     )
@@ -269,14 +286,16 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
         deps.getActiveDestination
           ? deps.getActiveDestination().catch(() => classifyLassoDestination(null))
           : Promise.resolve(classifyLassoDestination(null))
-      const [grabbed, windows, destination] = await Promise.all([
+      // Grab pixels first, then enumerate on-screen windows immediately after so any window
+      // that appeared right as the screenshot completed is reflected in the privacy check.
+      const [grabbed, destination] = await Promise.all([
         grabDisplayImage(display),
-        listDisplayWindows(display.bounds),
         resolveDest()
       ])
       if (!grabbed.ok) {
         return { ok: false, error: grabbed.error }
       }
+      const winList = await listDisplayWindows(display.bounds)
 
       const { width: imageWidth, height: imageHeight } = grabbed.image.getSize()
       const frameId = randomUUID()
@@ -295,7 +314,8 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
         seedGoal,
         skillName,
         destination,
-        windows
+        windows: winList.windows,
+        windowsChecked: winList.ok
       }
 
       const b = display.bounds
@@ -400,13 +420,25 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
     if (!isUsableSelection(req.rect)) {
       return { ok: false, error: 'selection too small' }
     }
+    // Explicit action allowlist — unknown actions must NEVER fall through to QuickCapture.
+    if (typeof req.action !== 'string' || !ALLOWED_COMMIT_ACTIONS.has(req.action)) {
+      return { ok: false, error: 'unsupported capture action' }
+    }
 
     committing = true
     try {
       // Hardcoded password-manager vault floor + user "Never send to AI" denylist:
       // blocks AI handoff and SkillForge recording whenever selection exposes a vault
-      // or private window. Copy and Save PNG stay local and never leave the machine.
-      if (req.action === 'handoff' || req.action === 'record') {
+      // or private window (or when macOS window enumeration failed — fail closed).
+      // Copy and Save PNG stay local and never leave the machine.
+      if (req.action === 'handoff') {
+        if (!session.windowsChecked) {
+          return {
+            ok: false,
+            error:
+              'Blocked: could not verify on-screen windows for the password-manager / private-app guard — Copy and Save PNG still stay local.'
+          }
+        }
         const privateHit = findPrivateWindowOverlap(req.rect, session.windows, prefs.privateApps)
         if (privateHit) {
           return { ok: false, error: formatPrivateBlockMessage(privateHit) }
@@ -415,6 +447,22 @@ export function registerLassoHandlers(deps: LassoDeps): LassoController {
 
       if (req.action === 'record') {
         const displayBounds = { ...session.display.bounds }
+        // Re-query live windows right before recording starts (closes countdown TOCTOU).
+        const liveWins = await listDisplayWindows(displayBounds)
+        if (active !== session) {
+          return { ok: false, error: 'capture session expired' }
+        }
+        if (!liveWins.ok) {
+          return {
+            ok: false,
+            error:
+              'Blocked: could not verify on-screen windows before recording — Copy and Save PNG still stay local.'
+          }
+        }
+        const privateHit = findPrivateWindowOverlap(req.rect, liveWins.windows, prefs.privateApps)
+        if (privateHit) {
+          return { ok: false, error: formatPrivateBlockMessage(privateHit) }
+        }
         clearSessionAndClose()
         if (!deps.startSkillRecording) {
           return { ok: false, error: 'skill recording is not available' }

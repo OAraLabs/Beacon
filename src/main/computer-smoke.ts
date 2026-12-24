@@ -669,10 +669,28 @@ async function main(): Promise<void> {
       'duplicate computer_watch_update returns same state ref',
       reduceComputer(afterWatch, watchFrame) === afterWatch
     )
+    const olderWatchFrame = {
+      type: 'computer_watch_update',
+      payload: { ...watchFrame.payload, status: 'watching', polls: 1 },
+      ts: 1_699_999_999_000
+    }
+    check(
+      'stale backfill computer_watch_update does not overwrite newer live state',
+      reduceComputer(afterWatch, olderWatchFrame) === afterWatch
+    )
+    const missingWatchId = decodeComputerEvent({
+      type: 'computer_watch_update',
+      payload: { session_id: SID, status: 'watching' },
+      ts: 1_700_000_000_000
+    })
+    check(
+      'computer_watch_update without watch_id decodes as unknown',
+      missingWatchId.kind === 'unknown' && missingWatchId.why.includes('watch_id')
+    )
   }
 
   // Last, so it covers every section above it.
-  const MIN_CHECKS = 177
+  const MIN_CHECKS = 179
   if (checks < MIN_CHECKS) {
     check(`at least ${MIN_CHECKS} checks ran (got ${checks}) — a section stopped running`, false)
   }
