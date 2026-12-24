@@ -1,13 +1,14 @@
 // Tailnet peers for the terminal pane — the main-process half: shell out to the `tailscale` CLI,
-// to `ssh-add -l`, and to `ssh -G` to check whether the user's ssh config matches a short name.
-// No Electron import; the headless smoke drives this with the real binaries (and reports, not fails,
-// when tailscale is absent).
+// to `ssh-add -l`, and to `ssh -G` to check whether the user's ssh config matches a short name and
+// whether StrictHostKeyChecking=accept-new is safe for that peer. No Electron import; the headless
+// smoke drives this with the real binaries (and reports, not fails, when tailscale is absent).
 //
 // Beacon never handles a credential here: it reads how many identities the agent holds, not what
 // they are; it never reads files on disk directly; it writes nothing.
 import { execFile } from 'node:child_process'
 import {
   SSH_G_BASELINE_HOST,
+  canAcceptNewHostKey,
   hasCustomIdentityFile,
   hasSshConfigMatch,
   isSafeSshHost,
@@ -16,6 +17,7 @@ import {
   parseTailscaleStatus,
   sshConfigCandidates,
   type SshConfigEffective,
+  type SshTargetTrust,
   type TailnetPeer,
   type TailnetStatus
 } from '@shared/tailscale'
@@ -45,17 +47,15 @@ async function probeSshG(host: string, env: NodeJS.ProcessEnv, configFile?: stri
   return parseSshGOutput(r.stdout)
 }
 
-/** Pick the ssh destination for each peer using `ssh -G`: try the first label of dnsName, then
- *  hostName, and use the first one the user's ssh config has settings for; else fall back to the
- *  full dnsName (also checking whether a full-dnsName or wildcard rule matches it). Unsafe names
- *  (starting with "-") are never chosen. Concurrency is bounded to avoid spawning bursts on large
- *  tailnets. */
-export async function resolvePeersSshTargets(
+/** Pick the ssh destination for each peer using `ssh -G`, and return the per-target trust context
+ *  so main-process `TERMINAL_OPEN` enforces the exact same `canAcceptNewHostKey` rule. */
+export async function resolvePeersSshTargetsWithTrust(
   peers: TailnetPeer[],
   env: NodeJS.ProcessEnv,
   configFile?: string
-): Promise<TailnetPeer[]> {
-  if (peers.length === 0) return []
+): Promise<{ peers: TailnetPeer[]; trust: Map<string, SshTargetTrust> }> {
+  const trust = new Map<string, SshTargetTrust>()
+  if (peers.length === 0) return { peers: [], trust }
   const baseline = await probeSshG(SSH_G_BASELINE_HOST, env, configFile)
   const out = new Array<TailnetPeer>(peers.length)
   let nextIdx = 0
@@ -64,47 +64,75 @@ export async function resolvePeersSshTargets(
     while (nextIdx < peers.length) {
       const i = nextIdx++
       const peer = peers[i]
-      let resolved: TailnetPeer | null = null
+      const probed = new Map<string, SshConfigEffective | null>()
+      const getEff = async (name: string): Promise<SshConfigEffective | null> => {
+        if (probed.has(name)) return probed.get(name) ?? null
+        const eff = await probeSshG(name, env, configFile)
+        probed.set(name, eff)
+        return eff
+      }
+
+      let chosenTarget: string | undefined
+      let chosenEff: SshConfigEffective | null = null
+      let matched = false
+      let customKey = false
+
       if (baseline) {
         const candidates = sshConfigCandidates(peer)
         for (const candidate of candidates) {
-          const eff = await probeSshG(candidate, env, configFile)
+          const eff = await getEff(candidate)
           if (eff && hasSshConfigMatch(candidate, eff, baseline)) {
-            resolved = {
-              ...peer,
-              sshTarget: candidate,
-              sshConfigMatched: true,
-              sshConfigHasIdentityFile: hasCustomIdentityFile(eff, baseline)
-            }
+            chosenTarget = candidate
+            chosenEff = eff
+            matched = true
+            customKey = hasCustomIdentityFile(eff, baseline)
             break
           }
         }
-        if (!resolved && isSafeSshHost(peer.dnsName) && !candidates.includes(peer.dnsName)) {
-          const eff = await probeSshG(peer.dnsName, env, configFile)
+        if (!chosenTarget && isSafeSshHost(peer.dnsName)) {
+          const eff = await getEff(peer.dnsName)
+          chosenTarget = peer.dnsName
+          chosenEff = eff
           if (eff && hasSshConfigMatch(peer.dnsName, eff, baseline)) {
-            resolved = {
-              ...peer,
-              sshTarget: peer.dnsName,
-              sshConfigMatched: true,
-              sshConfigHasIdentityFile: hasCustomIdentityFile(eff, baseline)
-            }
+            matched = true
+            customKey = hasCustomIdentityFile(eff, baseline)
           }
         }
+      } else if (isSafeSshHost(peer.dnsName)) {
+        chosenTarget = peer.dnsName
       }
-      if (!resolved) {
-        const fallback = isSafeSshHost(peer.dnsName) ? peer.dnsName : undefined
-        resolved = {
-          ...peer,
-          sshTarget: fallback,
-          sshConfigMatched: false,
-          sshConfigHasIdentityFile: false
-        }
+
+      const acceptNew = chosenTarget ? canAcceptNewHostKey(chosenTarget, peer, chosenEff) : false
+      if (chosenTarget) {
+        trust.set(chosenTarget, {
+          peer: { dnsName: peer.dnsName, ips: peer.ips },
+          effective: chosenEff
+            ? { hostname: chosenEff.hostname, strictHostKeyChecking: chosenEff.strictHostKeyChecking }
+            : null
+        })
       }
-      out[i] = resolved
+      out[i] = {
+        ...peer,
+        sshTarget: chosenTarget,
+        sshConfigMatched: matched,
+        sshConfigHasIdentityFile: customKey,
+        sshAcceptNew: acceptNew
+      }
     }
   }
   await Promise.all(Array.from({ length: workers }, () => runWorker()))
-  return out
+  return { peers: out, trust }
+}
+
+/** Pick the ssh destination for each peer using `ssh -G`: try the first label of dnsName, then
+ *  hostName, and use the first one the user's ssh config has settings for; else fall back to the
+ *  full dnsName. Unsafe names (starting with "-") are never chosen. */
+export async function resolvePeersSshTargets(
+  peers: TailnetPeer[],
+  env: NodeJS.ProcessEnv,
+  configFile?: string
+): Promise<TailnetPeer[]> {
+  return (await resolvePeersSshTargetsWithTrust(peers, env, configFile)).peers
 }
 
 /** The peers `tailscale status --json` lists, and nothing else: no ssh-agent, no other command. Discovery
@@ -126,9 +154,19 @@ export async function tailnetPeers(env: NodeJS.ProcessEnv, home: string): Promis
   }
 }
 
-export async function tailnetStatus(env: NodeJS.ProcessEnv, home: string): Promise<TailnetStatus> {
+export async function tailnetStatusWithTrust(
+  env: NodeJS.ProcessEnv,
+  home: string
+): Promise<{ status: TailnetStatus; trust: Map<string, SshTargetTrust> }> {
   const [agent, raw] = await Promise.all([run('ssh-add', ['-l'], env), tailnetPeers(env, home)])
   const agentIdentities = parseAgentIdentities(agent.stdout + agent.stderr, agent.code)
-  const peers = raw.available ? await resolvePeersSshTargets(raw.peers, env) : raw.peers
-  return { ...raw, peers, agentIdentities }
+  if (!raw.available) {
+    return { status: { ...raw, agentIdentities }, trust: new Map() }
+  }
+  const { peers, trust } = await resolvePeersSshTargetsWithTrust(raw.peers, env)
+  return { status: { ...raw, peers, agentIdentities }, trust }
+}
+
+export async function tailnetStatus(env: NodeJS.ProcessEnv, home: string): Promise<TailnetStatus> {
+  return (await tailnetStatusWithTrust(env, home)).status
 }

@@ -26,6 +26,9 @@ export interface TailnetPeer {
   sshConfigMatched?: boolean
   /** True when the matched ssh config sets a custom IdentityFile. */
   sshConfigHasIdentityFile?: boolean
+  /** True ONLY when `ssh -G` for `sshTarget` resolves to the target itself, `dnsName`, or one of
+   *  this peer's Tailscale IPs AND does not set `StrictHostKeyChecking yes/true`. Fail-closed. */
+  sshAcceptNew?: boolean
 }
 
 export interface TailnetStatus {
@@ -56,6 +59,13 @@ export interface SshConfigEffective {
   proxyJump: string | null
   proxyCommand: string | null
   certificateFiles: string[]
+  strictHostKeyChecking: string | null
+}
+
+/** Main-process host-trust record for a listed tailnet peer target (derived from `tailscale status` + `ssh -G`). */
+export interface SshTargetTrust {
+  peer: Pick<TailnetPeer, 'dnsName' | 'ips'>
+  effective: Pick<SshConfigEffective, 'hostname' | 'strictHostKeyChecking'> | null
 }
 
 export interface SshCommandOptions {
@@ -122,7 +132,8 @@ export function parseSshGOutput(stdout: string): SshConfigEffective {
     identitiesOnly: null,
     proxyJump: null,
     proxyCommand: null,
-    certificateFiles: []
+    certificateFiles: [],
+    strictHostKeyChecking: null
   }
   for (const rawLine of stdout.split(/\r?\n/)) {
     const line = rawLine.trim()
@@ -139,6 +150,7 @@ export function parseSshGOutput(stdout: string): SshConfigEffective {
     else if (key === 'proxyjump') eff.proxyJump = val
     else if (key === 'proxycommand') eff.proxyCommand = val
     else if (key === 'certificatefile') eff.certificateFiles.push(val)
+    else if (key === 'stricthostkeychecking') eff.strictHostKeyChecking = val
   }
   return eff
 }
@@ -157,7 +169,34 @@ export function hasSshConfigMatch(
   if (effective.proxyJump !== baseline.proxyJump) return true
   if (effective.proxyCommand !== baseline.proxyCommand) return true
   if (effective.certificateFiles.join('\n') !== baseline.certificateFiles.join('\n')) return true
+  if (effective.strictHostKeyChecking !== baseline.strictHostKeyChecking) return true
   return false
+}
+
+/** May Beacon use `StrictHostKeyChecking=accept-new` for `target` on this listed tailnet peer?
+ *  True ONLY when BOTH hold:
+ *   1. `ssh -G` hostname is the target we asked for, the peer's `dnsName`, or one of its Tailscale IPs
+ *      (never a LAN or public HostName override in ~/.ssh/config).
+ *   2. `ssh -G` stricthostkeychecking is NOT `yes`/`true` (never weakens a user who opted into strict).
+ *  Fails closed (returns false) when `effective` is missing or empty. */
+export function canAcceptNewHostKey(
+  target: string,
+  peer: Pick<TailnetPeer, 'dnsName' | 'ips'>,
+  effective: Pick<SshConfigEffective, 'hostname' | 'strictHostKeyChecking'> | null
+): boolean {
+  if (!effective || !isSafeSshHost(target)) return false
+  const shkc = effective.strictHostKeyChecking?.trim().toLowerCase() ?? ''
+  if (shkc === 'yes' || shkc === 'true') return false
+  const resolved = effective.hostname?.trim().toLowerCase().replace(/\.$/, '') ?? ''
+  if (!resolved) return false
+  const allowed = new Set<string>([target.toLowerCase()])
+  const cleanDns = peer.dnsName?.trim().toLowerCase().replace(/\.$/, '') ?? ''
+  if (cleanDns) allowed.add(cleanDns)
+  for (const ip of peer.ips ?? []) {
+    const cleanIp = ip.trim().toLowerCase()
+    if (cleanIp) allowed.add(cleanIp)
+  }
+  return allowed.has(resolved)
 }
 
 /** Did the matched ssh config override the default IdentityFile list? */
@@ -303,13 +342,15 @@ export function sshCommand(peer: TailnetPeer, opts?: SshCommandOptions): string[
  *     `KbdInteractiveAuthentication=no`, `StrictHostKeyChecking=yes|accept-new`) are REQUIRED so
  *     user config cannot re-enable password prompts or disable host-key checks.
  *   - No duplicate `StrictHostKeyChecking` or `-l` flags, and no arguments after the destination host.
- *   - StrictHostKeyChecking=accept-new is ONLY allowed for a safe target present in `listedTargets`
- *     (the peers actually returned by `tailscale status`).
+ *   - StrictHostKeyChecking=accept-new is ONLY allowed when `target` is in `listedTargets` (peers
+ *     returned by `tailscale status`) AND `canAcceptNewHostKey(target, entry.peer, entry.effective)`
+ *     holds (ssh -G hostname stays on the peer's target/dnsName/Tailscale IP and ssh -G
+ *     stricthostkeychecking is not yes/true).
  *   - Destination host and `-l` username must be safe (never starting with "-").
  *  Returns null when allowed, or a plain refusal reason when blocked. */
 export function validateTerminalSshCommand(
   command: readonly string[],
-  listedTargets: ReadonlySet<string>
+  listedTargets: ReadonlyMap<string, SshTargetTrust>
 ): string | null {
   if (command.length === 0) return null
   const base = (command[0].split('/').pop() || command[0]).toLowerCase()
@@ -378,8 +419,14 @@ export function validateTerminalSshCommand(
   if (!hasBatchMode || !hasNoPassword || !hasNoKbdInteractive || hostKeyMode === null) {
     return 'Refused ssh command: required non-interactive and host-key safety options are missing'
   }
-  if (hostKeyMode === 'accept-new' && !listedTargets.has(target)) {
-    return `Refused ssh command: StrictHostKeyChecking=accept-new is only allowed for peers listed by tailscale status (${target} is not listed)`
+  if (hostKeyMode === 'accept-new') {
+    const entry = listedTargets.get(target)
+    if (!entry) {
+      return `Refused ssh command: StrictHostKeyChecking=accept-new is only allowed for peers listed by tailscale status (${target} is not listed)`
+    }
+    if (!canAcceptNewHostKey(target, entry.peer, entry.effective)) {
+      return `Refused ssh command: StrictHostKeyChecking=accept-new is not allowed for ${target} (ssh config overrides HostName outside this peer's tailnet address or sets StrictHostKeyChecking=yes)`
+    }
   }
   return null
 }

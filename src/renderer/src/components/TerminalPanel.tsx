@@ -258,9 +258,10 @@ export function TerminalPanel({ popout = false, openRequest = null }: TerminalPa
     const effectiveUser = peer.sshConfigMatched
       ? undefined
       : (userOverride !== undefined ? (userOverride ?? '').trim() : (getSavedSshUser(savedUsers, peer.dnsName) ?? ''))
+    const acceptNew = peer.sshAcceptNew === true
     const cmd = sshCommand(peer, {
       user: effectiveUser || undefined,
-      acceptNewHostKey: true
+      acceptNewHostKey: acceptNew
     })
     if (!cmd) { setError('Refused unsafe host name or username for this machine.'); return }
     const peerMeta: TerminalPeerMeta = {
@@ -268,6 +269,7 @@ export function TerminalPanel({ popout = false, openRequest = null }: TerminalPa
       hostName: peer.hostName,
       target,
       sshConfigMatched: peer.sshConfigMatched === true,
+      acceptNew,
       ...(effectiveUser ? { user: effectiveUser } : {})
     }
     const label = effectiveUser ? `ssh ${effectiveUser}@${peer.hostName}` : `ssh ${peer.hostName}`
@@ -287,9 +289,10 @@ export function TerminalPanel({ popout = false, openRequest = null }: TerminalPa
       online: true,
       tailscaleSsh: false,
       sshTarget: meta.target,
-      sshConfigMatched: meta.sshConfigMatched
+      sshConfigMatched: meta.sshConfigMatched,
+      sshAcceptNew: meta.acceptNew === true
     }
-    const cmd = sshCommand(syntheticPeer, { user: user || undefined, acceptNewHostKey: true })
+    const cmd = sshCommand(syntheticPeer, { user: user || undefined, acceptNewHostKey: meta.acceptNew === true })
     if (!cmd) { setError('Refused unsafe host name or username for this machine.'); return }
     const nextMeta: TerminalPeerMeta = { ...meta, ...(user ? { user } : { user: undefined }) }
     const label = user ? `ssh ${user}@${meta.hostName}` : `ssh ${meta.hostName}`

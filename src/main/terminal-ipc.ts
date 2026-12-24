@@ -13,9 +13,9 @@ import { BrowserWindow, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, typ
 import { homedir } from 'node:os'
 import { IPC } from '@shared/ipc'
 import { MAX_WRITE_CHARS, type TerminalOpenError, type TerminalOpenRequest, type TerminalPeerMeta, type TerminalPlacement, type TerminalSession } from '@shared/terminal'
-import { isSafeSshHost, isSafeSshUser, validateTerminalSshCommand } from '@shared/tailscale'
+import { isSafeSshHost, isSafeSshUser, validateTerminalSshCommand, type SshTargetTrust } from '@shared/tailscale'
 import { TerminalSessions, type TerminalSink } from './terminal-sessions'
-import { tailnetStatus } from './tailnet'
+import { tailnetStatusWithTrust } from './tailnet'
 import { isShellSender } from './shell-windows'
 
 /** What the pop-out needs from the app shell. `openPopout` is the app's ONE satellite-window
@@ -28,8 +28,8 @@ export interface TerminalWindowDeps {
 
 let sessions: TerminalSessions | null = null
 const sinks = new Map<number, TerminalSink>() // webContents.id → its sink
-/** Targets genuinely returned by `tailscale status` (+ `ssh -G`), enforced on `TERMINAL_OPEN`. */
-let listedTailnetTargets = new Set<string>()
+/** Per-target trust records genuinely returned by `tailscale status` (+ `ssh -G`), enforced on `TERMINAL_OPEN`. */
+let listedTailnetTargets = new Map<string, SshTargetTrust>()
 
 function manager(): TerminalSessions {
   if (!sessions) {
@@ -128,15 +128,8 @@ export function registerTerminalHandlers(deps: TerminalWindowDeps): void {
   // Phase 4: the peer row. Derived from the tailscale CLI on every call; nothing is stored.
   ipcMain.handle(IPC.TERMINAL_PEERS, async (e) => {
     if (!isBeaconWindowFrame(e)) return { available: false, backendState: null, peers: [], agentIdentities: -1, error: 'refused' }
-    const status = await tailnetStatus(process.env, homedir())
-    const nextTargets = new Set<string>()
-    if (status.available) {
-      for (const peer of status.peers) {
-        if (peer.sshTarget && isSafeSshHost(peer.sshTarget)) nextTargets.add(peer.sshTarget)
-        if (isSafeSshHost(peer.dnsName)) nextTargets.add(peer.dnsName)
-      }
-    }
-    listedTailnetTargets = nextTargets
+    const { status, trust } = await tailnetStatusWithTrust(process.env, homedir())
+    listedTailnetTargets = status.available ? trust : new Map()
     return status
   })
   ipcMain.handle(IPC.TERMINAL_PLACEMENT_GET, (e): TerminalPlacement | null =>
@@ -160,7 +153,8 @@ export function registerTerminalHandlers(deps: TerminalWindowDeps): void {
         typeof p.sshConfigMatched === 'boolean'
       ) {
         const user = typeof p.user === 'string' && isSafeSshUser(p.user) ? p.user : undefined
-        peer = { dnsName: p.dnsName, hostName: p.hostName, target: p.target, sshConfigMatched: p.sshConfigMatched, ...(user ? { user } : {}) }
+        const acceptNew = typeof p.acceptNew === 'boolean' ? p.acceptNew : false
+        peer = { dnsName: p.dnsName, hostName: p.hostName, target: p.target, sshConfigMatched: p.sshConfigMatched, acceptNew, ...(user ? { user } : {}) }
       }
     }
     return manager().open({ cols: dim(req?.cols) ?? 80, rows: dim(req?.rows) ?? 24, command, title: typeof req?.title === 'string' ? req.title : undefined, peer })

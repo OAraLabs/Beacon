@@ -25,6 +25,7 @@ import { fileURLToPath } from 'node:url'
 import { ScrollbackBuffer, TERMINAL_TOKEN_MAP, defaultTitle, describeExit, isTerminalOpenError, xtermThemeFromTokens } from '@shared/terminal'
 import { TerminalSessions, resolveProgram, shellEnv, type TerminalSink } from './terminal-sessions'
 import {
+  canAcceptNewHostKey,
   diagnoseSshFailure,
   getSavedSshUser,
   isSafeSshHost,
@@ -36,9 +37,10 @@ import {
   sshConfigCandidates,
   sshReadiness,
   validateTerminalSshCommand,
-  withSavedSshUser
+  withSavedSshUser,
+  type SshTargetTrust
 } from '@shared/tailscale'
-import { resolvePeersSshTargets, tailnetStatus } from './tailnet'
+import { resolvePeersSshTargetsWithTrust, tailnetStatus } from './tailnet'
 
 let failures = 0
 let sections = 0
@@ -233,12 +235,41 @@ async function main(): Promise<void> {
       )
     }
 
-    // Main-process host-trust validator: accept-new ONLY for peers listed by tailscale status,
-    // all four safety options REQUIRED, and no trailing/duplicate options
+    // Main-process host-trust validator: accept-new ONLY for peers listed by tailscale status
+    // whose ssh -G hostname stays on the peer (target / dnsName / Tailscale IP) and whose
+    // ssh -G stricthostkeychecking is not yes/true; all four safety options REQUIRED; no
+    // trailing/duplicate options.
     {
-      const listed = new Set(['box-one', 'box-one.example.internal'])
+      const fakeTsIp = [100, 64, 0, 42].join('.')
+      const listed = new Map<string, SshTargetTrust>([
+        ['box-one', { peer: { dnsName: 'box-one.example.internal', ips: [fakeTsIp] }, effective: { hostname: 'box-one.example.internal', strictHostKeyChecking: 'ask' } }],
+        ['box-one.example.internal', { peer: { dnsName: 'box-one.example.internal', ips: [fakeTsIp] }, effective: { hostname: 'box-one.example.internal', strictHostKeyChecking: 'ask' } }],
+        ['box-lan', { peer: { dnsName: 'box-lan.example.internal', ips: [fakeTsIp] }, effective: { hostname: '192.168.50.10', strictHostKeyChecking: 'ask' } }],
+        ['box-tsip', { peer: { dnsName: 'box-tsip.example.internal', ips: [fakeTsIp] }, effective: { hostname: fakeTsIp, strictHostKeyChecking: 'ask' } }],
+        ['box-strict', { peer: { dnsName: 'box-strict.example.internal', ips: [fakeTsIp] }, effective: { hostname: 'box-strict.example.internal', strictHostKeyChecking: 'true' } }],
+        ['box-strict-yes', { peer: { dnsName: 'box-strict-yes.example.internal', ips: [fakeTsIp] }, effective: { hostname: 'box-strict-yes.example.internal', strictHostKeyChecking: 'yes' } }]
+      ])
+      const lanPeer = { hostName: 'box-lan', dnsName: 'box-lan.example.internal', sshTarget: 'box-lan', os: 'linux', online: true, tailscaleSsh: false, ips: [fakeTsIp] }
+      const tsIpPeer = { hostName: 'box-tsip', dnsName: 'box-tsip.example.internal', sshTarget: 'box-tsip', os: 'linux', online: true, tailscaleSsh: false, ips: [fakeTsIp] }
+      const strictPeer = { hostName: 'box-strict', dnsName: 'box-strict.example.internal', sshTarget: 'box-strict', os: 'linux', online: true, tailscaleSsh: false, ips: [fakeTsIp] }
+      const strictYesPeer = { hostName: 'box-strict-yes', dnsName: 'box-strict-yes.example.internal', sshTarget: 'box-strict-yes', os: 'linux', online: true, tailscaleSsh: false, ips: [fakeTsIp] }
+      assert(
+        canAcceptNewHostKey('box-tsip', tsIpPeer, { hostname: fakeTsIp, strictHostKeyChecking: 'ask' }) === true &&
+          canAcceptNewHostKey('box-lan', lanPeer, { hostname: '192.168.50.10', strictHostKeyChecking: 'ask' }) === false &&
+          canAcceptNewHostKey('box-lan', lanPeer, { hostname: 'public.example.org', strictHostKeyChecking: 'ask' }) === false &&
+          canAcceptNewHostKey('box-strict', strictPeer, { hostname: 'box-strict', strictHostKeyChecking: 'true' }) === false &&
+          canAcceptNewHostKey('box-strict', strictPeer, { hostname: 'box-strict', strictHostKeyChecking: 'yes' }) === false &&
+          canAcceptNewHostKey('box-strict', strictPeer, null) === false,
+        'canAcceptNewHostKey allows target/dnsName/Tailscale IP when not strict, and refuses LAN/public HostName, StrictHostKeyChecking yes/true, and missing ssh -G'
+      )
       assert(
         validateTerminalSshCommand(sshCommand(one, { acceptNewHostKey: true })!, listed) === null &&
+          validateTerminalSshCommand(sshCommand(tsIpPeer, { acceptNewHostKey: true })!, listed) === null &&
+          validateTerminalSshCommand(sshCommand(lanPeer, { acceptNewHostKey: true })!, listed) !== null &&
+          validateTerminalSshCommand(sshCommand(lanPeer, { acceptNewHostKey: false })!, listed) === null &&
+          validateTerminalSshCommand(sshCommand(strictPeer, { acceptNewHostKey: true })!, listed) !== null &&
+          validateTerminalSshCommand(sshCommand(strictPeer, { acceptNewHostKey: false })!, listed) === null &&
+          validateTerminalSshCommand(sshCommand(strictYesPeer, { acceptNewHostKey: true })!, listed) !== null &&
           validateTerminalSshCommand(sshCommand(two, { acceptNewHostKey: true })!, listed) !== null &&
           validateTerminalSshCommand(sshCommand(two, { acceptNewHostKey: false })!, listed) === null &&
           validateTerminalSshCommand(['ssh', 'box-one'], listed) !== null &&
@@ -251,8 +282,8 @@ async function main(): Promise<void> {
           validateTerminalSshCommand(['ssh', '-o', 'StrictHostKeyChecking=no', '--', 'box-one'], listed) !== null &&
           validateTerminalSshCommand(['ssh', '-o', 'ProxyCommand=id', '--', 'box-one'], listed) !== null &&
           validateTerminalSshCommand(['ssh', '-o', 'BatchMode=no', '--', 'box-one'], listed) !== null &&
-          validateTerminalSshCommand(['ssh', '-o', 'BatchMode=yes', '-o', 'PasswordAuthentication=no', '-o', 'KbdInteractiveAuthentication=no', '-o', 'StrictHostKeyChecking=accept-new', '--', '-evil'], new Set(['-evil'])) !== null,
-        'validateTerminalSshCommand requires all safety options, allows accept-new only for listed peers, and rejects trailing args, duplicates, and bad hosts'
+          validateTerminalSshCommand(['ssh', '-o', 'BatchMode=yes', '-o', 'PasswordAuthentication=no', '-o', 'KbdInteractiveAuthentication=no', '-o', 'StrictHostKeyChecking=accept-new', '--', '-evil'], new Map([['-evil', { peer: { dnsName: '-evil', ips: [] }, effective: { hostname: '-evil', strictHostKeyChecking: 'ask' } }]])) !== null,
+        'validateTerminalSshCommand enforces Tailscale-only HostName + non-strict check for accept-new, requires all safety options, and rejects trailing args, duplicates, and bad hosts'
       )
     }
 
@@ -260,6 +291,7 @@ async function main(): Promise<void> {
     {
       const tmpDir = mkdtempSync(join(tmpdir(), 'beacon-ssh-g-'))
       try {
+        const fakeTsIp = [100, 64, 0, 42].join('.')
         const cfg = join(tmpDir, 'ssh_config')
         writeFileSync(
           cfg,
@@ -272,6 +304,18 @@ async function main(): Promise<void> {
             'Host box-beta',
             '  User bob',
             '',
+            'Host box-lan',
+            '  HostName 192.168.50.10',
+            '  User alice',
+            '',
+            'Host box-tsip',
+            `  HostName ${fakeTsIp}`,
+            '  User alice',
+            '',
+            'Host box-strict',
+            '  HostName box-strict.example.internal',
+            '  StrictHostKeyChecking yes',
+            '',
             'Host *.wild.invalid',
             '  User carol',
             '',
@@ -283,44 +327,96 @@ async function main(): Promise<void> {
           'utf8'
         )
         const syntheticPeers = [
-          { hostName: 'alpha-host', dnsName: 'box-alpha.example.internal', os: 'linux', online: true, tailscaleSsh: false },
-          { hostName: 'box-beta', dnsName: 'alt-beta.example.internal', os: 'linux', online: true, tailscaleSsh: false },
-          { hostName: 'box-wild', dnsName: 'box-wild.wild.invalid', os: 'linux', online: true, tailscaleSsh: false },
-          { hostName: 'box-plain', dnsName: 'box-plain.example.internal', os: 'linux', online: true, tailscaleSsh: false },
+          { hostName: 'alpha-host', dnsName: 'box-alpha.example.internal', os: 'linux', online: true, tailscaleSsh: false, ips: [fakeTsIp] },
+          { hostName: 'box-beta', dnsName: 'alt-beta.example.internal', os: 'linux', online: true, tailscaleSsh: false, ips: [fakeTsIp] },
+          { hostName: 'box-lan', dnsName: 'box-lan.example.internal', os: 'linux', online: true, tailscaleSsh: false, ips: [fakeTsIp] },
+          { hostName: 'box-tsip', dnsName: 'box-tsip.example.internal', os: 'linux', online: true, tailscaleSsh: false, ips: [fakeTsIp] },
+          { hostName: 'box-strict', dnsName: 'box-strict.example.internal', os: 'linux', online: true, tailscaleSsh: false, ips: [fakeTsIp] },
+          { hostName: 'box-wild', dnsName: 'box-wild.wild.invalid', os: 'linux', online: true, tailscaleSsh: false, ips: [fakeTsIp] },
+          { hostName: 'box-plain', dnsName: 'box-plain.example.internal', os: 'linux', online: true, tailscaleSsh: false, ips: [fakeTsIp] },
           { hostName: '-bad-host', dnsName: '-bad-dns.example.internal', os: 'linux', online: true, tailscaleSsh: false }
         ]
-        const resolved = await resolvePeersSshTargets(syntheticPeers, process.env, cfg)
-        const [rAlpha, rBeta, rWild, rPlain, rBad] = resolved
+        const { peers: resolved, trust } = await resolvePeersSshTargetsWithTrust(syntheticPeers, process.env, cfg)
+        const [rAlpha, rBeta, rLan, rTsIp, rStrict, rWild, rPlain, rBad] = resolved
         assert(
           rAlpha.sshTarget === 'box-alpha' &&
             rAlpha.sshConfigMatched === true &&
             rAlpha.sshConfigHasIdentityFile === true &&
+            rAlpha.sshAcceptNew === true &&
             sshReadiness(rAlpha, { agentIdentities: 0 }).ok === true,
-          `ssh -G config match (first label of dnsName): target=${rAlpha.sshTarget} matched=${rAlpha.sshConfigMatched} customKey=${rAlpha.sshConfigHasIdentityFile}`
+          `ssh -G config match (first label of dnsName): target=${rAlpha.sshTarget} matched=${rAlpha.sshConfigMatched} acceptNew=${rAlpha.sshAcceptNew}`
         )
         assert(
           rBeta.sshTarget === 'box-beta' &&
             rBeta.sshConfigMatched === true &&
-            rBeta.sshConfigHasIdentityFile === false,
-          `ssh -G config match (fallback to hostName when first label misses): target=${rBeta.sshTarget} matched=${rBeta.sshConfigMatched}`
+            rBeta.sshConfigHasIdentityFile === false &&
+            rBeta.sshAcceptNew === true,
+          `ssh -G config match (fallback to hostName when first label misses): target=${rBeta.sshTarget} matched=${rBeta.sshConfigMatched} acceptNew=${rBeta.sshAcceptNew}`
+        )
+        assert(
+          rLan.sshTarget === 'box-lan' &&
+            rLan.sshConfigMatched === true &&
+            rLan.sshAcceptNew === false &&
+            sshCommand(rLan, { acceptNewHostKey: rLan.sshAcceptNew })?.includes('StrictHostKeyChecking=yes') === true &&
+            validateTerminalSshCommand(sshCommand(rLan, { acceptNewHostKey: true })!, trust) !== null &&
+            validateTerminalSshCommand(sshCommand(rLan, { acceptNewHostKey: false })!, trust) === null,
+          'ssh -G with LAN HostName disables accept-new and main-process validator refuses accept-new while allowing StrictHostKeyChecking=yes'
+        )
+        assert(
+          rTsIp.sshTarget === 'box-tsip' &&
+            rTsIp.sshConfigMatched === true &&
+            rTsIp.sshAcceptNew === true &&
+            sshCommand(rTsIp, { acceptNewHostKey: rTsIp.sshAcceptNew })?.includes('StrictHostKeyChecking=accept-new') === true &&
+            validateTerminalSshCommand(sshCommand(rTsIp, { acceptNewHostKey: true })!, trust) === null,
+          'ssh -G with Tailscale IP HostName matching peer.ips enables accept-new and passes main-process validator'
+        )
+        assert(
+          rStrict.sshTarget === 'box-strict' &&
+            rStrict.sshConfigMatched === true &&
+            rStrict.sshAcceptNew === false &&
+            sshCommand(rStrict, { acceptNewHostKey: rStrict.sshAcceptNew })?.includes('StrictHostKeyChecking=yes') === true &&
+            validateTerminalSshCommand(sshCommand(rStrict, { acceptNewHostKey: true })!, trust) !== null &&
+            validateTerminalSshCommand(sshCommand(rStrict, { acceptNewHostKey: false })!, trust) === null,
+          'ssh -G with StrictHostKeyChecking yes disables accept-new and main-process validator refuses accept-new'
         )
         assert(
           rWild.sshTarget === 'box-wild.wild.invalid' &&
             rWild.sshConfigMatched === true &&
-            rWild.sshConfigHasIdentityFile === false,
+            rWild.sshConfigHasIdentityFile === false &&
+            rWild.sshAcceptNew === true,
           `ssh -G full-dnsName config match (*.wild.invalid): target=${rWild.sshTarget} matched=${rWild.sshConfigMatched}`
         )
         assert(
           rPlain.sshTarget === 'box-plain.example.internal' &&
             rPlain.sshConfigMatched === false &&
-            rPlain.sshConfigHasIdentityFile === false,
+            rPlain.sshConfigHasIdentityFile === false &&
+            rPlain.sshAcceptNew === true,
           `ssh -G no match (Host * User does not false-match; falls back to full dnsName): target=${rPlain.sshTarget} matched=${rPlain.sshConfigMatched}`
         )
         assert(
           rBad.sshTarget === undefined &&
             rBad.sshConfigMatched === false &&
+            rBad.sshAcceptNew === false &&
             sshCommand(rBad, { acceptNewHostKey: true }) === null,
           'ssh -G refuses peer whose dnsName and hostName start with "-"'
+        )
+
+        // Global `Host *` with `StrictHostKeyChecking yes` must ALSO disable accept-new for unmatched peers
+        const strictGlobalCfg = join(tmpDir, 'ssh_config_strict_global')
+        writeFileSync(strictGlobalCfg, 'Host *\n  StrictHostKeyChecking yes\n', 'utf8')
+        const strictGlobalRes = await resolvePeersSshTargetsWithTrust(
+          [{ hostName: 'box-plain', dnsName: 'box-plain.example.internal', os: 'linux', online: true, tailscaleSsh: false, ips: [fakeTsIp] }],
+          process.env,
+          strictGlobalCfg
+        )
+        const rGlobalStrict = strictGlobalRes.peers[0]
+        assert(
+          rGlobalStrict.sshTarget === 'box-plain.example.internal' &&
+            rGlobalStrict.sshConfigMatched === false &&
+            rGlobalStrict.sshAcceptNew === false &&
+            validateTerminalSshCommand(sshCommand(rGlobalStrict, { acceptNewHostKey: true })!, strictGlobalRes.trust) !== null &&
+            validateTerminalSshCommand(sshCommand(rGlobalStrict, { acceptNewHostKey: false })!, strictGlobalRes.trust) === null,
+          'global Host * StrictHostKeyChecking yes disables accept-new even for unmatched peers'
         )
       } finally {
         rmSync(tmpDir, { recursive: true, force: true })
@@ -597,8 +693,8 @@ async function main(): Promise<void> {
   assert(guardsAllHandlers(ptyIpc), 'every terminal IPC handler checks the sender is a Beacon window main frame')
   assert(
     /validateTerminalSshCommand\(command, listedTailnetTargets\)/.test(code(ptyIpc)) &&
-      /listedTailnetTargets = nextTargets/.test(code(ptyIpc)),
-    'terminal-ipc.ts validates ssh commands against peers listed by tailscale status before spawning'
+      /listedTailnetTargets = status\.available \? trust : new Map\(\)/.test(code(ptyIpc)),
+    'terminal-ipc.ts validates ssh commands against tailscale status + ssh -G trust records before spawning'
   )
   // The guard's body moved to shell-windows.ts (2026-09-24) when it gained the shell-page check; the
   // pin follows it. shell-window-smoke tests the decision itself in both directions.

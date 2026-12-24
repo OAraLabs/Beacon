@@ -16,6 +16,7 @@ export interface TerminalPeerMeta {
   hostName: string
   target: string
   sshConfigMatched: boolean
+  acceptNew?: boolean
   user?: string
 }
 
