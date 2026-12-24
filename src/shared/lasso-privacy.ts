@@ -39,23 +39,43 @@ const VAULT_APP_EXACT = new Set([
 const VAULT_APP_RE =
   /(?:1password|agilebits|bitwarden|vaultwarden|lastpass|dashlane|nordpass|keepass(?:xc)?|keepersecurity|keeper\s+password|enpass|roboform|strongbox|proton(?:\s+|\.)?pass|keychain\s+access|com\.apple\.passwords|passwords\s+and\s+keys|icloud\s+passwords|seahorse|kwalletmanager|gnome-keyring)/i
 
-// Anchored vault-page titles only (matching Prometheus privacy.py) so web search results or
-// articles mentioning "password manager" or "1Password" are NOT false-blocked.
-const BROWSER_SUFFIX =
-  '(?:google\\s+chrome|chromium|brave|microsoft\\s+edge|edge|safari|mozilla\\s+firefox|firefox|vivaldi|opera|arc)'
-const VAULT_TITLE_RE = new RegExp(
-  `^(?:` +
-    `(?:google\\s+)?password\\s+manager(?:\\s*[-—–|]\\s*${BROWSER_SUFFIX})?$|` +
-    `(?:logins\\s*(?:&|and)\\s*passwords|passwords)\\s*[-—–|]\\s*(?:mozilla\\s+)?firefox$|` +
-    `icloud\\s+passwords(?:\\s*[-—–|]\\s*${BROWSER_SUFFIX})?$|` +
-    `(?:bitwarden(?:\\s+web)?\\s+vault|vaultwarden(?:\\s+web)?|(?:my\\s+)?vault\\s*[-—–|]\\s*bitwarden)(?:\\s*[-—–|].*)?$|` +
-    `(?:all\\s+items|favorites|vaults?|my\\s+vault)\\s*[-—–|]\\s*1password(?:\\s*[-—–|].*)?$|` +
-    `1password(?:\\s+(?:web|vault))?(?:\\s*[-—–|]\\s*${BROWSER_SUFFIX})?$|` +
-    `proton(?:\\s+|\\.)?pass(?:\\s*[-—–|]\\s*(?:${BROWSER_SUFFIX}|vault))?$|` +
-    `(?:dashlane(?:\\s+web)?\\s+vault|(?:my\\s+)?vault\\s*[-—–|]\\s*lastpass|lastpass\\s+vault|nordpass\\s+vault|keeper\\s+(?:web\\s+)?vault)(?:\\s*[-—–|].*)?$` +
-    `)`,
-  'i'
-)
+// A window title is read as segments ("Vaults | Bitwarden Web Vault - Google Chrome"), as in Prometheus
+// privacy.py. Vault pages put the vault's name last (or first), so whole segments are compared, never words
+// inside one: "Best password manager - Google Search" and "How to use Bitwarden Web Vault - YouTube" are fine.
+const TITLE_SPLIT_RE = /\s+[-—–|]\s+|\s*\|\s*/
+const BROWSER_NAMES = new Set([
+  'google chrome', 'chrome', 'chromium', 'brave', 'microsoft edge', 'edge', 'safari', 'mozilla firefox',
+  'firefox', 'vivaldi', 'opera', 'arc'
+])
+/** A segment that is a vault by itself, as the page's first or last segment. */
+const VAULT_NAME_RE =
+  /^(?:(?:my\s+)?(?:bitwarden|vaultwarden|dashlane|lastpass|nordpass|keeper|roboform|1password)(?:\s+web)?\s+vault|vaultwarden(?:\s+web)?|zoho\s+vault|icloud\s+passwords|logins\s*(?:&|and)\s*passwords)$/
+/** A segment that is a vault only as the page's last segment ("Personal | 1Password"). */
+const VAULT_LAST_RE =
+  /^(?:(?:(?:google|microsoft)\s+)?password\s+manager|1password(?:\s+web)?|proton(?:\s+|\.)?pass(?:\s+web)?)$/
+/** Vendors whose name also ends ordinary pages: a vault only next to a segment naming a vault page. */
+const VAULT_VENDOR_RE = /^(?:bitwarden|lastpass|dashlane|nordpass|keeper|roboform)$/
+const VAULT_PAGE_RE = /^(?:(?:my\s+)?vaults?|all\s+items|favou?rites|passwords|logins)$/
+
+/** True when a folded window title is a password vault page's own title. */
+function isVaultTitle(foldedTitle: string): boolean {
+  let segments = foldedTitle.split(TITLE_SPLIT_RE).map((s) => s.trim()).filter((s) => s.length > 0)
+  let browser = ''
+  for (let i = segments.length - 1; i > 0; i--) {
+    if (BROWSER_NAMES.has(segments[i])) {
+      // What follows the browser's name is its own (a profile name).
+      browser = segments[i]
+      segments = segments.slice(0, i)
+      break
+    }
+  }
+  if (segments.length === 0) return false
+  const first = segments[0]
+  const last = segments[segments.length - 1]
+  if (VAULT_NAME_RE.test(first) || VAULT_NAME_RE.test(last) || VAULT_LAST_RE.test(last)) return true
+  if (browser.includes('firefox') && segments.length === 1 && first === 'passwords') return true
+  return VAULT_VENDOR_RE.test(last) && segments.slice(0, -1).some((s) => VAULT_PAGE_RE.test(s))
+}
 
 const VAULT_URL_RE =
   /(?:(?:chrome|edge|brave|vivaldi|opera):\/\/(?:password-manager|settings\/passwords|wallet\/passwords)|about:logins\b|(?:vault\.bitwarden\.(?:com|eu)|passwords\.google\.com|pass\.proton\.me|app\.dashlane\.com|icloud\.com\/passwords|(?:my|app|team)\.[a-z0-9-]+\.1password\.(?:com|eu|ca)|my\.1password\.(?:com|eu|ca)))/i
@@ -108,7 +128,7 @@ export function isVaultWindowTarget(win: Pick<LassoWindowTarget, 'app' | 'title'
     return true
   }
   const title = fold(win.title)
-  if (title && (VAULT_TITLE_RE.test(title) || VAULT_URL_RE.test(title))) {
+  if (title && (isVaultTitle(title) || VAULT_URL_RE.test(title))) {
     return true
   }
   return false

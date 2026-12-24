@@ -536,6 +536,24 @@ check(
     !isVaultWindowTarget({ app: 'Safari', title: 'How 1Password works - TechBlog' }),
   'narrow vault title rule does not false-block search results or articles mentioning password managers'
 )
+const vaultPageTitles = [
+  'Vaults | Bitwarden Web Vault', 'Vaults | Bitwarden Web vault - Google Chrome - Work', 'Vaults | Vaultwarden Web',
+  'Personal | 1Password', 'My LastPass Vault', 'Vault — LastPass', 'Passwords - Google Password Manager',
+  'All items - Proton Pass', 'Passwords — Mozilla Firefox'
+]
+const ordinaryTitles = [
+  'The best password manager in 2026', 'Password manager - Wikipedia', '1Password - Wikipedia',
+  'How to use Bitwarden Web Vault - YouTube', 'Bitwarden review - Wirecutter', 'Passwords - Wikipedia - Google Chrome',
+  'Google Chrome', '- | -'
+]
+check(
+  vaultPageTitles.every((title) => isVaultWindowTarget({ app: 'Google Chrome', title })),
+  'vault pages are recognised when the vault name is the last part of the title'
+)
+check(
+  ordinaryTitles.every((title) => !isVaultWindowTarget({ app: 'Google Chrome', title })),
+  'words inside one part of a title never make it a vault'
+)
 const translucentOverVault = [
   { id: 10, app: 'OverlayHelper', title: 'HUD', rect: { x: 0, y: 0, width: 600, height: 600 }, alpha: 0.5, layer: 0 },
   { id: 11, app: '1Password', title: 'Quick Access', rect: { x: 100, y: 100, width: 300, height: 200 }, alpha: 1, layer: 8 }
