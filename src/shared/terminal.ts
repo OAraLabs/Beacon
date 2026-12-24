@@ -10,6 +10,16 @@
 //
 // Beacon stores ZERO secrets for this feature. No passwords, no keys.
 
+/** Non-sensitive peer metadata attached to a tailnet ssh tab (for retry and "Connect as"). */
+export interface TerminalPeerMeta {
+  dnsName: string
+  hostName: string
+  target: string
+  sshConfigMatched: boolean
+  acceptNew?: boolean
+  user?: string
+}
+
 export interface TerminalOpenRequest {
   cols: number
   rows: number
@@ -17,6 +27,8 @@ export interface TerminalOpenRequest {
   command?: string[]
   /** Tab label; defaults to the shell's basename (or the command's). */
   title?: string
+  /** Optional tailnet peer identity for an ssh tab. */
+  peer?: TerminalPeerMeta
 }
 
 export interface TerminalExit {
@@ -38,6 +50,8 @@ export interface TerminalSession {
   exit: TerminalExit | null // non-null once the process has ended; the pane shows why
   /** The argv this session was opened with (so an exited tab can be started again as-is). */
   command: string[]
+  /** Optional tailnet peer metadata when opened from a tailnet peer button. */
+  peer?: TerminalPeerMeta
 }
 
 /** Why a session could not be opened — returned, never thrown across IPC, so the pane shows it. */
