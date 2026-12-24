@@ -4,6 +4,45 @@ Beacon's releases, newest first. Installers for each published version are on th
 [Releases](https://github.com/OAraLabs/beacon/releases) page, which is also the update feed: Beacon 0.3.0 and
 later update themselves.
 
+## 0.6.9 (2026-12-24)
+
+Beacon 0.6.9 adds the Pillars settings page, makes Terminal's tailnet SSH buttons work with your SSH config and
+remembered usernames, keeps "Skip" on missed bot routines, and blocks Screen Lasso from sending password managers
+or your private apps to a model.
+
+> **Prometheus version note:** the **Pillars** page (`#175`) needs **Prometheus 0.10.7**. Beacon hides it until the
+> connected Prometheus advertises the `pillars` capability, so with earlier versions it stays hidden.
+
+### Settings
+- **Pillars page (`#175`,** needs Prometheus 0.10.7). Owners in Full mode get a **Pillars** tab under **Settings →
+  Agent** showing each local pillar's status, version and model, an **Off / Watch only / Help** switch, a **Can
+  read your messages** toggle (with confirmation before turning it on), and a plain-language 7-day summary.
+  Changes apply from the next message with no restart.
+
+### Terminal
+- **Tailnet SSH buttons that match your SSH config (`#177`).** Clicking a machine in the Terminal pane's tailnet
+  row now checks `ssh -G` for the short name first (first label of the MagicDNS name, then the host name) before
+  falling back to the full name, so your `~/.ssh/config` user and key settings apply.
+- **"Connect as" per machine (`#177`).** When a machine has no `~/.ssh/config` entry, you can set a **Connect as**
+  username remembered on this computer (usernames only, never passwords), and Beacon offers it right in the exit
+  bar after **Permission denied**.
+- **Safer first connections and clearer errors (`#177`).** First-time connections to listed tailnet machines accept
+  the new host key automatically only when SSH actually connects to that peer's tailnet address and you have not
+  set `StrictHostKeyChecking yes`; changed host keys are still refused, passwords are never prompted for, and
+  failed SSH connections show one plain line on what went wrong and what to do.
+
+### Screen Lasso & Computer
+- **Password managers and private apps stay off-limits (`#178`).** Screen Lasso refuses to capture or send a
+  password manager window (including browser password vaults) or any app/site you add to your **Never send to AI**
+  list to a model, while ignoring menu-bar status icons so an icon in your menu bar does not block captures.
+- **Window Watch frame support (`#178`).** Beacon understands the new Window Watch gateway frames; **Window Watch
+  has no screen yet** in the app.
+
+### Bots
+- **Missed routines keep "Skip" (`#176`).** When the connected Prometheus advertises wake catch-up, Beacon now
+  sends `missed_policy` and `missed_window_hours` for every routine — including **Skip** — so switching a routine
+  to Skip sticks, and new routines start on **Run once on wake (default)** to match Prometheus 0.10.7.
+
 ## 0.6.8 (2026-12-22)
 
 Beacon 0.6.8 adds custom skins: Apple/iOS, minimal and terminal looks out of the box, and skins that Prometheus
