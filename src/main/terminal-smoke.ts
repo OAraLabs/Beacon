@@ -401,6 +401,28 @@ async function main(): Promise<void> {
           'ssh -G refuses peer whose dnsName and hostName start with "-"'
         )
 
+        // Two peers with one name (a re-installed machine, its old entry still listed) pick the same target.
+        // The stale one takes one more probe, so it finishes last; the live one's button must still work.
+        const staleTsIp = [100, 64, 0, 43].join('.')
+        const twins = await resolvePeersSshTargetsWithTrust(
+          [
+            { hostName: 'box-tsip', dnsName: 'box-tsip.example.internal', os: 'linux', online: true, tailscaleSsh: false, ips: [fakeTsIp] },
+            { hostName: 'box-tsip', dnsName: 'box-stale.example.internal', os: 'linux', online: false, tailscaleSsh: false, ips: [staleTsIp] }
+          ],
+          process.env,
+          cfg
+        )
+        const [rLive, rStale] = twins.peers
+        assert(
+          rLive.sshTarget === 'box-tsip' &&
+            rStale.sshTarget === 'box-tsip' &&
+            rLive.sshAcceptNew === true &&
+            rStale.sshAcceptNew === false &&
+            validateTerminalSshCommand(sshCommand(rLive, { acceptNewHostKey: true })!, twins.trust) === null &&
+            validateTerminalSshCommand(sshCommand(rStale, { acceptNewHostKey: false })!, twins.trust) === null,
+          'two peers sharing a name: the stale one does not block accept-new for the live one'
+        )
+
         // Global `Host *` with `StrictHostKeyChecking yes` must ALSO disable accept-new for unmatched peers
         const strictGlobalCfg = join(tmpDir, 'ssh_config_strict_global')
         writeFileSync(strictGlobalCfg, 'Host *\n  StrictHostKeyChecking yes\n', 'utf8')

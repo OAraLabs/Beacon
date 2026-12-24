@@ -103,7 +103,10 @@ export async function resolvePeersSshTargetsWithTrust(
       }
 
       const acceptNew = chosenTarget ? canAcceptNewHostKey(chosenTarget, peer, chosenEff) : false
-      if (chosenTarget) {
+      // Two peers can share a name (a re-installed machine, its old entry still listed), so both can pick
+      // the same target. Keep the record that allows accept-new: the check below is about where ssh really
+      // goes, and a stale peer finishing last must not block the live one's button.
+      if (chosenTarget && (acceptNew || !trust.has(chosenTarget))) {
         trust.set(chosenTarget, {
           peer: { dnsName: peer.dnsName, ips: peer.ips },
           effective: chosenEff
