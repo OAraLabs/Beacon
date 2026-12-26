@@ -14,8 +14,11 @@ import {
 import { catalogAuthBadges, MODELS_CATALOG_PATH } from '@shared/model-auth'
 import { buildPlanPayload, currentPlanId, isCustomConflict, planChipText, planPinned, plansSupported, planWarnings, servicePlans, workspaceRegions } from '@shared/provider-plans'
 import { MainModelSection } from './MainModelSection'
+import { HomeMachinesSection } from './HomeMachinesPanel'
 import { ServiceBadge } from './ServiceBadge'
 import { backendReading, defaultRowLabel, isCloudPrimary } from '@shared/backend-health'
+import { useBackendSettingsCapability } from '../backend-settings-capability-store'
+import type { HomeMachineRow } from '@shared/home-machines'
 import { useBackendRecheck } from '../backend-recheck'
 import { useDeviceRole } from './OwnerOnlyNote'
 import {
@@ -1062,8 +1065,14 @@ export function ModelKeysTab({ data }: { data: unknown }) {
   const [onlyProblems, setOnlyProblems] = useState(false)
   // A stale or never-taken reading is checked again (an owner's route; rate-limited per server in backend-recheck).
   const role = useDeviceRole()
+  const backendSettingsSupported = useBackendSettingsCapability()
+  const showHomeMachines = backendSettingsSupported && role === 'owner'
+  const [homeMachines, setHomeMachines] = useState<HomeMachineRow[] | null>(null)
+  useEffect(() => {
+    if (!showHomeMachines) setHomeMachines(null)
+  }, [showHomeMachines])
   const registry = status?.backends && typeof status.backends === 'object' ? Object.entries(status.backends).map(([k, bk]) => ({ name: bk.name ?? k, health: bk })) : []
-  useBackendRecheck(registry, role === 'owner', loadStatus)
+  useBackendRecheck(registry, role === 'owner' && !showHomeMachines, loadStatus)
 
   const services = coerceKeyServices(catalog)
   if (services.length === 0) {
@@ -1079,7 +1088,28 @@ export function ModelKeysTab({ data }: { data: unknown }) {
   }
 
   // R12: the anomaly count, stated once at the top.
-  const backendList = status?.backends && typeof status.backends === 'object' ? Object.entries(status.backends).map(([k, bk]) => ({ ...bk, name: bk.name ?? k })) : []
+  const backendList: BackendStatusDTO[] =
+    showHomeMachines && homeMachines !== null
+      ? homeMachines.map((m) => ({
+          name: m.name,
+          provider: m.provider,
+          base_url: m.baseUrl ?? undefined,
+          ok: m.ok,
+          probed: m.probed,
+          stale: m.stale,
+          model: m.model,
+          model_path: m.modelPath,
+          n_ctx: m.nCtx,
+          latency_ms: m.latencyMs,
+          probed_at: m.probedAt,
+          error: m.error,
+          changed_at: m.changedAt,
+          loaded_models: m.loadedModels,
+          available_models: m.availableModels
+        }))
+      : status?.backends && typeof status.backends === 'object'
+        ? Object.entries(status.backends).map(([k, bk]) => ({ ...bk, name: bk.name ?? k }))
+        : []
   const down = backendList.filter((bk) => backendReading(undefined, bk).state === 'down').length
   const unprobed = backendList.filter((bk) => backendReading(undefined, bk).state === 'checking').length
   const withoutKey = services.filter((svc) => serviceKeyState(svc) === 'unset' && !authBadges[svc.id]).length
@@ -1102,12 +1132,22 @@ export function ModelKeysTab({ data }: { data: unknown }) {
           Show only problems
         </label>
       </div>
-      {/* Explanatory prose ABOVE the thing it explains. */}
-      <div style={{ ...muted, fontFamily: 'var(--font-body)', marginBottom: 8 }}>
-        Your own hardware, from the daemon&apos;s backend registry. Switch a chat with /&lt;name&gt; or the composer&apos;s
-        model picker; the daemon probes the box first.
-      </div>
-      {status ? <BackendTable status={status} onlyProblems={onlyProblems} onLoad={loadStatus} /> : <div style={muted}>Loading the registry…</div>}
+      {showHomeMachines ? (
+        <HomeMachinesSection
+          onlyProblems={onlyProblems}
+          onMachinesLoaded={setHomeMachines}
+          onChanged={loadStatus}
+        />
+      ) : (
+        <>
+          {/* Explanatory prose ABOVE the thing it explains. */}
+          <div style={{ ...muted, fontFamily: 'var(--font-body)', marginBottom: 8 }}>
+            Your own hardware, from the daemon&apos;s backend registry. Switch a chat with /&lt;name&gt; or the composer&apos;s
+            model picker; the daemon probes the box first.
+          </div>
+          {status ? <BackendTable status={status} onlyProblems={onlyProblems} onLoad={loadStatus} /> : <div style={muted}>Loading the registry…</div>}
+        </>
+      )}
       <div style={{ ...muted, fontFamily: 'var(--font-body)', margin: '18px 0 6px' }}>
         Cloud providers are optional extras behind /commands and tools. Keys are saved to your Prometheus
         machine&apos;s protected env file and light up the matching /commands and tools instantly.

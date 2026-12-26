@@ -2,6 +2,7 @@ import { NOT_RESOLVED_CODE, NO_LONGER_ACTIVE, endingOf, readNotResolved } from '
 import { isBotRunPath, isBotsApiPath, isBotsConfirmablePath } from '@shared/bots'
 import { MCP_SERVERS_PATH } from '@shared/connectors'
 import { isSlowSpeechPath } from '@shared/speech-route'
+import { isSlowBackendPath } from '@shared/home-machines'
 import { originOf, sameOrigin } from '@shared/key-origin'
 import { pinnedFromWire } from '@shared/session-pins'
 import { isTrustedFromWire } from '@shared/provenance'
@@ -522,7 +523,7 @@ export class RestClient {
       // up to 30 seconds. Giving up at 8 would report a failure for a server that was then added.
       // A voice settings or engine change asks the voice box what it offers and pushes the change to it (an engine test too).
       // Running a bot executes a full guarded agent turn (attended cap defaults to 600s).
-      signal: AbortSignal.timeout(path.startsWith(MCP_SERVERS_PATH) ? 40_000 : isSlowSpeechPath(path) ? 30_000 : isBotRunPath(path) ? 630_000 : 8_000)
+      signal: AbortSignal.timeout(path.startsWith(MCP_SERVERS_PATH) ? 40_000 : isSlowSpeechPath(path) ? 30_000 : isSlowBackendPath(path) ? 30_000 : isBotRunPath(path) ? 630_000 : 8_000)
     })
     if (!res.ok) {
       // Preserve full JSON bodies on /api/bots 409 confirm challenges (confirm_token + reasons)

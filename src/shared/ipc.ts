@@ -152,6 +152,11 @@ export const IPC = {
   VOICE_STREAM_EVENT: 'voice:stream-event', // main -> renderer: one VoiceStreamEvent (transcript | segment | done | fallback) as it arrives
   VOICE_PREVIEW: 'voice:preview', // renderer -> main: the Voice panel's preview — one sentence through POST /api/speech/speak, the joined WAV back as base64 (speech route only)
   SPEECH_BACKENDS_PUT: 'speech:backends-put', // renderer -> main: save one half's speech engines (the whole list, in order) — a key's one path to the daemon; answers the engines (key_set only), or the refusal with every key scrubbed out
+  HOME_MACHINES_LIST: 'home-machines:list', // renderer -> main: GET /api/backends (rows + editable, engine, key_set, is_fallback, chats)
+  HOME_MACHINES_CHECK: 'home-machines:check', // renderer -> main: POST /api/backends/check (key goes to main only, scrubbed from every answer/error)
+  HOME_MACHINES_PUT: 'home-machines:put', // renderer -> main: PUT /api/backends/{name} (key goes to main only, scrubbed from every answer/error)
+  HOME_MACHINES_DELETE: 'home-machines:delete', // renderer -> main: DELETE /api/backends/{name} -> {chats_moved} or 409 in_use
+  HOME_MACHINES_TEST: 'home-machines:test', // renderer -> main: POST /api/backends/{name}/test -> {answers, tools, ms}
   VOICE_ROUTE_GET: 'voice:route-get', // renderer -> main: which path voice takes ('prometheus' | 'bridge') — the retirement flag, read from the settings KV
   VAD_START: 'vad:start', // renderer -> main: open the VAD WebSocket (ws://<oara-host>:8011/vad/stream?token=…) — main holds the token
   VAD_STOP: 'vad:stop', // renderer -> main: close it
@@ -367,6 +372,9 @@ export interface ConnectionStatus {
   /** Whether this Prometheus advertised `pillars` in its latest `subscribed` reply (@shared/pillars).
    *  Absent until `subscribed` arrives (treated as false); cleared on disconnect or daemon switch. */
   pillars?: boolean
+  /** Whether this Prometheus advertised `backend_settings` in its latest `subscribed` reply (@shared/home-machines).
+   *  Absent until `subscribed` arrives (treated as false); cleared on disconnect or daemon switch. */
+  backendSettings?: boolean
   /** Owner of this Prometheus, or an approved device that may only chat (src/shared/device-role.ts), from GET /api/devices after each
    *  connect, and remembered for this address and key from the last answer. Absent until known; Beacon then shows everything. */
   role?: import('./device-role').DeviceRole
@@ -1111,6 +1119,15 @@ export interface BeaconBridge {
       | { ok: true; backends: import('@shared/speech-route').SpeechBackendsView | null }
       | { ok: false; error: string; code: string | null; status: number | null }
     >
+  }
+  /** Home machines (Config → Models → "Your own hardware", gated on `backend_settings`). Keys travel
+   *  through main only and are scrubbed from every answer and refusal. */
+  homeMachines: {
+    list(): Promise<import('@shared/home-machines').HomeMachinesListResult>
+    check(req: import('@shared/home-machines').MachineCheckRequest): Promise<import('@shared/home-machines').MachineCheckResult>
+    save(req: import('@shared/home-machines').MachineSaveRequest): Promise<import('@shared/home-machines').MachineSaveResult>
+    remove(name: string): Promise<import('@shared/home-machines').MachineDeleteResult>
+    test(name: string): Promise<import('@shared/home-machines').MachineTestResult>
   }
   /** Hands-free mode (item 8): main owns the VAD WebSocket (token in the URL); the renderer streams
    * 16 kHz float32 chunks and receives speech_start / speech_end{audio} events. */

@@ -1,6 +1,8 @@
 import type { ApprovalSurface } from '@shared/approval-critical'
 import { scrubWriteError } from '@shared/connectors'
 import { carriesKey } from '@shared/speech-route'
+import { carriesBackendKey } from '@shared/home-machines'
+import { homeMachinesCheck, homeMachinesDelete, homeMachinesList, homeMachinesPut, homeMachinesTest } from './home-machines'
 import { exportFilename, renderExport, type ExportFormat } from '@shared/session-export'
 import {
   ARTIFACT_PREVIEW_MAX_BYTES,
@@ -394,6 +396,7 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       // A speech engine's key goes only through its own channel (IPC SPEECH_BACKENDS_PUT), which scrubs it from every
       // answer. Refused here before anything is sent, whatever the path (@shared/speech-route).
       if (carriesKey(req.path, req.body)) throw new Error('a speech engine’s key is saved through the Voice panel, not this channel')
+      if (carriesBackendKey(req.path, req.body)) throw new Error('a home machine’s key is saved through the Models panel, not this channel')
       try {
         return (await deps.getConnection()?.writeDaemon(req.path, req.body, req.method)) ?? null
       } catch (err) {
@@ -406,6 +409,11 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   )
 
   handleFromShell(IPC.SETTINGS_GET, async (_e, key: string) => deps.repo.getSetting(key))
+  handleFromShell(IPC.HOME_MACHINES_LIST, async () => homeMachinesList(deps))
+  handleFromShell(IPC.HOME_MACHINES_CHECK, async (_e, args: unknown) => homeMachinesCheck(deps, args))
+  handleFromShell(IPC.HOME_MACHINES_PUT, async (_e, args: unknown) => homeMachinesPut(deps, args))
+  handleFromShell(IPC.HOME_MACHINES_DELETE, async (_e, name: unknown) => homeMachinesDelete(deps, name))
+  handleFromShell(IPC.HOME_MACHINES_TEST, async (_e, name: unknown) => homeMachinesTest(deps, name))
   // Batched read (@shared/settings-batch). A malformed batch THROWS rather than answering {}: an empty
   // answer looks exactly like "no settings", and the refresh would quietly drop every watermark,
   // title and pin. The cap bounds the query; 5000 covers three keys for 1600 sessions.

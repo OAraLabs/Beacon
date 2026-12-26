@@ -155,6 +155,13 @@ const api: BeaconBridge = {
     route: () => ipcRenderer.invoke(IPC.VOICE_ROUTE_GET),
     putBackends: (args) => ipcRenderer.invoke(IPC.SPEECH_BACKENDS_PUT, args)
   },
+  homeMachines: {
+    list: () => ipcRenderer.invoke(IPC.HOME_MACHINES_LIST),
+    check: (req) => ipcRenderer.invoke(IPC.HOME_MACHINES_CHECK, req),
+    save: (req) => ipcRenderer.invoke(IPC.HOME_MACHINES_PUT, req),
+    remove: (name) => ipcRenderer.invoke(IPC.HOME_MACHINES_DELETE, name),
+    test: (name) => ipcRenderer.invoke(IPC.HOME_MACHINES_TEST, name)
+  },
   vad: {
     start: () => ipcRenderer.invoke(IPC.VAD_START),
     stop: () => ipcRenderer.invoke(IPC.VAD_STOP),

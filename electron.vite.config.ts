@@ -223,6 +223,7 @@ export default defineConfig({
           'gym-smoke': resolve('src/main/gym-smoke.ts'),
           'bots-smoke': resolve('src/main/bots-smoke.ts'),
           'pillars-smoke': resolve('src/main/pillars-smoke.ts'),
+          'home-machines-smoke': resolve('src/main/home-machines-smoke.ts'),
           'gym-control-smoke': resolve('src/main/gym-control-smoke.ts'),
           'openrouter-signin-smoke': resolve('src/main/openrouter-signin-smoke.ts'),
           'model-setup-smoke': resolve('src/main/model-setup-smoke.ts'),
