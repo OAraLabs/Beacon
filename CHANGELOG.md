@@ -7,11 +7,13 @@ later update themselves.
 ## 0.6.9 (2026-12-24)
 
 Beacon 0.6.9 adds the Pillars settings page, makes Terminal's tailnet SSH buttons work with your SSH config and
-remembered usernames, keeps "Skip" on missed bot routines, and blocks Screen Lasso from sending password managers
-or your private apps to a model.
+remembered usernames, keeps "Skip" on missed bot routines, and, on macOS, stops Screen Lasso from sending password
+managers or your private apps to a model.
 
 > **Prometheus version note:** the **Pillars** page (`#175`) needs **Prometheus 0.10.7**. Beacon hides it until the
-> connected Prometheus advertises the `pillars` capability, so with earlier versions it stays hidden.
+> connected Prometheus advertises the `pillars` capability, so with earlier versions it stays hidden. 0.10.7 also
+> turns on the bot controls added in Beacon 0.6.7 (`#169`): wake catch-up, folder triggers, the workspace file
+> browser and run summaries.
 
 ### Settings
 - **Pillars page (`#175`,** needs Prometheus 0.10.7). Owners in Full mode get a **Pillars** tab under **Settings →
@@ -32,9 +34,12 @@ or your private apps to a model.
   failed SSH connections show one plain line on what went wrong and what to do.
 
 ### Screen Lasso & Computer
-- **Password managers and private apps stay off-limits (`#178`).** Screen Lasso refuses to capture or send a
-  password manager window (including browser password vaults) or any app/site you add to your **Never send to AI**
-  list to a model, while ignoring menu-bar status icons so an icon in your menu bar does not block captures.
+- **On macOS, Screen Lasso keeps password managers and private apps from your models (`#178`).** It refuses to send
+  or record a selection that shows a password manager (including a browser vault page it recognises by its title) or
+  an app or window title on your new **Never send to AI** list. **Copy** and **Save PNG** still work, because they
+  stay on your computer. An icon in the menu bar, or a window fully covered by another, does not block a capture.
+  A recording is checked when it starts, not while it runs. On Linux this check does not exist yet: Screen Lasso
+  there still sends screenshots only to local models unless you allow hosted ones.
 - **Window Watch frame support (`#178`).** Beacon understands the new Window Watch gateway frames; **Window Watch
   has no screen yet** in the app.
 
