@@ -10,6 +10,7 @@ import {
   MAIN_MODEL_COPY,
   MODEL_CHECK_ROUTE,
   MODEL_ROUTE,
+  putBackendBody,
   putBody,
   readCheck,
   readModel,
@@ -20,6 +21,7 @@ import {
   type MainModelSave,
   type Refused
 } from '@shared/main-model'
+import { MACHINE_NAME_RE } from '@shared/home-machines'
 import type { HttpResult, RequestFn } from './pairing/http'
 import type { OpenRouterSignIn } from './openrouter'
 
@@ -121,9 +123,25 @@ export class MainModelSetting {
     }
     const r = await this.ask('PUT', l, MODEL_ROUTE, putBody(provider, version, key))
     if (typeof r === 'string') return refused(MAIN_MODEL_COPY.refused.other, UNREAD[r])
-    const out = readSave(r.status, r.json, provider)
+    const out = readSave(r.status, r.json, provider, 'provider')
     if (out.kind === 'refused') return out
     this.held = null
-    return { kind: 'saved', notes: out.notes, read: await this.read() }
+    return { kind: 'saved', notes: out.notes, savedAsBackend: out.savedAsBackend, read: await this.read() }
+  }
+
+  /** Save a saved home machine as the main model: PUT /api/model {"backend": name}, then read back with GET. */
+  async saveBackend(name: string): Promise<MainModelSave> {
+    const trimmed = name.trim()
+    if (!MACHINE_NAME_RE.test(trimmed) || trimmed === 'local') {
+      return refused(MAIN_MODEL_COPY.refused.unknown_backend, 'invalid backend name')
+    }
+    const l = this.link()
+    if (!l) return refused(MAIN_MODEL_COPY.refused.other, 'not connected')
+    const r = await this.ask('PUT', l, MODEL_ROUTE, putBackendBody(trimmed))
+    if (typeof r === 'string') return refused(MAIN_MODEL_COPY.refused.other, UNREAD[r])
+    const out = readSave(r.status, r.json, trimmed, 'backend')
+    if (out.kind === 'refused') return out
+    this.held = null
+    return { kind: 'saved', notes: out.notes, savedAsBackend: out.savedAsBackend, read: await this.read() }
   }
 }

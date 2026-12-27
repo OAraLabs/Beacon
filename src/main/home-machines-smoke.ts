@@ -239,6 +239,10 @@ async function main(): Promise<void> {
     }) &&
       homeMachineErrorWords(`HTTP 409: PUT /api/backends/gpu_box — ${JSON.stringify({ error: 'key_for_other_host' })}`).message ===
         HOME_MACHINE_ERRORS.key_for_other_host &&
+      homeMachineErrorWords(`HTTP 409: PUT /api/backends/gpu_box — ${JSON.stringify({ error: 'key_in_use' })}`).message ===
+        "The main model still uses this machine's key at the old address. Choose another main model first, or add this as a new machine." &&
+      HOME_MACHINES_COPY.editMainModelNote ===
+        'This is also your main model. If you change its address, choose it again under Main model.' &&
       slowTest.ok &&
       !slowTest.answers &&
       slowTest.reason === 'slow' &&
@@ -876,6 +880,7 @@ async function main(): Promise<void> {
       hmPanel.includes('row.saved.model') &&
       hmPanel.includes('row.saved.contextLimit') &&
       hmPanel.includes('buildMachineSavePayload(') &&
+      hmPanel.includes('C.editMainModelNote') &&
       hmPanel.includes("form.mode === 'edit'") &&
       /homeMachines\.test\(name\)[\s\S]{0,200}await load\(\)/.test(hmPanel) &&
       !hmPanel.includes('daemon.write') &&

@@ -1,5 +1,5 @@
-import { useEffect, useState, type CSSProperties } from 'react'
-import { MAIN_MODEL_COPY as C, type CheckOutcome, type MainModelRead, type ModelChoice } from '@shared/main-model'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { MAIN_MODEL_COPY as C, type CheckOutcome, type MainModelBackend, type MainModelRead, type ModelChoice } from '@shared/main-model'
 import { RESTART_COPY, RESTARTING, type RestartOutcome } from '@shared/network-setting'
 
 // Config → Models → Main model (@shared/main-model, Prometheus PR 737): which AI the connected Prometheus thinks with, and changing it.
@@ -28,11 +28,23 @@ const chip = (on: boolean): CSSProperties => ({ fontSize: 10, color: on ? 'var(-
 const fill = (s: string, vars: Record<string, string>): string => s.replace(/\{(\w+)\}/g, (m, k: string) => vars[k] ?? m)
 
 type Busy = 'checking' | 'signing-in' | 'saving' | 'restarting' | null
+type PickedChoice = { kind: 'backend'; name: string } | { kind: 'provider'; id: string } | null
 
-export function MainModelSection() {
+export interface MainModelSectionProps {
+  /** Bumped by ModelKeysTab when home machines change so "Who runs it" stays fresh. */
+  refreshKey?: number
+  /** Reports which saved home machine(s) back the main model (running and/or saved for next start). */
+  onModelLoaded?: (info: { runningBackend: string | null; savedBackend: string | null }) => void
+  /** Called after a successful Save (carries `savedAsBackend` when switching away auto-saved own hardware). */
+  onSaved?: (savedAsBackend: string | null) => void
+  /** Called when a refusal (`unknown_backend`) indicates the saved machine list is stale. */
+  onMachinesStale?: () => void
+}
+
+export function MainModelSection({ refreshKey = 0, onModelLoaded, onSaved, onMachinesStale }: MainModelSectionProps = {}) {
   const [read, setRead] = useState<MainModelRead | null>(null)
   const [editing, setEditing] = useState(false)
-  const [choiceId, setChoiceId] = useState<string | null>(null)
+  const [picked, setPicked] = useState<PickedChoice>(null)
   const [version, setVersion] = useState('')
   const [key, setKey] = useState('')
   const [verdict, setVerdict] = useState<CheckOutcome | null>(null)
@@ -41,17 +53,94 @@ export function MainModelSection() {
   const [refusal, setRefusal] = useState<{ message: string; detail: string } | null>(null)
   const [restarted, setRestarted] = useState<Exclude<RestartOutcome['kind'], 'back'> | null>(null)
   const [copied, setCopied] = useState(false)
+  const onModelLoadedRef = useRef(onModelLoaded)
+  onModelLoadedRef.current = onModelLoaded
+  const readSeqRef = useRef(0)
+  const sessionEpochRef = useRef(0)
+  const gatewayInitRef = useRef(false)
+  const lastGatewayRef = useRef<string | null>(null)
+  const needsLoadOnConnectRef = useRef(false)
 
-  const load = async (): Promise<void> => {
-    try {
-      setRead((await window.beacon?.mainModel.get()) ?? { kind: 'hidden' })
-    } catch {
-      setRead({ kind: 'unreadable', detail: 'Beacon could not ask' })
+  const reportRead = useCallback((next: MainModelRead): void => {
+    setRead(next)
+    if (next.kind === 'shown') {
+      onModelLoadedRef.current?.({
+        runningBackend: next.view.runningBackend,
+        savedBackend: next.view.savedBackend
+      })
+    } else {
+      onModelLoadedRef.current?.({ runningBackend: null, savedBackend: null })
     }
-  }
+  }, [])
+
+  const load = useCallback(async (): Promise<void> => {
+    const seq = ++readSeqRef.current
+    try {
+      const next = (await window.beacon?.mainModel.get()) ?? { kind: 'hidden' as const }
+      if (seq !== readSeqRef.current) return
+      reportRead(next)
+    } catch {
+      if (seq !== readSeqRef.current) return
+      reportRead({ kind: 'unreadable', detail: 'Beacon could not ask' })
+    }
+  }, [reportRead])
   useEffect(() => {
     void load()
-  }, [])
+  }, [load, refreshKey])
+
+  // Reset cleanly on gateway switch and invalidate any in-flight reads on unmount.
+  useEffect(() => {
+    const b = window.beacon
+    if (!b) return
+    let alive = true
+    void b.connection
+      .status()
+      .then((s) => {
+        if (alive && !gatewayInitRef.current) {
+          gatewayInitRef.current = true
+          lastGatewayRef.current = s.gateway
+        }
+      })
+      .catch(() => undefined)
+    const off = b.connection.onStatus((s) => {
+      if (!gatewayInitRef.current) {
+        gatewayInitRef.current = true
+        lastGatewayRef.current = s.gateway
+        return
+      }
+      if (s.gateway !== lastGatewayRef.current) {
+        lastGatewayRef.current = s.gateway
+        readSeqRef.current += 1
+        sessionEpochRef.current += 1
+        setRead(null)
+        setEditing(false)
+        setPicked(null)
+        setVersion('')
+        setKey('')
+        setVerdict(null)
+        setBusy(null)
+        setStatus([])
+        setRefusal(null)
+        setRestarted(null)
+        onModelLoadedRef.current?.({ runningBackend: null, savedBackend: null })
+        if (s.state === 'connected') {
+          needsLoadOnConnectRef.current = false
+          void load()
+        } else {
+          needsLoadOnConnectRef.current = true
+        }
+      } else if (needsLoadOnConnectRef.current && s.state === 'connected') {
+        needsLoadOnConnectRef.current = false
+        void load()
+      }
+    })
+    return () => {
+      alive = false
+      readSeqRef.current += 1
+      sessionEpochRef.current += 1
+      off()
+    }
+  }, [load])
 
   if (!read || read.kind === 'hidden') return null
   const title = (
@@ -73,22 +162,33 @@ export function MainModelSection() {
     )
 
   const v = read.view
-  const choice: ModelChoice | null = v.choices.find((c) => c.id === choiceId) ?? null
+  const pickedBackend: MainModelBackend | null =
+    v.hasBackends && picked?.kind === 'backend' ? v.backends.find((b) => b.name === picked.name) ?? null : null
+  const choice: ModelChoice | null =
+    picked?.kind === 'provider' ? v.choices.find((c) => c.id === picked.id) ?? null : null
   // A key may be saved once its check let it through (a bad key never does); with the field empty, the saved key is kept.
   const accepted = verdict?.kind === 'verdict' && verdict.verdict !== 'bad'
-  const canSave = !!choice && !busy && (accepted || (key.trim() === '' && choice.keySaved))
+  const canSave =
+    !busy &&
+    (pickedBackend !== null || (choice !== null && (accepted || (key.trim() === '' && choice.keySaved))))
 
   const begin = (): void => {
     setEditing(true)
-    setChoiceId(v.saved.provider)
+    if (v.hasBackends && v.savedBackend && v.backends.some((b) => b.name === v.savedBackend)) {
+      setPicked({ kind: 'backend', name: v.savedBackend })
+    } else if (v.choices.some((c) => c.id === v.saved.provider)) {
+      setPicked({ kind: 'provider', id: v.saved.provider })
+    } else {
+      setPicked(null)
+    }
     setVersion('')
     setKey('')
     setVerdict(null)
     setRefusal(null)
     setStatus([])
   }
-  const pick = (id: string): void => {
-    setChoiceId(id)
+  const pick = (next: PickedChoice): void => {
+    setPicked(next)
     setVersion('')
     setKey('')
     setVerdict(null)
@@ -98,61 +198,83 @@ export function MainModelSection() {
   const check = async (): Promise<void> => {
     const b = window.beacon
     if (!b || !choice || busy || !key.trim()) return
+    const session = sessionEpochRef.current
     setBusy('checking')
     setRefusal(null)
     try {
-      setVerdict(await b.mainModel.check(choice.id, key, choice.checkable))
+      const outcome = await b.mainModel.check(choice.id, key, choice.checkable)
+      if (session !== sessionEpochRef.current) return
+      setVerdict(outcome)
     } finally {
-      setBusy(null)
+      if (session === sessionEpochRef.current) setBusy(null)
     }
   }
   const signIn = async (): Promise<void> => {
     const b = window.beacon
     if (!b || busy) return
+    const session = sessionEpochRef.current
     setBusy('signing-in')
     setRefusal(null)
     setKey('')
     try {
-      setVerdict(await b.mainModel.signIn())
+      const outcome = await b.mainModel.signIn()
+      if (session !== sessionEpochRef.current) return
+      setVerdict(outcome)
     } finally {
-      setBusy(null)
+      if (session === sessionEpochRef.current) setBusy(null)
     }
   }
   const save = async (): Promise<void> => {
     const b = window.beacon
-    if (!b || !choice || !canSave) return
+    if (!b || !canSave || (!pickedBackend && !choice)) return
+    const session = sessionEpochRef.current
     setBusy('saving')
     setRefusal(null)
     try {
-      const r = await b.mainModel.save(choice.id, version, accepted)
-      if (r.kind === 'refused') setRefusal({ message: r.message, detail: r.detail })
-      else {
-        setRead(r.read)
+      const r = pickedBackend
+        ? await b.mainModel.saveBackend(pickedBackend.name)
+        : await b.mainModel.save(choice!.id, version, accepted)
+      if (session !== sessionEpochRef.current) return
+      if (r.kind === 'refused') {
+        setRefusal({ message: r.message, detail: r.detail })
+        if (r.code === 'unknown_backend') {
+          setPicked(null)
+          void load()
+          onMachinesStale?.()
+        }
+      } else {
+        // Supersede any in-flight GET /api/model started before this Save finished.
+        readSeqRef.current += 1
+        reportRead(r.read)
         setEditing(false)
         setKey('')
         setVerdict(null)
         setRestarted(null)
-        setStatus([C.saved, ...r.notes])
+        const savedAsLine = r.savedAsBackend ? [fill(C.savedAsBackend, { name: r.savedAsBackend })] : []
+        setStatus([C.saved, ...savedAsLine, ...r.notes])
+        onSaved?.(r.savedAsBackend)
       }
     } finally {
-      setBusy(null)
+      if (session === sessionEpochRef.current) setBusy(null)
     }
   }
   const restart = async (): Promise<void> => {
     const b = window.beacon
     if (!b || busy) return
+    const session = sessionEpochRef.current
     setBusy('restarting')
     setRestarted(null)
     try {
       const r = await b.network.restart()
+      if (session !== sessionEpochRef.current) return
       if (r.kind === 'back') {
         setStatus([])
         await load()
       } else setRestarted(r.kind)
     } catch {
-      setRestarted('failed')
+      if (session === sessionEpochRef.current) setRestarted('failed')
     } finally {
-      setBusy(null)
+      if (session === sessionEpochRef.current) setBusy(null)
     }
   }
 
@@ -198,9 +320,30 @@ export function MainModelSection() {
         <div data-testid="main-model-editor" style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid var(--line3)', paddingTop: 8 }}>
           <div style={{ ...hint, fontWeight: 600 }}>{C.pick}</div>
           <div role="radiogroup" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            {v.hasBackends
+              ? v.backends.map((b) => (
+                  <label key={`backend:${b.name}`} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--c-text)', cursor: busy ? 'default' : 'pointer', minHeight: 24 }}>
+                    <input
+                      type="radio"
+                      name="main-model-choice"
+                      checked={picked?.kind === 'backend' && picked.name === b.name}
+                      disabled={!!busy && busy !== 'signing-in'}
+                      onChange={() => pick({ kind: 'backend', name: b.name })}
+                      data-testid={`main-model-backend-${b.name}`}
+                    />
+                    <span>{b.name}</span>
+                    <span style={{ fontSize: 11, color: 'var(--ink4)' }}>{b.engine}</span>
+                    {b.model ? (
+                      <span style={{ fontSize: 11, color: 'var(--ink4)', fontFamily: 'var(--font-mono)' }} data-untrusted>
+                        {b.model}
+                      </span>
+                    ) : null}
+                  </label>
+                ))
+              : null}
             {v.choices.map((c) => (
               <label key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--c-text)', cursor: busy ? 'default' : 'pointer', minHeight: 24 }}>
-                <input type="radio" name="main-model-choice" checked={c.id === choiceId} disabled={!!busy && busy !== 'signing-in'} onChange={() => pick(c.id)} data-testid={`main-model-choice-${c.id}`} />
+                <input type="radio" name="main-model-choice" checked={picked?.kind === 'provider' && picked.id === c.id} disabled={!!busy && busy !== 'signing-in'} onChange={() => pick({ kind: 'provider', id: c.id })} data-testid={`main-model-choice-${c.id}`} />
                 <span>{c.label}</span>
                 <span style={{ fontSize: 11, color: 'var(--ink4)', fontFamily: 'var(--font-mono)' }} data-untrusted>
                   {c.defaultVersion}
