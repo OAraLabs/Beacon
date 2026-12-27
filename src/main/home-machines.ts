@@ -74,6 +74,13 @@ export async function homeMachinesCheck(deps: HomeMachinesDeps, args: unknown): 
   }
   const body: Record<string, unknown> = { base_url: baseUrl }
   if (key) body.api_key = key
+  if (typeof a.name === 'string' && a.name.trim()) {
+    const checkName = a.name.trim()
+    if (!MACHINE_NAME_RE.test(checkName) || STRUCTURAL_RESERVED_NAMES.has(checkName)) {
+      return { ok: false, reason: 'Use 1 to 32 lowercase letters, numbers, or underscores.', code: 'bad_name', status: null }
+    }
+    body.name = checkName
+  }
 
   try {
     const raw = await connOrFail(deps).writeDaemon(BACKENDS_CHECK_PATH, body, 'POST')
@@ -120,18 +127,38 @@ export async function homeMachinesPut(deps: HomeMachinesDeps, args: unknown): Pr
   }
 
   const body: Record<string, unknown> = { base_url: baseUrl }
-  if (typeof a.model === 'string' && a.model.trim()) {
-    body.model = a.model.trim().slice(0, 256)
+  if ('model' in a && a.model !== undefined) {
+    if (a.model === null) {
+      body.model = null
+    } else if (typeof a.model === 'string' && a.model.trim()) {
+      body.model = a.model.trim().slice(0, 256)
+    }
   }
-  if (Array.isArray(a.models)) {
-    const cleanModels = a.models
-      .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
-      .map((m) => m.trim().slice(0, 256))
-      .slice(0, 128)
-    if (cleanModels.length > 0) body.models = cleanModels
+  if ('models' in a && a.models !== undefined) {
+    if (a.models === null) {
+      body.models = null
+    } else if (Array.isArray(a.models)) {
+      const cleanModels = a.models
+        .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+        .map((m) => m.trim().slice(0, 256))
+        .slice(0, 128)
+      if (cleanModels.length > 0) body.models = cleanModels
+    }
   }
-  if (typeof a.context_limit === 'number' && Number.isFinite(a.context_limit) && a.context_limit > 0) {
-    body.context_limit = Math.floor(a.context_limit)
+  if ('context_limit' in a && a.context_limit !== undefined) {
+    if (a.context_limit === null) {
+      body.context_limit = null
+    } else if (typeof a.context_limit === 'number' && Number.isInteger(a.context_limit) && a.context_limit > 0) {
+      body.context_limit = a.context_limit
+    } else {
+      return {
+        ok: false,
+        error: 'Context limit must be a positive whole number.',
+        code: 'bad_context_limit',
+        needsInternetConfirm: false,
+        status: null
+      }
+    }
   }
   if (a.confirm_internet === true) {
     body.confirm_internet = true

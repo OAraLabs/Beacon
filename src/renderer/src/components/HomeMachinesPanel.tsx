@@ -3,8 +3,11 @@ import { backendReading } from '@shared/backend-health'
 import type { BackendStatusDTO } from '@shared/daemon-api'
 import {
   HOME_MACHINES_COPY as C,
+  buildMachineSavePayload,
   displayEngineName,
   formatWindowTokens,
+  isSingleModelProvider,
+  modelReasonWords,
   suggestMachineName,
   validateMachineName,
   validateMachineUrl,
@@ -241,6 +244,13 @@ interface FormState {
   hadSavedKey: boolean
   model: string
   contextLimit: string
+  /** On Edit: the saved values from `row.saved` before editing (only deltas are sent). */
+  initialSaved: { model: string; contextLimit: string }
+  /** Detected/measured values shown only as grey hints, never saved unless chosen. */
+  measuredModel: string | null
+  measuredWindow: number | null
+  provider: string | null
+  engine: string | null
   checkResult: Extract<MachineCheckResult, { ok: true }> | null
   checkedUrl: string
   internetConfirm: boolean
@@ -258,6 +268,11 @@ function emptyAddForm(): FormState {
     hadSavedKey: false,
     model: '',
     contextLimit: '',
+    initialSaved: { model: '', contextLimit: '' },
+    measuredModel: null,
+    measuredWindow: null,
+    provider: null,
+    engine: null,
     checkResult: null,
     checkedUrl: '',
     internetConfirm: false,
@@ -269,11 +284,15 @@ function emptyAddForm(): FormState {
 function editFormFor(row: HomeMachineRow): FormState {
   const initialModels = Array.from(
     new Set([
+      ...(row.saved.model ? [row.saved.model] : []),
+      ...(row.saved.models ?? []),
       ...(row.model ? [row.model] : []),
       ...row.availableModels,
       ...row.loadedModels
     ])
   )
+  const savedModel = row.saved.model ?? ''
+  const savedCtx = row.saved.contextLimit !== null ? String(row.saved.contextLimit) : ''
   return {
     mode: 'edit',
     name: row.name,
@@ -281,8 +300,13 @@ function editFormFor(row: HomeMachineRow): FormState {
     apiKey: '',
     clearKey: false,
     hadSavedKey: row.keySet,
-    model: row.model ?? '',
-    contextLimit: row.nCtx ? String(row.nCtx) : '',
+    model: savedModel,
+    contextLimit: savedCtx,
+    initialSaved: { model: savedModel, contextLimit: savedCtx },
+    measuredModel: row.model,
+    measuredWindow: row.nCtx,
+    provider: row.provider,
+    engine: row.engine,
     checkResult: null,
     checkedUrl: row.baseUrl ?? '',
     internetConfirm: false,
@@ -404,20 +428,39 @@ export function HomeMachinesSection({ onlyProblems, onMachinesLoaded, onChanged 
     try {
       const res = await b.homeMachines.check({
         base_url: form.baseUrl.trim(),
-        ...(form.apiKey.trim() && !form.clearKey ? { api_key: form.apiKey.trim() } : {})
+        ...(form.apiKey.trim() && !form.clearKey
+          ? { api_key: form.apiKey.trim() }
+          : form.mode === 'edit' && !form.clearKey
+            ? { name: form.name }
+            : {})
       })
       if (epoch !== epochRef.current) return
       if (!res.ok) {
+        setForm((prev) =>
+          prev
+            ? {
+                ...prev,
+                checkResult: null,
+                checkedUrl: '',
+                needsInternetConfirm: false,
+                internetConfirm: false
+              }
+            : prev
+        )
         setFormError(res.reason)
         return
       }
       const existingNames = (machines ?? []).map((m) => m.name)
       const usableModels = res.models.filter((m) => m.usable)
       const usableFirst = usableModels[0]?.id ?? ''
-      const chosenModel =
-        form.model && usableModels.some((m) => m.id === form.model)
+      const singleModel = isSingleModelProvider(res.provider, res.engine)
+      const chosenModel = singleModel
+        ? ''
+        : form.mode === 'edit'
           ? form.model
-          : usableFirst
+          : form.model && usableModels.some((m) => m.id === form.model)
+            ? form.model
+            : usableFirst
       const suggested =
         form.mode === 'add' && !form.name.trim()
           ? suggestMachineName(res.baseUrl || form.baseUrl, res.engine || res.provider, existingNames)
@@ -429,6 +472,9 @@ export function HomeMachinesSection({ onlyProblems, onMachinesLoaded, onChanged 
               baseUrl: res.baseUrl || prev.baseUrl.trim(),
               checkedUrl: res.baseUrl || prev.baseUrl.trim(),
               checkResult: res,
+              provider: res.provider,
+              engine: res.engine,
+              measuredModel: usableFirst || res.models[0]?.id || prev.measuredModel,
               name: suggested,
               model: chosenModel,
               needsInternetConfirm: res.place === 'internet',
@@ -463,42 +509,29 @@ export function HomeMachinesSection({ onlyProblems, onMachinesLoaded, onChanged 
       return
     }
 
-    let ctxLimit: number | undefined
-    if (form.contextLimit.trim()) {
-      const parsed = Number(form.contextLimit.trim())
-      if (!Number.isInteger(parsed) || parsed <= 0) {
-        setFormError('Context limit must be a positive whole number.')
-        return
-      }
-      ctxLimit = parsed
-    }
-
-    const reqModels =
-      form.checkResult && form.checkResult.models.length > 0
-        ? form.checkResult.models.filter((m) => m.usable).map((m) => m.id)
-        : undefined
-
-    const keyTrimmed = form.apiKey.trim()
-    let apiKeyField: string | undefined
-    if (form.mode === 'edit' && form.clearKey) {
-      apiKeyField = ''
-    } else if (keyTrimmed) {
-      apiKeyField = keyTrimmed
+    const built = buildMachineSavePayload({
+      mode: form.mode,
+      name: form.name,
+      baseUrl: form.baseUrl,
+      model: form.model,
+      contextLimit: form.contextLimit,
+      apiKey: form.apiKey,
+      clearKey: form.clearKey,
+      confirmInternet: form.internetConfirm,
+      provider: form.checkResult?.provider ?? form.provider,
+      engine: form.checkResult?.engine ?? form.engine,
+      initialSaved: form.initialSaved
+    })
+    if (!built.ok) {
+      setFormError(built.error)
+      return
     }
 
     const epoch = epochRef.current
     setSaving(true)
     setFormError(null)
     try {
-      const res = await b.homeMachines.save({
-        name: form.name.trim(),
-        base_url: form.baseUrl.trim(),
-        ...(form.model.trim() ? { model: form.model.trim() } : {}),
-        ...(reqModels && reqModels.length > 0 ? { models: reqModels } : {}),
-        ...(ctxLimit !== undefined ? { context_limit: ctxLimit } : {}),
-        ...(apiKeyField !== undefined ? { api_key: apiKeyField } : {}),
-        ...(form.internetConfirm ? { confirm_internet: true } : {})
-      })
+      const res = await b.homeMachines.save(built.payload)
       if (epoch !== epochRef.current) return
       if (!res.ok) {
         if (res.needsInternetConfirm) {
@@ -535,6 +568,9 @@ export function HomeMachinesSection({ onlyProblems, onMachinesLoaded, onChanged 
       const res = await b.homeMachines.test(name)
       if (epoch !== epochRef.current) return
       setTestResults((prev) => ({ ...prev, [name]: res }))
+      // Contract v2: Test probes the machine again first so its row is fresh — reload rows afterwards.
+      await load()
+      if (epoch === epochRef.current) onChanged?.()
     } finally {
       if (epoch === epochRef.current) setTestingName(null)
     }
@@ -747,7 +783,24 @@ export function HomeMachinesSection({ onlyProblems, onMachinesLoaded, onChanged 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
                 <div style={fieldRow}>
                   <label htmlFor="hm-model" style={fieldLabel}>Model</label>
-                  {modelOptions.length > 0 ? (
+                  {isSingleModelProvider(form.checkResult?.provider ?? form.provider, form.checkResult?.engine ?? form.engine) ? (
+                    <input
+                      id="hm-model"
+                      type="text"
+                      readOnly
+                      value=""
+                      placeholder={
+                        form.checkResult?.models[0]?.id
+                          ? `Auto from server (${form.checkResult.models[0].id})`
+                          : form.measuredModel
+                            ? `Auto from server (${form.measuredModel})`
+                            : 'Auto from server'
+                      }
+                      disabled
+                      style={textInput(true)}
+                      data-testid="machine-model-auto"
+                    />
+                  ) : modelOptions.length > 0 ? (
                     <select
                       id="hm-model"
                       value={form.model}
@@ -759,13 +812,21 @@ export function HomeMachinesSection({ onlyProblems, onMachinesLoaded, onChanged 
                       }}
                       data-testid="machine-model-select"
                     >
+                      {form.mode === 'edit' ? (
+                        <option value="">
+                          {form.measuredModel ? `Auto from server (${form.measuredModel})` : 'Auto from server'}
+                        </option>
+                      ) : !form.model ? (
+                        <option value="">Pick a model</option>
+                      ) : null}
                       {!modelOptions.some((m) => m.id === form.model) && form.model ? (
                         <option value={form.model}>{form.model}</option>
                       ) : null}
                       {modelOptions.map((m) => {
                         const w = formatWindowTokens(m.window)
+                        const reasonText = modelReasonWords(m.reason)
                         const suffix = !m.usable
-                          ? ` — unavailable${m.reason ? `: ${m.reason}` : ''}`
+                          ? ` — ${reasonText ?? 'not usable'}`
                           : w
                             ? ` (${w})`
                             : ''
@@ -781,7 +842,7 @@ export function HomeMachinesSection({ onlyProblems, onMachinesLoaded, onChanged 
                       id="hm-model"
                       type="text"
                       spellCheck={false}
-                      placeholder="Model id (optional)"
+                      placeholder={form.measuredModel ? `Auto from server (${form.measuredModel})` : 'Auto from server'}
                       value={form.model}
                       disabled={checking || saving}
                       style={textInput(checking || saving)}
@@ -818,8 +879,11 @@ export function HomeMachinesSection({ onlyProblems, onMachinesLoaded, onChanged 
                     inputMode="numeric"
                     spellCheck={false}
                     placeholder={(() => {
-                      const win = modelOptions.find((m) => m.id === form.model)?.window
-                      const label = formatWindowTokens(win)
+                      const checkedWin =
+                        modelOptions.find((m) => m.id === form.model)?.window ??
+                        form.checkResult?.models.find((m) => m.usable)?.window ??
+                        form.measuredWindow
+                      const label = formatWindowTokens(checkedWin)
                       return label ? `Auto from server (${label})` : 'Auto from server'
                     })()}
                     value={form.contextLimit}

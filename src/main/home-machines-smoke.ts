@@ -29,13 +29,17 @@ import {
   BACKEND_SETTINGS_CAPABILITY,
   HOME_MACHINES_COPY,
   HOME_MACHINE_ERRORS,
+  MODEL_REASON_WORDS,
   advertisesBackendSettings,
+  buildMachineSavePayload,
   carriesBackendKey,
   formatCheckSummary,
   formatTestSummary,
   homeMachineErrorWords,
+  modelReasonWords,
   parseHomeMachinesList,
   parseMachineCheck,
+  parseMachineTest,
   scrubCheckResult,
   scrubMachineKey,
   scrubMachineRow,
@@ -167,7 +171,8 @@ async function main(): Promise<void> {
           provider: 'vllm',
           editable: true,
           probed_at: `2026-01-01 ${secret}`,
-          changed_at: `2026-01-01 ${secret}`
+          changed_at: `2026-01-01 ${secret}`,
+          saved: { model: secret, models: [secret], context_limit: null }
         }
       ]
     })[0],
@@ -194,17 +199,182 @@ async function main(): Promise<void> {
     'scrubMachineKey covers em-dash/encoded/truncated/short keys, codes, and timestamps; HTTP 200 ok:false maps codes to plain words'
   )
 
+  // Every setup-probe.md reason (for Check, PUT 400, and per-model), key_for_other_host, and "slow" from Test show plain words.
+  const PROBE_CODES = [
+    'needs_key',
+    'not_ai',
+    'no_answer',
+    'refused',
+    'name_not_found',
+    'short_context',
+    'none_loaded',
+    'no_chat',
+    'no_models',
+    'bad_target'
+  ] as const
+  const slowTest = parseMachineTest({ answers: false, tools: false, ms: 25000, reason: 'slow' })
+  const unknownCheckReason = parseMachineCheck({ ok: false, reason: 'some_future_probe_code' })
+  const okTrueWithReason = parseMachineCheck({ ok: true, reason: 'some_future_probe_code' })
+  const unknownHttp400 = homeMachineErrorWords(
+    `HTTP 400: PUT /api/backends/gpu_box — ${JSON.stringify({ error: 'some_future_probe_code', reason: 'some_future_probe_code' })}`
+  )
+  const reasonOnlyHttp400 = homeMachineErrorWords(
+    `HTTP 400: POST /api/backends/check — ${JSON.stringify({ ok: false, reason: 'needs_key' })}`
+  )
+  assert(
+    PROBE_CODES.every((code) => {
+      const chk = parseMachineCheck({ ok: false, reason: code })
+      const putErr = homeMachineErrorWords(`HTTP 400: PUT /api/backends/gpu_box — ${JSON.stringify({ error: code })}`)
+      const modWords = modelReasonWords(code)
+      return (
+        !chk.ok &&
+        chk.reason === HOME_MACHINE_ERRORS[code] &&
+        chk.reason !== code &&
+        putErr.code === code &&
+        putErr.message === HOME_MACHINE_ERRORS[code] &&
+        modWords !== null &&
+        modWords === MODEL_REASON_WORDS[code] &&
+        modWords !== code
+      )
+    }) &&
+      homeMachineErrorWords(`HTTP 409: PUT /api/backends/gpu_box — ${JSON.stringify({ error: 'key_for_other_host' })}`).message ===
+        HOME_MACHINE_ERRORS.key_for_other_host &&
+      slowTest.ok &&
+      !slowTest.answers &&
+      slowTest.reason === 'slow' &&
+      /too slow|25 s/i.test(slowTest.summary) &&
+      !unknownCheckReason.ok &&
+      unknownCheckReason.reason === 'Could not check that address.' &&
+      !okTrueWithReason.ok &&
+      okTrueWithReason.reason === 'Could not check that address.' &&
+      unknownHttp400.message === 'Prometheus could not complete that request.' &&
+      !unknownHttp400.message.includes('some_future_probe_code') &&
+      reasonOnlyHttp400.message === HOME_MACHINE_ERRORS.needs_key,
+    'every setup-probe.md reason (address + per-model), key_for_other_host, "slow" from Test, and unknown snake_case codes map to plain words'
+  )
+
+  // CONTRACT v2 payload rules:
+  // - Edit with nothing changed sends NO model, models, or context_limit (even when row has measured values or saved values).
+  // - Edit clearing saved model/context_limit sends explicit null.
+  // - Add sends ONLY the one picked model, never `models`; llama_cpp/tensorfold omit `model`.
+  const unchangedFromAuto = buildMachineSavePayload({
+    mode: 'edit',
+    name: 'gpu_box',
+    baseUrl: 'http://gpu-box:8000/v1',
+    model: '',
+    contextLimit: '',
+    apiKey: '',
+    clearKey: false,
+    confirmInternet: false,
+    initialSaved: { model: '', contextLimit: '' }
+  })
+  const unchangedFromSaved = buildMachineSavePayload({
+    mode: 'edit',
+    name: 'gpu_box',
+    baseUrl: 'http://gpu-box:8000/v1',
+    model: 'example-7b',
+    contextLimit: '65536',
+    apiKey: '',
+    clearKey: false,
+    confirmInternet: false,
+    initialSaved: { model: 'example-7b', contextLimit: '65536' }
+  })
+  const editClearBoth = buildMachineSavePayload({
+    mode: 'edit',
+    name: 'gpu_box',
+    baseUrl: 'http://gpu-box:8000/v1',
+    model: '',
+    contextLimit: '',
+    apiKey: '',
+    clearKey: false,
+    confirmInternet: false,
+    initialSaved: { model: 'example-7b', contextLimit: '65536' }
+  })
+  const addPickedOne = buildMachineSavePayload({
+    mode: 'add',
+    name: 'gpu_box',
+    baseUrl: 'http://gpu-box:8000/v1',
+    model: 'example-7b',
+    contextLimit: '',
+    apiKey: '',
+    clearKey: false,
+    confirmInternet: false,
+    provider: 'vllm',
+    engine: 'vllm'
+  })
+  const addLlamaCpp = buildMachineSavePayload({
+    mode: 'add',
+    name: 'llama_box',
+    baseUrl: 'http://gpu-box:8080/v1',
+    model: 'example-7b',
+    contextLimit: '',
+    apiKey: '',
+    clearKey: false,
+    confirmInternet: false,
+    provider: 'llama_cpp',
+    engine: 'llama.cpp'
+  })
+  const addTensorfold = buildMachineSavePayload({
+    mode: 'add',
+    name: 'tf_box',
+    baseUrl: 'http://gpu-box:8080/v1',
+    model: 'example-7b',
+    contextLimit: '',
+    apiKey: '',
+    clearKey: false,
+    confirmInternet: false,
+    provider: 'tensorfold',
+    engine: 'tensorfold'
+  })
+  assert(
+    unchangedFromAuto.ok &&
+      !('model' in unchangedFromAuto.payload) &&
+      !('models' in unchangedFromAuto.payload) &&
+      !('context_limit' in unchangedFromAuto.payload) &&
+      !('api_key' in unchangedFromAuto.payload) &&
+      unchangedFromSaved.ok &&
+      !('model' in unchangedFromSaved.payload) &&
+      !('models' in unchangedFromSaved.payload) &&
+      !('context_limit' in unchangedFromSaved.payload) &&
+      editClearBoth.ok &&
+      editClearBoth.payload.model === null &&
+      editClearBoth.payload.context_limit === null &&
+      !('models' in editClearBoth.payload) &&
+      addPickedOne.ok &&
+      addPickedOne.payload.model === 'example-7b' &&
+      !('models' in addPickedOne.payload) &&
+      !('context_limit' in addPickedOne.payload) &&
+      addLlamaCpp.ok &&
+      !('model' in addLlamaCpp.payload) &&
+      !('models' in addLlamaCpp.payload) &&
+      addTensorfold.ok &&
+      !('model' in addTensorfold.payload) &&
+      !('models' in addTensorfold.payload),
+    'edit with nothing changed sends no model/models/context_limit; clearing sends null; add sends only the one picked model'
+  )
+
   // `local` is always non-editable even if a buggy server sends editable: true, and api_key fields are never parsed.
   const parsedLocal = parseHomeMachinesList({
     backends: [
-      { name: 'local', provider: 'llama_cpp', engine: 'llama.cpp', editable: true, api_key: secret, key_set: false, chats: 4 }
+      {
+        name: 'local',
+        provider: 'llama_cpp',
+        engine: 'llama.cpp',
+        editable: true,
+        api_key: secret,
+        key_set: false,
+        chats: 4,
+        saved: { model: null, models: null, context_limit: null }
+      }
     ]
   })
   assert(
     parsedLocal.length === 1 &&
       parsedLocal[0].editable === false &&
+      parsedLocal[0].saved.model === null &&
+      parsedLocal[0].saved.contextLimit === null &&
       !('api_key' in (parsedLocal[0] as unknown as Record<string, unknown>)),
-    'parseHomeMachinesList forces local non-editable and never reads api_key'
+    'parseHomeMachinesList forces local non-editable, parses saved, and never reads api_key'
   )
 
   // ── 2. Live loopback stand-in server following CONTRACT.md ───────────────────
@@ -228,7 +398,8 @@ async function main(): Promise<void> {
         editable: false,
         key_set: false,
         is_fallback: false,
-        chats: 2
+        chats: 2,
+        saved: { model: null, models: null, context_limit: null }
       }
     ],
     [
@@ -249,11 +420,16 @@ async function main(): Promise<void> {
         editable: true,
         key_set: false,
         is_fallback: true,
-        chats: 1
+        chats: 1,
+        saved: { model: 'example-7b', models: null, context_limit: null }
       }
     ]
   ])
   const savedKeys = new Map<string, string>()
+  const lastBodies: { put: Record<string, unknown> | null; check: Record<string, unknown> | null } = {
+    put: null,
+    check: null
+  }
 
   const apiServer = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     const url = (req.url ?? '/').split('?')[0]
@@ -272,6 +448,7 @@ async function main(): Promise<void> {
     }
     if (method === 'POST' && url === '/api/backends/check') {
       const body = await readJsonBody(req)
+      lastBodies.check = body
       const baseUrl = String(body.base_url ?? '')
       if (baseUrl.includes('echo-secret')) {
         // Hostile/buggy server returning an UNKNOWN error code + em-dash + echoed key
@@ -284,6 +461,19 @@ async function main(): Promise<void> {
       if (baseUrl.includes('http200-unreachable')) {
         send(200, { ok: false, reason: 'unreachable' })
         return
+      }
+      if (baseUrl.includes('needs-saved-key')) {
+        const named = typeof body.name === 'string' ? body.name : ''
+        const existingRow = named ? store.get(named) : undefined
+        const sameOriginCheck =
+          existingRow &&
+          typeof existingRow.base_url === 'string' &&
+          new URL(existingRow.base_url).origin === new URL(baseUrl).origin
+        const hasKey = Boolean(body.api_key) || (Boolean(named && savedKeys.has(named)) && sameOriginCheck)
+        if (!hasKey) {
+          send(200, { ok: false, reason: 'needs_key' })
+          return
+        }
       }
       if (baseUrl.startsWith('http://inference.example.com')) {
         send(400, { error: 'plaintext_key', detail: 'no plaintext key over internet' })
@@ -322,6 +512,10 @@ async function main(): Promise<void> {
         send(404, { error: 'unknown_backend', detail: 'missing' })
         return
       }
+      if (name === 'slow_box') {
+        send(200, { answers: false, tools: false, ms: 25000, reason: 'slow' })
+        return
+      }
       send(200, { answers: true, tools: name !== 'fallback_box', ms: 135 })
       return
     }
@@ -329,16 +523,43 @@ async function main(): Promise<void> {
     if (itemMatch && method === 'PUT') {
       const name = decodeURIComponent(itemMatch[1])
       const body = await readJsonBody(req)
+      lastBodies.put = body
       const baseUrl = String(body.base_url ?? '')
       if (baseUrl.startsWith('https://inference.example.com') && body.confirm_internet !== true) {
         send(400, { error: 'confirm_internet_required', detail: 'confirm internet address' })
         return
       }
-      const isNew = !store.has(name)
+      const prev = store.get(name)
+      const isNew = !prev
+      if (
+        prev &&
+        savedKeys.has(name) &&
+        typeof prev.base_url === 'string' &&
+        new URL(prev.base_url).origin !== new URL(baseUrl).origin &&
+        !('api_key' in body)
+      ) {
+        send(409, { error: 'key_for_other_host', detail: 'origin changed with saved key' })
+        return
+      }
       if ('api_key' in body) {
         const k = String(body.api_key ?? '')
         if (k === '') savedKeys.delete(name)
         else savedKeys.set(name, k)
+      }
+      const prevSaved = (prev?.saved ?? { model: null, models: null, context_limit: null }) as {
+        model: string | null
+        models: string[] | null
+        context_limit: number | null
+      }
+      const nextSaved = {
+        model: 'model' in body ? (body.model === null ? null : String(body.model)) : prevSaved.model,
+        models: 'models' in body ? (body.models === null ? null : (body.models as string[])) : prevSaved.models,
+        context_limit:
+          'context_limit' in body
+            ? body.context_limit === null
+              ? null
+              : Number(body.context_limit)
+            : prevSaved.context_limit
       }
       const row = {
         name,
@@ -348,15 +569,16 @@ async function main(): Promise<void> {
         ok: true,
         probed: true,
         stale: false,
-        model: String(body.model ?? 'example-7b'),
-        n_ctx: typeof body.context_limit === 'number' ? body.context_limit : 131072,
+        model: nextSaved.model ?? 'example-7b',
+        n_ctx: nextSaved.context_limit ?? 131072,
         latency_ms: 19,
-        available_models: Array.isArray(body.models) ? body.models : ['example-7b', 'example-7b-lora'],
-        loaded_models: [String(body.model ?? 'example-7b')],
+        available_models: ['example-7b', 'example-7b-lora'],
+        loaded_models: [nextSaved.model ?? 'example-7b'],
         editable: true,
         key_set: savedKeys.has(name),
         is_fallback: false,
-        chats: name === 'gpu_box' ? 3 : 0
+        chats: name === 'gpu_box' ? 3 : 0,
+        saved: nextSaved
       }
       store.set(name, row)
       send(200, { backend: row, ...(isNew ? { chat_commands: 'after_restart' } : {}) })
@@ -455,43 +677,88 @@ async function main(): Promise<void> {
       'PUT internet address with confirm_internet saves key without echoing it and reports chat_commands after_restart'
     )
 
-    // Save gpu_box with key, then edit keeping key (omitted), then edit clearing key ("")
+    // Save gpu_box with key (no models list), edit with nothing changed (omits model/models/context_limit),
+    // check while editing sends `name` to reuse saved key, changing origin without key -> 409 key_for_other_host,
+    // edit clearing key ("") and clearing context_limit (null).
     const saveGpu = await homeMachinesPut(deps, {
       name: 'gpu_box',
-      base_url: 'http://gpu-box:8000/v1',
+      base_url: 'http://needs-saved-key:8000/v1',
       model: 'example-7b',
-      context_limit: 131072,
       api_key: secret
+    })
+    const editNoopBuilt = buildMachineSavePayload({
+      mode: 'edit',
+      name: 'gpu_box',
+      baseUrl: 'http://needs-saved-key:8000/v1',
+      model: 'example-7b',
+      contextLimit: '',
+      apiKey: '',
+      clearKey: false,
+      confirmInternet: false,
+      initialSaved: { model: 'example-7b', contextLimit: '' }
+    })
+    const editNoop = await homeMachinesPut(deps, editNoopBuilt.ok ? editNoopBuilt.payload : {})
+    const noopBodySnapshot = { ...(lastBodies.put ?? {}) }
+    const chkWithSavedName = await homeMachinesCheck(deps, {
+      base_url: 'http://needs-saved-key:8000/v1',
+      name: 'gpu_box'
+    })
+    const chkWithNameSent = lastBodies.check?.name === 'gpu_box'
+    const chkWithoutName = await homeMachinesCheck(deps, {
+      base_url: 'http://needs-saved-key:8000/v1'
+    })
+    const editOtherHost = await homeMachinesPut(deps, {
+      name: 'gpu_box',
+      base_url: 'http://other-host:8000/v1'
     })
     const editKeep = await homeMachinesPut(deps, {
       name: 'gpu_box',
-      base_url: 'http://gpu-box:8000/v1',
+      base_url: 'http://needs-saved-key:8000/v1',
       model: 'example-7b-lora'
     })
     const editClear = await homeMachinesPut(deps, {
       name: 'gpu_box',
-      base_url: 'http://gpu-box:8000/v1',
-      model: 'example-7b-lora',
+      base_url: 'http://needs-saved-key:8000/v1',
+      model: null,
+      context_limit: null,
       api_key: ''
     })
     assert(
       saveGpu.ok &&
         saveGpu.machine?.keySet === true &&
+        editNoop.ok &&
+        !('model' in noopBodySnapshot) &&
+        !('models' in noopBodySnapshot) &&
+        !('context_limit' in noopBodySnapshot) &&
+        chkWithNameSent &&
+        chkWithSavedName.ok &&
+        !chkWithoutName.ok &&
+        chkWithoutName.code === 'needs_key' &&
+        chkWithoutName.reason === HOME_MACHINE_ERRORS.needs_key &&
+        !editOtherHost.ok &&
+        editOtherHost.code === 'key_for_other_host' &&
+        editOtherHost.status === 409 &&
+        editOtherHost.error === HOME_MACHINE_ERRORS.key_for_other_host &&
         editKeep.ok &&
         editKeep.machine?.keySet === true &&
-        editKeep.machine?.model === 'example-7b-lora' &&
+        editKeep.machine?.saved.model === 'example-7b-lora' &&
         editClear.ok &&
-        editClear.machine?.keySet === false,
-      'PUT add with key, edit omitting api_key keeps saved key, edit with api_key:"" removes saved key'
+        editClear.machine?.keySet === false &&
+        editClear.machine?.saved.model === null &&
+        editClear.machine?.saved.contextLimit === null,
+      'live stand-in: unchanged edit omits model/models/context_limit, Check with name uses saved key, origin change -> 409 key_for_other_host, null/"" clear'
     )
 
-    // Test both machines (answers+tools vs answers without tools)
+    // Test machines (answers+tools, answers without tools, and "slow" 25 s timeout)
+    await homeMachinesPut(deps, { name: 'slow_box', base_url: 'http://gpu-box:8000/v1', model: 'example-7b' })
     const testGpu = await homeMachinesTest(deps, 'gpu_box')
     const testFallback = await homeMachinesTest(deps, 'fallback_box')
+    const testSlow = await homeMachinesTest(deps, 'slow_box')
     assert(
       testGpu.ok && testGpu.answers && testGpu.tools && /ran a test tool/.test(testGpu.summary) &&
-        testFallback.ok && testFallback.answers && !testFallback.tools && /did not run a test tool/.test(testFallback.summary),
-      'POST /api/backends/{name}/test reports answers, tools, and latency in plain words'
+        testFallback.ok && testFallback.answers && !testFallback.tools && /did not run a test tool/.test(testFallback.summary) &&
+        testSlow.ok && !testSlow.answers && testSlow.reason === 'slow' && /too slow|25 s/i.test(testSlow.summary),
+      'POST /api/backends/{name}/test reports answers, tools, latency, and "slow" in plain words'
     )
 
     // Delete fallback -> 409 in_use; delete gpu_box -> chatsMoved === 3; delete local -> refused locally
@@ -606,6 +873,11 @@ async function main(): Promise<void> {
       hmPanel.includes('homeMachines.save') &&
       hmPanel.includes('homeMachines.remove') &&
       hmPanel.includes('homeMachines.test') &&
+      hmPanel.includes('row.saved.model') &&
+      hmPanel.includes('row.saved.contextLimit') &&
+      hmPanel.includes('buildMachineSavePayload(') &&
+      hmPanel.includes("form.mode === 'edit'") &&
+      /homeMachines\.test\(name\)[\s\S]{0,200}await load\(\)/.test(hmPanel) &&
       !hmPanel.includes('daemon.write') &&
       ipcMainSrc.includes('carriesBackendKey(req.path, req.body)') &&
       ipcMainSrc.includes('IPC.HOME_MACHINES_PUT') &&

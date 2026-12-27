@@ -29,8 +29,16 @@ export function advertisesBackendSettings(subscribedPayload: unknown): boolean {
 
 export type MachinePlace = 'this_computer' | 'home_network' | 'tailnet' | 'internet'
 
+export interface HomeMachineSaved {
+  model: string | null
+  models: string[] | null
+  contextLimit: number | null
+}
+
 /** One row returned by `GET /api/backends` when `backend_settings` is enabled.
- *  Deliberately NEVER carries an API key or env variable name; only `keySet`. */
+ *  Deliberately NEVER carries an API key or env variable name; only `keySet`.
+ *  `saved` is what `prometheus.yaml` actually sets (null where omitted), distinct from
+ *  measured/detected `model` and `nCtx`. */
 export interface HomeMachineRow {
   name: string
   provider: string
@@ -53,6 +61,7 @@ export interface HomeMachineRow {
   keySet: boolean
   isFallback: boolean
   chats: number
+  saved: HomeMachineSaved
 }
 
 export interface CheckedModel {
@@ -65,6 +74,9 @@ export interface CheckedModel {
 export interface MachineCheckRequest {
   base_url: string
   api_key?: string
+  /** Optional saved machine name when re-checking during Edit, so Prometheus reuses its saved key
+   *  for the same scheme, host, and port. */
+  name?: string
 }
 
 export type MachineCheckResult =
@@ -88,9 +100,12 @@ export type MachineCheckResult =
 export interface MachineSaveRequest {
   name: string
   base_url: string
-  model?: string
-  models?: string[]
-  context_limit?: number
+  /** Omitted on Edit keeps current value; `null` clears; non-empty string sets. */
+  model?: string | null
+  /** Omitted keeps current value; `null` clears. Never populated with the server's whole list. */
+  models?: string[] | null
+  /** Omitted on Edit keeps current value; `null` clears; positive integer sets. */
+  context_limit?: number | null
   /** Omitted → keep saved key; `""` → remove saved key; non-empty → set/replace key. */
   api_key?: string
   confirm_internet?: boolean
@@ -115,7 +130,7 @@ export type MachineDeleteResult =
   | { ok: false; error: string; code: string | null; status: number | null }
 
 export type MachineTestResult =
-  | { ok: true; answers: boolean; tools: boolean; ms: number | null; summary: string }
+  | { ok: true; answers: boolean; tools: boolean; ms: number | null; reason: string | null; summary: string }
   | { ok: false; error: string; code: string | null; status: number | null }
 
 export type HomeMachinesListResult =
@@ -215,11 +230,103 @@ export function formatCheckSummary(
   return parts.join(', ')
 }
 
+/** Engines that serve a single model and name it themselves (`model`/`models` are never saved). */
+export const SINGLE_MODEL_PROVIDERS = new Set(['llama_cpp', 'tensorfold'])
+
+export function isSingleModelProvider(provider: string | null | undefined, engine?: string | null): boolean {
+  const p = (provider ?? '').trim().toLowerCase()
+  const e = (engine ?? '').trim().toLowerCase()
+  return SINGLE_MODEL_PROVIDERS.has(p) || p === 'llama.cpp' || SINGLE_MODEL_PROVIDERS.has(e) || e === 'llama.cpp'
+}
+
+export interface BuildMachineSaveInput {
+  mode: 'add' | 'edit'
+  name: string
+  baseUrl: string
+  model: string
+  contextLimit: string
+  apiKey: string
+  clearKey: boolean
+  confirmInternet: boolean
+  /** Detected provider/engine (on Add, llama_cpp and tensorfold omit `model`). */
+  provider?: string | null
+  engine?: string | null
+  /** On Edit, the row's `saved` values before any user edits. Only changed fields are sent. */
+  initialSaved?: {
+    model: string
+    contextLimit: string
+  }
+}
+
+/** Build the exact `PUT /api/backends/{name}` payload following CONTRACT v2:
+ *  - Add sends the one picked model (never the server's whole `models` list; omitted for llama.cpp/TensorFold).
+ *  - Edit starts from `saved` and sends ONLY what the person changed (`null` clears a previously saved value;
+ *    unchanged fields are omitted so measured windows/models are never saved). */
+export function buildMachineSavePayload(
+  input: BuildMachineSaveInput
+): { ok: true; payload: MachineSaveRequest } | { ok: false; error: string } {
+  const name = input.name.trim()
+  const baseUrl = input.baseUrl.trim()
+  const model = input.model.trim()
+  const ctxStr = input.contextLimit.trim()
+
+  let parsedCtx: number | undefined
+  if (ctxStr) {
+    const n = Number(ctxStr)
+    if (!Number.isInteger(n) || n <= 0) {
+      return { ok: false, error: 'Context limit must be a positive whole number.' }
+    }
+    parsedCtx = n
+  }
+
+  const payload: MachineSaveRequest = { name, base_url: baseUrl }
+
+  if (input.mode === 'add') {
+    if (model && !isSingleModelProvider(input.provider, input.engine)) {
+      payload.model = model
+    }
+    if (parsedCtx !== undefined) {
+      payload.context_limit = parsedCtx
+    }
+  } else {
+    const prevModel = (input.initialSaved?.model ?? '').trim()
+    const prevCtx = (input.initialSaved?.contextLimit ?? '').trim()
+    if (model !== prevModel) {
+      payload.model = model ? model : null
+    }
+    if (ctxStr !== prevCtx) {
+      payload.context_limit = parsedCtx !== undefined ? parsedCtx : null
+    }
+  }
+
+  const keyTrimmed = input.apiKey.trim()
+  if (input.mode === 'edit' && input.clearKey) {
+    payload.api_key = ''
+  } else if (keyTrimmed) {
+    payload.api_key = keyTrimmed
+  }
+
+  if (input.confirmInternet) {
+    payload.confirm_internet = true
+  }
+
+  return { ok: true, payload }
+}
+
 /** Plain-language summary of `POST /api/backends/{name}/test`. */
-export function formatTestSummary(answers: boolean, tools: boolean, ms: number | null): string {
+export function formatTestSummary(
+  answers: boolean,
+  tools: boolean,
+  ms: number | null,
+  reason?: string | null
+): string {
   const timing = typeof ms === 'number' && Number.isFinite(ms) ? ` in ${Math.round(ms)} ms` : ''
   if (answers && tools) return `Answered and ran a test tool${timing}.`
   if (answers && !tools) return `Answered${timing}, but did not run a test tool.`
+  const r = (reason ?? '').trim()
+  if (r === 'slow') return 'The machine was too slow to answer (gave up after 25 s).'
+  if (r && Object.hasOwn(HOME_MACHINE_ERRORS, r)) return HOME_MACHINE_ERRORS[r]
+  if (r && !SAFE_ERROR_CODE_RE.test(r)) return r
   return `Did not answer the test request${timing}.`
 }
 
@@ -306,6 +413,16 @@ function parsePlace(v: unknown): MachinePlace {
   return 'internet'
 }
 
+function parseSavedConfig(raw: unknown): HomeMachineSaved {
+  if (!isObj(raw)) return { model: null, models: null, contextLimit: null }
+  const ctx = num(raw.context_limit)
+  return {
+    model: str(raw.model),
+    models: Array.isArray(raw.models) ? strList(raw.models) : null,
+    contextLimit: ctx !== null && ctx > 0 ? Math.floor(ctx) : null
+  }
+}
+
 export function parseHomeMachineRow(raw: unknown): HomeMachineRow | null {
   if (!isObj(raw)) return null
   const name = str(raw.name)
@@ -333,7 +450,8 @@ export function parseHomeMachineRow(raw: unknown): HomeMachineRow | null {
     editable,
     keySet: raw.key_set === true,
     isFallback: raw.is_fallback === true,
-    chats: chatsRaw !== null && chatsRaw >= 0 ? Math.floor(chatsRaw) : 0
+    chats: chatsRaw !== null && chatsRaw >= 0 ? Math.floor(chatsRaw) : 0,
+    saved: parseSavedConfig(raw.saved)
   }
 }
 
@@ -361,20 +479,19 @@ export function parseMachineCheck(raw: unknown): MachineCheckResult {
   if (!isObj(raw)) {
     return { ok: false, reason: 'Prometheus returned an answer Beacon could not read.', code: null, status: null }
   }
-  if (raw.ok !== true) {
+  if (raw.ok !== true || str(raw.reason) !== null) {
     const rawReason = str(raw.reason)
     const rawDetail = str(raw.detail)
     const code = safeErrorCode(raw.error) ?? safeErrorCode(rawReason)
     let reason: string
     if (code && Object.hasOwn(HOME_MACHINE_ERRORS, code)) {
       reason = HOME_MACHINE_ERRORS[code]
-    } else if (rawReason && rawReason !== code) {
+    } else if (rawReason && !SAFE_ERROR_CODE_RE.test(rawReason)) {
       reason = rawReason
-    } else if (rawDetail) {
+    } else if (rawDetail && !SAFE_ERROR_CODE_RE.test(rawDetail)) {
       reason = rawDetail
-    } else if (rawReason) {
-      reason = rawReason
     } else {
+      // setup-probe.md: an unknown reason is read as "could not check", never as found.
       reason = 'Could not check that address.'
     }
     return { ok: false, reason, code, status: null }
@@ -424,12 +541,14 @@ export function parseMachineTest(raw: unknown): MachineTestResult {
   const answers = raw.answers
   const tools = raw.tools === true
   const ms = num(raw.ms)
+  const reason = str(raw.reason)
   return {
     ok: true,
     answers,
     tools,
     ms,
-    summary: formatTestSummary(answers, tools, ms)
+    reason,
+    summary: formatTestSummary(answers, tools, ms, reason)
   }
 }
 
@@ -464,6 +583,7 @@ export const HOME_MACHINE_ERRORS: Record<string, string> = {
   internet_backend: 'Your chats will be sent to this address. Confirm before saving.',
   remote_backend: 'Your chats will be sent to this address. Confirm before saving.',
   bad_key: 'Prometheus would not accept that key (it is too long or contains unsupported characters).',
+  key_for_other_host: 'The address changed, so enter a new API key or remove the saved key before saving.',
   bad_model: 'Prometheus did not accept that model name.',
   bad_context_limit: 'Context limit must be a positive whole number.',
   config_changed: 'prometheus.yaml changed while this was being saved, so nothing was saved. Refresh and try again.',
@@ -474,9 +594,45 @@ export const HOME_MACHINE_ERRORS: Record<string, string> = {
   probe_failed: 'That address did not answer like a supported model server.',
   auth_failed: 'The server refused the key (or needs one).',
   unauthorized: 'The server refused the key (or needs one).',
+  // setup-probe.md reasons (for Check, PUT 400 refusals, and per-model reasons)
+  needs_key: 'This server needs an API key (it refused the check without one).',
+  not_ai: 'Something answered at that address, but it does not look like a supported model server.',
+  no_answer: 'Nothing answered at that address in time.',
+  refused: 'That address refused the connection (nothing is listening on that port).',
+  name_not_found: 'Could not find a computer with that name on the network.',
+  short_context: 'The model context window is too small for Prometheus (needs at least 24k).',
+  none_loaded: 'No model is loaded in that server right now. Load a model there and check again.',
+  no_chat: 'That server only serves models that cannot chat (such as embeddings).',
+  no_models: 'That server answered, but it has no models available.',
+  bad_target: 'Enter a valid http:// or https:// address for the model server.',
+  slow: 'The machine was too slow to answer (gave up after 25 s).',
   too_large: 'The server answered with too much data to read.',
   too_many: 'Too many machines are already saved.',
   registry_unavailable: 'Prometheus started without a backend registry.'
+}
+
+/** Short plain-language labels for per-model `reason` codes from `POST /api/backends/check`. */
+export const MODEL_REASON_WORDS: Record<string, string> = {
+  short_context: 'context window too small',
+  none_loaded: 'not loaded',
+  no_chat: 'cannot chat',
+  no_models: 'no models available',
+  needs_key: 'needs an API key',
+  not_ai: 'not a supported model server',
+  no_answer: 'did not answer in time',
+  refused: 'connection refused',
+  name_not_found: 'host name not found',
+  bad_target: 'invalid address'
+}
+
+/** Translate a per-model `reason` code from `POST /api/backends/check` into plain words. */
+export function modelReasonWords(reason: string | null | undefined): string | null {
+  const r = (reason ?? '').trim()
+  if (!r) return null
+  if (Object.hasOwn(MODEL_REASON_WORDS, r)) return MODEL_REASON_WORDS[r]
+  if (Object.hasOwn(HOME_MACHINE_ERRORS, r)) return HOME_MACHINE_ERRORS[r]
+  if (SAFE_ERROR_CODE_RE.test(r)) return 'not usable'
+  return r
 }
 
 /** Pull the JSON error body out of RestClient's `"HTTP nnn: METHOD path — <body>"` message. */
@@ -501,17 +657,19 @@ export function extractErrorCode(rawBody: string): string | null {
 export function homeMachineErrorWords(rawMsg: string): { message: string; code: string | null } {
   const body = extractErrorBody(rawMsg)
   let code: string | null = null
+  let reasonCode: string | null = null
   let detail: string | null = null
   try {
     const parsed: unknown = JSON.parse(body)
     if (isObj(parsed)) {
-      if (typeof parsed.error === 'string' && /^[a-z0-9_]{1,48}$/.test(parsed.error)) {
-        code = parsed.error
-      }
-      if (typeof parsed.detail === 'string' && parsed.detail.trim()) {
-        detail = parsed.detail.trim().slice(0, 240)
-      } else if (typeof parsed.reason === 'string' && parsed.reason.trim()) {
-        detail = parsed.reason.trim().slice(0, 240)
+      code = safeErrorCode(parsed.error)
+      reasonCode = safeErrorCode(parsed.reason)
+      const rawDetail = str(parsed.detail)
+      const rawReason = str(parsed.reason)
+      if (rawDetail && !SAFE_ERROR_CODE_RE.test(rawDetail)) {
+        detail = rawDetail.slice(0, 240)
+      } else if (rawReason && !SAFE_ERROR_CODE_RE.test(rawReason)) {
+        detail = rawReason.slice(0, 240)
       }
     }
   } catch {
@@ -520,14 +678,17 @@ export function homeMachineErrorWords(rawMsg: string): { message: string; code: 
   if (code && Object.hasOwn(HOME_MACHINE_ERRORS, code)) {
     return { message: HOME_MACHINE_ERRORS[code], code }
   }
-  if (detail) return { message: detail, code }
+  if (reasonCode && Object.hasOwn(HOME_MACHINE_ERRORS, reasonCode)) {
+    return { message: HOME_MACHINE_ERRORS[reasonCode], code: code ?? reasonCode }
+  }
+  if (detail) return { message: detail, code: code ?? reasonCode }
   if (/timeout|aborted/i.test(rawMsg)) {
     return { message: 'The request timed out before the server answered.', code: 'timeout' }
   }
   if (/not connected|ECONNREFUSED|fetch failed/i.test(rawMsg)) {
     return { message: 'Beacon is not connected to Prometheus right now.', code: 'not_connected' }
   }
-  return { message: 'Prometheus could not complete that request.', code }
+  return { message: 'Prometheus could not complete that request.', code: code ?? reasonCode }
 }
 
 function bodyHasApiKey(value: unknown, depth = 0): boolean {
@@ -689,6 +850,11 @@ export function scrubMachineRow(row: HomeMachineRow | null, key: string): HomeMa
     error: s(row.error),
     changedAt: s(row.changedAt),
     loadedModels: row.loadedModels.map((x) => scrubMachineKey(x, k)),
-    availableModels: row.availableModels.map((x) => scrubMachineKey(x, k))
+    availableModels: row.availableModels.map((x) => scrubMachineKey(x, k)),
+    saved: {
+      model: s(row.saved.model),
+      models: row.saved.models ? row.saved.models.map((x) => scrubMachineKey(x, k)) : null,
+      contextLimit: row.saved.contextLimit
+    }
   }
 }
