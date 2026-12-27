@@ -1,6 +1,7 @@
 import { advertisesGitStatus } from '@shared/git-daemon'
 import { advertisesBotCapabilities, botCapabilitiesEqual, type BotCapabilities } from '@shared/bots'
 import { advertisesPillars } from '@shared/pillars'
+import { advertisesBackendSettings } from '@shared/home-machines'
 import { advertisesApprovalCritical, rawToApproval, type RawApprovalPush } from '@shared/approval-push'
 import { argumentsIncomplete } from '@shared/approval-arguments'
 import { APPROVAL_CRITICAL_WAIT_MS, CAP_INITIAL, approveRefusal, capStep, isApprovalAnswerPath, noteArgumentsCut, noteCritical, type ApprovalSurface, type CapEvent, type CapState } from '@shared/approval-critical'
@@ -108,6 +109,7 @@ export class ConnectionManager extends EventEmitter {
             this.setGitStatus(advertisesGitStatus(ev.payload))
             this.setBotCapabilities(advertisesBotCapabilities(ev.payload))
             this.setPillars(advertisesPillars(ev.payload))
+            this.setBackendSettings(advertisesBackendSettings(ev.payload))
           }
           // What each request said about being critical, kept for the answer (resolveApproval).
           // A request that is answered is done: its id is not held against a later request that happens to reuse it.
@@ -187,6 +189,7 @@ export class ConnectionManager extends EventEmitter {
     this.capEvent('stop')
     this.clearBotCapabilities()
     this.clearPillars()
+    this.clearBackendSettings()
     this.socket.stop()
   }
 
@@ -194,6 +197,7 @@ export class ConnectionManager extends EventEmitter {
   reconnect(): void {
     this.clearBotCapabilities()
     this.clearPillars()
+    this.clearBackendSettings()
     this.socket.stop()
     this.start()
   }
@@ -203,6 +207,7 @@ export class ConnectionManager extends EventEmitter {
     this.refused = words
     this.botCapabilities = null
     this.pillars = null
+    this.backendSettings = null
     this.status = {
       state: 'failed',
       gateway: this.status.gateway,
@@ -312,6 +317,21 @@ export class ConnectionManager extends EventEmitter {
     if (this.pillars === null) return
     this.pillars = null
     const { pillars: _old, ...rest } = this.status
+    this.status = rest
+    this.emit('status', this.status)
+  }
+  /** Whether this connection's Prometheus advertised `backend_settings` (null: not said yet, or not connected). */
+  private backendSettings: boolean | null = null
+  private setBackendSettings(said: boolean): void {
+    if (this.backendSettings === said) return
+    this.backendSettings = said
+    this.status = { ...this.status, backendSettings: said }
+    this.emit('status', this.status)
+  }
+  private clearBackendSettings(): void {
+    if (this.backendSettings === null) return
+    this.backendSettings = null
+    const { backendSettings: _old, ...rest } = this.status
     this.status = rest
     this.emit('status', this.status)
   }
@@ -567,6 +587,7 @@ export class ConnectionManager extends EventEmitter {
     if (state !== 'connected') this.gitStatus = null // the next connection's `subscribed` says again
     if (state !== 'connected') this.botCapabilities = null
     if (state !== 'connected') this.pillars = null
+    if (state !== 'connected') this.backendSettings = null
     this.status = {
       state,
       gateway: this.status.gateway,
@@ -581,6 +602,7 @@ export class ConnectionManager extends EventEmitter {
       ...(this.gitStatus !== null ? { gitStatus: this.gitStatus } : {}),
       ...(this.botCapabilities !== null ? { botCapabilities: this.botCapabilities } : {}),
       ...(this.pillars !== null ? { pillars: this.pillars } : {}),
+      ...(this.backendSettings !== null ? { backendSettings: this.backendSettings } : {}),
       ...(this.refused ? { refused: this.refused } : {}),
       ...(this.identity ? { identity: this.identity } : {})
     }

@@ -189,6 +189,7 @@
     "smoke:workers": "ELECTRON_RUN_AS_NODE=1 electron out/main/workers-smoke.js",
     "smoke:bots": "ELECTRON_RUN_AS_NODE=1 electron out/main/bots-smoke.js",
     "smoke:pillars": "ELECTRON_RUN_AS_NODE=1 electron out/main/pillars-smoke.js",
+    "smoke:home-machines": "ELECTRON_RUN_AS_NODE=1 electron out/main/home-machines-smoke.js",
     "smoke:custom-skin": "ELECTRON_RUN_AS_NODE=1 electron out/main/custom-skin-smoke.js",
     "smoke:retire-optimistic": "ELECTRON_RUN_AS_NODE=1 electron out/main/retire-optimistic-smoke.js",
     "smoke:context-meter": "node scripts/context-meter-smoke.mjs",
