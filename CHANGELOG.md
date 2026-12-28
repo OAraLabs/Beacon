@@ -4,6 +4,29 @@ Beacon's releases, newest first. Installers for each published version are on th
 [Releases](https://github.com/OAraLabs/beacon/releases) page, which is also the update feed: Beacon 0.3.0 and
 later update themselves.
 
+## 0.6.10 (2026-12-27)
+
+Beacon 0.6.10 lets you add, edit, test and remove home machines right under **Config → Models**, and choose any
+saved home machine as your main model.
+
+> **Prometheus version note:** these controls (`#180`, `#181`) need **Prometheus 0.10.8**. Older versions (such as
+> 0.10.7) simply don't show them, so **Config → Models** stays as it is.
+
+### Models & Home Machines
+- **Add, edit, test and remove home machines (`#180`,** needs Prometheus 0.10.8). Under **Config → Models → Your
+  own hardware**, click **+ Add a machine**, enter its address (and an optional API key), click **Check** to see
+  what server and models are running there in plain words, pick a model, give it a short name and save — no config
+  file to edit and no restart needed. Each saved machine has **Edit** (sending only what you changed), **Test**
+  (running a quick tool check and refreshing its status) and **Remove** (showing how many chats go back to the
+  main model). Addresses on the internet ask for confirmation before saving, and API keys go straight to the main
+  process and are never shown back.
+- **Choose a home machine as your main model (`#181`,** needs Prometheus 0.10.8). Saved machines appear first
+  under **Main model → Who runs it** with their name, engine and model. Picking one saves it and offers **Restart
+  now**; **Now** and **After a restart** name the machine when it runs on your own hardware. Switching from your
+  own hardware to a cloud company tells you where your own hardware was saved so you can always switch back, and
+  editing a machine that is also your main model reminds you to choose it again under **Main model** if you change
+  its address.
+
 ## 0.6.9 (2026-12-24)
 
 Beacon 0.6.9 adds the Pillars settings page, makes Terminal's tailnet SSH buttons work with your SSH config and
