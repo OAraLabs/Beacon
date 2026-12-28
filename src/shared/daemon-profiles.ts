@@ -31,6 +31,7 @@ import { VOICE_DEVICE_FALLBACK_KEY, VOICE_HANDS_FREE_KEY, VOICE_PTT_KEY } from '
 import { BLACKBOARD_MISSION_KEY, BLACKBOARD_REPO_KEY } from './blackboard'
 import { ARMILLA_FRAME_KEY } from './armilla-model'
 import { SSH_USERS_STORAGE_KEY } from './tailscale'
+import { MACHINE_PICTURES_KEY } from './machine-picture'
 
 /** hello's `fp`: the first 16 hex of the SHA-256 of the instance key, which Prometheus never regenerates. */
 export const FP_PATTERN = /^[0-9a-f]{16}$/
@@ -72,7 +73,8 @@ export const PROMETHEUS_SETTING_KEYS: readonly string[] = [
   VOICE_DEVICE_FALLBACK_KEY,
   // The Blackboard mission attached to THIS Prometheus (@shared/blackboard).
   BLACKBOARD_REPO_KEY,
-  BLACKBOARD_MISSION_KEY
+  BLACKBOARD_MISSION_KEY,
+  MACHINE_PICTURES_KEY // the pictures chosen for THIS Prometheus's devices and home machines (@shared/machine-picture)
 ]
 
 /** This Beacon's own, whichever Prometheus is open. */

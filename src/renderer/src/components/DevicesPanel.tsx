@@ -15,9 +15,11 @@ import {
   type DevicePlatform,
   type MintedDevice
 } from '@shared/devices'
-import { devicePicture, type MachineKind } from '@shared/machine-picture'
+import { deviceKey, devicePicture, gpuWords, type MachineKind } from '@shared/machine-picture'
+import { usePictureChoices } from '../picture-choices'
 import { Icon } from './Icon'
 import { MachinePicture } from './MachinePicture'
+import { PictureButton, PicturePicker } from './PicturePicker'
 import { qrSvg } from '../qr'
 import type { WaitingRequest } from '@shared/join-owner'
 import { OWNER_COPY } from '@shared/owner-strings'
@@ -116,6 +118,8 @@ export function DevicesPanel() {
   const [showRevoked, setShowRevoked] = useState(false)
   /** The drawing for the computer Beacon runs on: read there, held here, sent nowhere. */
   const [thisComputer, setThisComputer] = useState<MachineKind | null>(null)
+  const { choices, choose } = usePictureChoices()
+  const [picking, setPicking] = useState<DeviceDTO | null>(null)
   // An approved device lists only itself (it may sign itself out); adding a device is the owner's (POST /api/devices is refused), so
   // there is no Enrol to press, only the note.
   const limited = useDeviceRole() === 'limited'
@@ -245,16 +249,24 @@ export function DevicesPanel() {
     </button>
   )
 
+  const lookOf = (d: DeviceDTO) => devicePicture(d, thisComputer, choices.get(deviceKey(d.id)))
+
   const deviceCard = (d: DeviceDTO) => {
-    const pic = devicePicture(d, thisComputer)
+    const look = lookOf(d)
     return (
       <li key={d.id} className="device-card" data-testid="device-card" data-device={d.id}>
         <div className="device-card-picture">
-          <MachinePicture kind={pic.kind} width={114} />
+          <PictureButton name={d.name} look={look} width={114} onClick={() => setPicking(d)} />
+          {look.gpus > 0 ? (
+            <span className="device-card-gpus" aria-hidden>
+              {Array.from({ length: look.gpus }, (_, i) => <MachinePicture key={i} kind="gpu-card" width={28} />)}
+            </span>
+          ) : null}
         </div>
         {deviceName(d, 'device-card-name')}
         <div className="device-card-facts">
-          <span>{pic.label}</span>
+          <span>{look.label}</span>
+          {look.gpus > 0 ? <span className="device-mark">{gpuWords(look.gpus)}</span> : null}
           {marks(d)}
         </div>
         <div className="device-card-foot">
@@ -268,16 +280,16 @@ export function DevicesPanel() {
   // ONE row renderer for both groups below the cards: a tombstone that drifted from a live row (different columns, a Revoke button that
   // cannot work) would be a second thing to keep right.
   const deviceRow = (d: DeviceDTO) => {
-    const pic = devicePicture(d, thisComputer)
+    const look = lookOf(d)
     return (
       <li key={d.id} className="device-row" data-testid="device-row" data-device={d.id}>
         <span className="device-row-picture">
-          <MachinePicture kind={pic.kind} width={36} />
+          {d.revoked_at ? <MachinePicture kind={look.kind} width={36} /> : <PictureButton name={d.name} look={look} width={36} onClick={() => setPicking(d)} />}
         </span>
         {deviceName(d, 'device-row-name')}
         <span className="device-row-facts">
           {marks(d)}
-          <span className="device-row-label">{pic.label}</span>
+          <span className="device-row-label">{look.gpus > 0 ? `${look.label} · ${gpuWords(look.gpus)}` : look.label}</span>
           {seen(d)}
           {d.revoked_at ? null : revokeButton(d)}
         </span>
@@ -287,6 +299,15 @@ export function DevicesPanel() {
 
   return (
     <div style={panel}>
+      {picking ? (
+        <PicturePicker
+          name={picking.name}
+          automatic={devicePicture(picking, thisComputer)}
+          current={choices.get(deviceKey(picking.id))}
+          onChoose={(c) => choose(deviceKey(picking.id), c)}
+          onClose={() => setPicking(null)}
+        />
+      ) : null}
       <div style={head}>
                 <span style={{ fontSize: 11, color: 'var(--c-text-dim)' }}>
           {rows === null ? 'loading…' : `${live} enrolled`}

@@ -11,7 +11,7 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, onClose: () =
   close.current = onClose
   useEffect(() => {
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    const items = (): HTMLElement[] => [...(ref.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((e) => e.getClientRects().length > 0)
+    const items = (): HTMLElement[] => [...(ref.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((e) => e.tabIndex >= 0 && e.getClientRects().length > 0)
     if (!ref.current?.contains(document.activeElement)) (items()[0] ?? ref.current)?.focus()
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {

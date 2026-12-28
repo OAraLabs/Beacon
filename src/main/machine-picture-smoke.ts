@@ -9,7 +9,11 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { MACHINE_KINDS, MACHINE_LABEL, devicePicture, macModelKind } from '@shared/machine-picture'
+import {
+  MACHINE_KINDS, MACHINE_LABEL, MACHINE_PICTURES_KEY, MAX_GPUS, deviceKey, devicePicture, holdsGpus, homeMachineKey, homeMachinePicture,
+  macModelKind, parsePictureChoices, savePictureChoice, withPictureChoice
+} from '@shared/machine-picture'
+import { settingScope } from '@shared/daemon-profiles'
 import { thisComputerPicture } from './this-computer-picture'
 
 let failures = 0
@@ -76,7 +80,63 @@ async function main(): Promise<void> {
   assert(!/https?:|<image|<img|<use|url\(|href|\bimport\([^)]*\)|\.(svg|png|jpe?g|webp)\b/i.test(art), 'nothing is loaded: no address, image file or outside reference')
   assert(!/(fill|stroke)="(?!none|currentColor)/.test(art), "they take the theme's colour, never one of their own")
 
-  const MIN_CHECKS = 43
+  console.log('\n[smoke] === 5. a chosen picture: what is saved, and what is not ===')
+  {
+    const phone = deviceKey('d-1')
+    const box = homeMachineKey('gpu_box')
+    let raw = withPictureChoice(null, box, { picture: 'gpu-tower', gpus: 2 })
+    assert(raw === '{"machine:gpu_box":{"picture":"gpu-tower","gpus":2}}', 'saved: the picture and the number of GPUs, under the name Prometheus uses, and nothing else', raw)
+    raw = withPictureChoice(raw, phone, { picture: 'ipad', gpus: 3 })
+    const both = parsePictureChoices(raw)
+    assert(both.get(phone)?.picture === 'ipad' && both.get(phone)?.gpus === 0, 'a picture that holds no GPUs saves none')
+    assert(both.get(box)?.gpus === 2, 'changing one machine leaves the others')
+    assert(devicePicture({ platform: 'ios' }, null, both.get(phone)).label === 'iPad' && devicePicture({ platform: 'macos', is_self: true }, 'mac-mini', { picture: 'mac-studio', gpus: 0 }).kind === 'mac-studio', "the person's choice wins, over this Mac's own picture too")
+    assert(homeMachinePicture(both.get(box)).label === 'GPU tower' && homeMachinePicture().kind === 'box', 'a home machine: the choice, else the plain box')
+    assert(withPictureChoice(raw, phone, null) === '{"machine:gpu_box":{"picture":"gpu-tower","gpus":2}}', 'Automatic removes the entry')
+    const odd = '{"device:a":{"picture":"hoverboard","gpus":9},"device:b":{"picture":"gpu-tower","gpus":9},"device:c":{"picture":"gpu-tower","gpus":-1},"device:d":{"picture":"gpu-tower","gpus":1.5},"device:e":null,"device:f":7,"device:g":{"gpus":3},"device:h":{},"device:i":[]}'
+    const p = parsePictureChoices(odd)
+    assert(p.get('device:a')?.picture === 'box' && p.get('device:b')?.gpus === MAX_GPUS && p.get('device:c')?.gpus === 0 && p.get('device:d')?.gpus === 0 && p.size === 4, 'an unknown picture is the plain box, a count outside 0 to 4 is brought inside, and an entry with no picture is no choice')
+    assert(withPictureChoice(odd, 'device:b', null).includes('"device:a":{"picture":"hoverboard","gpus":9}'), 'one a newer Beacon saved is kept as it was')
+    for (const bad of ['', 'not json', '[]', 'null', '7', '"x"']) assert(parsePictureChoices(bad).size === 0 && withPictureChoice(bad, box, { picture: 'box', gpus: 0 }) === '{"machine:gpu_box":{"picture":"box","gpus":0}}', `a damaged setting (${JSON.stringify(bad)}) reads as nothing chosen, and can be written again`)
+    assert(withPictureChoice(withPictureChoice(null, '__proto__', { picture: 'box', gpus: 1 }), 'constructor', { picture: 'box', gpus: 0 }) === '{"__proto__":{"picture":"box","gpus":1},"constructor":{"picture":"box","gpus":0}}', 'an awkward key is only a key')
+    assert(MACHINE_KINDS.filter(holdsGpus).join(' ') === 'mac-pro dgx-spark gpu-tower gpu-card cloud-gpu rack-server mini-pc windows-laptop box', 'GPUs are asked about only for machines that hold them')
+    assert(settingScope(MACHINE_PICTURES_KEY) === 'prometheus', 'kept with the Prometheus it is about')
+    // Saving, against a store as slow and as faulty as we like.
+    let stored: string | null = null
+    let broken = false
+    const keys = new Set<string>()
+    const store = {
+      get: async (k: string) => {
+        keys.add(k)
+        const asked = stored // what it was when asked, not when the answer arrives
+        await new Promise((r) => setTimeout(r, 20))
+        return asked
+      },
+      set: async (k: string, v: string) => {
+        keys.add(k)
+        if (broken) throw new Error('disk full')
+        stored = v
+      }
+    }
+    await Promise.all([savePictureChoice(store, box, { picture: 'gpu-tower', gpus: 2 }), savePictureChoice(store, phone, { picture: 'ipad', gpus: 0 })])
+    assert(stored === '{"machine:gpu_box":{"picture":"gpu-tower","gpus":2},"device:d-1":{"picture":"ipad","gpus":0}}', 'two saves at once: both stay', String(stored))
+    broken = true
+    const refused = await savePictureChoice(store, box, null).then(() => false, () => true)
+    broken = false
+    assert(refused && (await savePictureChoice(store, phone, null)) === '{"machine:gpu_box":{"picture":"gpu-tower","gpus":2}}', 'a save that fails says so, and the next one works')
+    assert([...keys].join() === MACHINE_PICTURES_KEY, 'and one setting is all it touches', [...keys].join())
+    // What is saved is under a name or an id, never an address: each page hands over exactly this.
+    const handed = (file: string): string => [...code(file).matchAll(/(?:deviceKey|homeMachineKey)\([^)]*\)/g)].map((m) => m[0]).join(' ')
+    const machinesPage = code('src/renderer/src/components/HomeMachinesPanel.tsx')
+    assert(handed('src/renderer/src/components/HomeMachinesPanel.tsx') === 'homeMachineKey(picking) homeMachineKey(picking) homeMachineKey(row.name)' && [...machinesPage.matchAll(/setPicking\(([^)]*)\)/g)].map((m) => m[1]).join(' ') === 'null row.name', "a home machine's choice is saved under its name", handed('src/renderer/src/components/HomeMachinesPanel.tsx'))
+    assert(/^(deviceKey\((d|picking)\.id\) ?)+$/.test(handed('src/renderer/src/components/DevicesPanel.tsx')), "a device's under the id Prometheus gave it", handed('src/renderer/src/components/DevicesPanel.tsx'))
+    const saving = ['src/shared/machine-picture.ts', 'src/renderer/src/picture-choices.ts', 'src/renderer/src/components/PicturePicker.tsx'].map(code).join('\n')
+    assert(!/console\.|localStorage/.test(saving), 'and it is written nowhere else, a log included')
+    assert(/\.filter\(\(e\) => e\.tabIndex >= 0 && /.test(code('src/renderer/src/components/useDialogFocus.ts')), 'Tab goes past a control that is not a Tab stop (the pictures not chosen)')
+    assert(using(/savePictureChoice/) === 'src/renderer/src/picture-choices.ts src/shared/machine-picture.ts' && using(/withPictureChoice/) === 'src/shared/machine-picture.ts' && !/daemon\.|fetch|homeMachines\./.test(code('src/renderer/src/picture-choices.ts') + code('src/renderer/src/components/PicturePicker.tsx')), 'one place writes it, and neither it nor the picker talks to Prometheus')
+  }
+
+  const MIN_CHECKS = 68
   if (checks < MIN_CHECKS) assert(false, `only ${checks} checks ran, expected at least ${MIN_CHECKS}`)
   console.log(`\n[smoke] outcome: ${failures === 0 ? 'PASS ✓' : `FAIL ✗ (${failures})`} (${checks} checks)`)
   process.exit(failures === 0 ? 0 : 1)

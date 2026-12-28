@@ -11,6 +11,9 @@ later update themselves.
   owner device and one allowed computer use. Devices not seen in 30 days are a compact list below the cards, and
   revoked ones stay folded away. This Beacon's own card, when it is in the list, shows which Mac it runs on: that is
   read on this Mac and is not sent to Prometheus.
+- **Change a machine's picture:** click it, on a device's card or beside a home machine in **Config → Models → Your own
+  hardware**, and pick from 19 drawings (Mac mini, Mac Studio, DGX Spark, GPU tower, rack server and more), with how
+  many GPUs are in it, 0 to 4. The choice is saved on this computer and not sent to Prometheus.
 
 ## 0.6.10 (2026-12-27)
 
