@@ -899,7 +899,7 @@ function BackendTable({ status, onlyProblems, onLoad }: { status: AgentStatusDTO
         <tbody>
           <tr>
             <td style={{ ...td, width: 90, color: 'var(--ink)' }}>{cloud ? 'main model' : 'local'}</td>
-            <td style={td} title={cloud ? defaultRowLabel(main, []) : undefined}>{status.provider ?? 'local'} · {shortModel(status.model)}</td>
+            <td style={td} title={cloud ? defaultRowLabel(main, []) : undefined} data-untrusted>{status.provider ?? 'local'} · {shortModel(status.model)}</td>
             <td style={{ ...td, width: 150 }}><span style={stateChip('ok')}><span style={dot('ok')} />{cloud ? 'default' : 'default · no key needed'}</span></td>
           </tr>
         </tbody>
@@ -954,19 +954,19 @@ function BackendTable({ status, onlyProblems, onLoad }: { status: AgentStatusDTO
             return (
               <Fragment key={name}>
                 <tr data-testid="backend-row" data-state={st.label}>
-                  <td style={{ ...td, color: 'var(--ink)' }} title={name}>
+                  <td style={{ ...td, color: 'var(--ink)' }} title={name} data-untrusted>
                     {name}
                     {name === 'local' ? <span style={{ color: 'var(--ink3)' }}> · default</span> : null}
                   </td>
-                  <td style={td} title={`${bk.provider ?? '?'} · ${bk.model_path ?? bk.model ?? ''}`}>
+                  <td style={td} title={`${bk.provider ?? '?'} · ${bk.model_path ?? bk.model ?? ''}`} data-untrusted>
                     {bk.provider ?? '?'} · {shortModel(bk.model_path ?? bk.model)}
                     {pulled.length > 0 ? (
-                      <button style={{ ...countChip, marginLeft: 8 }} onClick={() => setExpanded(isOpen ? null : name)} aria-expanded={isOpen} title={pulled.join(', ')}>
+                      <button style={{ ...countChip, marginLeft: 8 }} onClick={() => setExpanded(isOpen ? null : name)} aria-expanded={isOpen} title={pulled.join(', ')} data-untrusted>
                         {pulled.length} pulled
                       </button>
                     ) : null}
                   </td>
-                  <td style={{ ...td, color: 'var(--ink4)' }} title={bk.base_url ?? ''}>{bk.base_url ?? '—'}</td>
+                  <td style={{ ...td, color: 'var(--ink4)' }} title={bk.base_url ?? ''} data-untrusted>{bk.base_url ?? '—'}</td>
                   <td style={{ ...td, color: 'var(--ink4)' }}>{bk.n_ctx ? `${Math.round(bk.n_ctx / 1024)}k` : '—'}</td>
                   <td style={{ ...td, color: 'var(--ink4)' }}>{typeof bk.latency_ms === 'number' ? `${Math.round(bk.latency_ms)}ms` : '—'}</td>
                   <td
@@ -979,6 +979,7 @@ function BackendTable({ status, onlyProblems, onLoad }: { status: AgentStatusDTO
                     ]
                       .filter(Boolean)
                       .join(' ') || undefined}
+                    data-untrusted
                   >
                     <span style={stateChip(st.tone)}>
                       <span style={dot(st.tone)} />

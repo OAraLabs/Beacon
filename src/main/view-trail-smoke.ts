@@ -2,6 +2,8 @@
 // so a view that jumps (Settings opened from Chats, Mission Control behind it) explains itself next time.
 //
 //   npm run build && npm run smoke:view-trail
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { clickName, inputLabel, keepTail, pushStep, trailLine, VIEW_TRAIL_KEEP, type ViewStep } from '@shared/view-trail'
 
 let failures = 0
@@ -47,6 +49,38 @@ console.log('\n[smoke] === what an input is called (never what was typed) ===')
   const el = (tagName: string, attrs: Record<string, string>): Parameters<typeof clickName>[0] => ({ tagName, getAttribute: (n) => attrs[n] ?? null, hasAttribute: (n) => n in attrs })
   assert(clickName(el('BUTTON', { title: 'Refresh', 'aria-label': 'Refresh devices' })) === 'Refresh' && clickName(el('BUTTON', { 'aria-label': 'Send' })) === 'Send', "a control goes by its tooltip, else its label")
   assert(clickName(el('DIV', { title: "Alex's iPhone", 'data-untrusted': '' })) === 'div' && clickName(el('BUTTON', {})) === 'button' && clickName(null) === 'page', "a device's name is never written down: only what kind of thing was clicked")
+}
+
+console.log('\n[smoke] === the home machines table: no address, model, machine name or raw error is written down ===')
+{
+  // Every form of it: the one that can be edited, and the read-only ones (an older Prometheus's list, or one row for the main model).
+  const from = (file: string, start: string, end: string): string => {
+    const text = readFileSync(join(process.cwd(), 'src/renderer/src/components', file), 'utf8')
+    const at = text.indexOf(start)
+    return at < 0 ? '' : text.slice(at, text.indexOf(end, at))
+  }
+  /** The opening tag around `at`, to the `>` that ends it (not one inside its braces). */
+  const tagAround = (text: string, at: number): string => {
+    const open = text.slice(0, at).search(/<[a-z]+(?![\s\S]*<[a-z])/)
+    let depth = 0
+    for (let i = open; i < text.length; i++) {
+      if (text[i] === '{') depth++
+      else if (text[i] === '}') depth--
+      else if (text[i] === '>' && depth === 0) return text.slice(open, i + 1)
+    }
+    return ''
+  }
+  for (const [what, table, tooltips] of [
+    ['editable', from('HomeMachinesPanel.tsx', 'data-testid="backend-table"', '</table>'), ['row.modelPath ??', 'row.availableModels.join', 'row.baseUrl ??', 'row.error']],
+    ['read-only', from('ModelKeysTab.tsx', 'function BackendTable(', '\n}\n'), ['defaultRowLabel(main', 'title={name}', 'bk.model_path ??', 'pulled.join', 'bk.base_url ??', 'bk.error']]
+  ] as const) {
+    const label = /(?:title|aria-label)=\{/
+    const tags = [...table.matchAll(new RegExp(label, 'g'))]
+      .map((m) => tagAround(table, m.index))
+      .filter((t) => /base_?url|model_?path|\.model\b|models|pulled|defaultRowLabel|\.error\b|=\{name\}/i.test(t.slice(t.search(label))))
+    assert(tags.length === tooltips.length && tooltips.every((t, i) => tags[i].includes(t)), `${what}: the labels with an address, a model, a machine's name or a raw error are the ones expected`, tags)
+    assert(tags.length > 0 && tags.every((t) => /\sdata-untrusted[\s>]/.test(t)), `${what}: each of them is marked, so a click on it is not written down`, tags.filter((t) => !/\sdata-untrusted[\s>]/.test(t)))
+  }
 }
 
 console.log('\n[smoke] === the file stays small ===')

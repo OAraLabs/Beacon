@@ -43,7 +43,8 @@ export function inputLabel(i: Input): string {
   return `key ${mods}${i.key}`
 }
 
-/** What a clicked control is called in the trail: its own words, but not those of anything marked `data-untrusted` (a device's name). */
+/** What a clicked control is called in the trail: its own words, but not those of anything marked `data-untrusted` (a device's name, a home machine's
+ *  address). The mark counts on the control itself: a button inside a marked cell needs its own. */
 export function clickName(el: { tagName: string; getAttribute(name: string): string | null; hasAttribute(name: string): boolean } | null | undefined): string {
   if (!el) return 'page'
   const own = el.hasAttribute('data-untrusted') ? null : el.getAttribute('title') || el.getAttribute('aria-label')
