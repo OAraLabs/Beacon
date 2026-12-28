@@ -10786,7 +10786,121 @@ button.git-file:focus-visible {
   color: var(--ink4);
 }
 
-
-
-
-
+/* ── Config → Devices: a card per machine ───────────────────────────────────────────────────── */
+.device-cards,
+.device-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.device-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 12px;
+}
+.device-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 14px 12px 10px;
+  border: 1px solid var(--line2);
+  border-radius: 9px;
+  background: var(--node);
+}
+.device-card-picture {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 6px;
+  color: var(--geo-strong);
+}
+.device-card-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.device-card-facts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: 11px;
+  color: var(--ink2);
+}
+.device-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 6px;
+}
+.device-mark {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border: 1px solid var(--line2);
+  border-radius: 999px;
+  font-size: 10px;
+  color: var(--ink2);
+}
+/* The words carry the state; the dot repeats it as a shape (filled, ring, dashed ring), so it never rests on colour alone. */
+.device-seen {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--ink2);
+}
+.device-seen-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border: 1px solid var(--ink4);
+  border-radius: 50%;
+}
+.device-seen[data-state='connected'] .device-seen-dot {
+  border-color: var(--online);
+  background: var(--online);
+}
+.device-seen[data-state='never'] .device-seen-dot,
+.device-seen[data-state='revoked'] .device-seen-dot {
+  border-style: dashed;
+}
+.device-group {
+  margin: 18px 0 4px;
+  font-size: 11px;
+  color: var(--ink2);
+}
+.device-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 2px;
+  border-bottom: 1px solid var(--line3);
+}
+/* An old device is outlined in dashes rather than faded: its name stays as readable as any other. */
+.device-row-picture {
+  flex-shrink: 0;
+  padding: 3px 5px;
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+  color: var(--ink3);
+}
+.device-row-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.device-row-label {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--ink2);
+}

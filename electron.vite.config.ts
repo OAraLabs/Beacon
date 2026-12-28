@@ -153,6 +153,7 @@ export default defineConfig({
           'wiki-frontmatter-smoke': resolve('src/main/wiki-frontmatter-smoke.ts'),
           'session-title-smoke': resolve('src/main/session-title-smoke.ts'),
           'devices-smoke': resolve('src/main/devices-smoke.ts'),
+          'machine-picture-smoke': resolve('src/main/machine-picture-smoke.ts'),
           'usage-smoke': resolve('src/main/usage-smoke.ts'),
           'background-smoke': resolve('src/main/background-smoke.ts'),
           'attachment-smoke': resolve('src/main/attachment-smoke.ts'),

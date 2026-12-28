@@ -29,6 +29,10 @@ export interface DeviceDTO {
   last_seen_at?: number | null
   revoked_at?: number | null
   is_self?: boolean
+  /** The person's own device: it sees every chat and manages devices. An older Prometheus omits it. */
+  owner?: boolean
+  /** A person marked it for computer use: it may start a desktop task. An older Prometheus omits it. */
+  computer?: boolean
 }
 
 /** The mint response. `token` is the ONLY copy that will ever exist. */
@@ -254,6 +258,26 @@ export function activeDevices(rows: DeviceDTO[]): DeviceDTO[] {
  */
 export function revokedDevices(rows: DeviceDTO[]): DeviceDTO[] {
   return rows.filter((d) => !!d.revoked_at)
+}
+
+const CARD_DAYS = 30
+/** Prometheus stamps last_seen_at at most once a minute, so anything tighter would flicker. */
+const CONNECTED_MINUTES = 5
+
+/** Live devices split for display: a card for each one used (or enrolled) in the last 30 days and for this Beacon, a plain row for the
+ *  rest. Every device lands in exactly one, in the order given. */
+export function splitBySeen(live: DeviceDTO[], now: number = Date.now()): { recent: DeviceDTO[]; older: DeviceDTO[] } {
+  const cutoff = now / 1000 - CARD_DAYS * 86_400
+  const isRecent = (d: DeviceDTO): boolean => d.is_self === true || Math.max(d.last_seen_at ?? 0, d.created_at ?? 0) >= cutoff
+  return { recent: live.filter(isRecent), older: live.filter((d) => !isRecent(d)) }
+}
+
+/** When a device was last heard from, as a state the panel can mark and the words beside the mark. */
+export function deviceSeen(d: DeviceDTO, now: number = Date.now()): { state: 'connected' | 'away' | 'never' | 'revoked'; words: string } {
+  if (d.revoked_at) return { state: 'revoked', words: 'revoked' }
+  const when = fmtDeviceTime(d.last_seen_at, now)
+  if (when === 'never') return { state: 'never', words: 'never connected' }
+  return { state: now / 1000 - (d.last_seen_at ?? 0) < CONNECTED_MINUTES * 60 ? 'connected' : 'away', words: `seen ${when}` }
 }
 
 /** Sort for display: live devices first, newest first inside each group. */

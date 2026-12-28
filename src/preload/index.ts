@@ -46,6 +46,7 @@ ipcRenderer.on(IPC.STREAM_BATCH, (_e: Electron.IpcRendererEvent, items: StreamIt
 
 const api: BeaconBridge = {
   platform: process.platform,
+  thisComputerPicture: () => ipcRenderer.invoke(IPC.THIS_COMPUTER_PICTURE),
   connection: {
     status: () => ipcRenderer.invoke(IPC.CONNECTION_STATUS),
     onStatus: (cb: (s: ConnectionStatus) => void) => {

@@ -231,6 +231,7 @@ export const IPC = {
   // — what it kept, not what we asked for, same contract as notify:prefs:set.
   LOGIN_ITEM_GET: 'login-item:get', // renderer -> main: current OS login-item state
   LOGIN_ITEM_SET: 'login-item:set', // renderer -> main: register/unregister, return the OS readback
+  THIS_COMPUTER_PICTURE: 'this-computer:picture', // renderer -> main: which drawing stands for this Mac (never its model identifier)
   // Settings → Other computers (@shared/network-setting): the connected Prometheus's home-network switch (its GET/PUT
   // /api/network) and its restart. Main holds the credential and the address; the page only says on, off, or restart.
   // Activity › Gym (@shared/gym): a read-only view of a fine-tuning gym's status. Main makes the request (Tailscale only) and parses it.
@@ -967,6 +968,9 @@ export interface SaveConnectionSettingsResult {
 export interface BeaconBridge {
   /** process.platform, for words that name the computer Beacon runs on (@shared/this-computer). */
   platform: string
+  /** Which drawing stands for the computer Beacon runs on, or null when Beacon cannot tell. Read on this computer; the model identifier
+   *  itself never reaches the page (main/this-computer-picture.ts). */
+  thisComputerPicture(): Promise<import('./machine-picture').MachineKind | null>
   connection: {
     status(): Promise<ConnectionStatus>
     onStatus(cb: (s: ConnectionStatus) => void): Unsubscribe

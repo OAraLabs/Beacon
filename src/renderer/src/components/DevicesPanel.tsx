@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'r
 import {
   activeDevices,
   deviceErrorWords,
-  fmtDeviceTime,
+  deviceSeen,
   hostForPairing,
   normalizePlatform,
   pairHostUnusable,
@@ -10,11 +10,14 @@ import {
   pairUrl,
   revokedDevices,
   sortDevices,
+  splitBySeen,
   type DeviceDTO,
   type DevicePlatform,
   type MintedDevice
 } from '@shared/devices'
+import { devicePicture, type MachineKind } from '@shared/machine-picture'
 import { Icon } from './Icon'
+import { MachinePicture } from './MachinePicture'
 import { qrSvg } from '../qr'
 import type { WaitingRequest } from '@shared/join-owner'
 import { OWNER_COPY } from '@shared/owner-strings'
@@ -111,6 +114,8 @@ export function DevicesPanel() {
   const [busy, setBusy] = useState(false)
   const [host, setHost] = useState('')
   const [showRevoked, setShowRevoked] = useState(false)
+  /** The drawing for the computer Beacon runs on: read there, held here, sent nowhere. */
+  const [thisComputer, setThisComputer] = useState<MachineKind | null>(null)
   // An approved device lists only itself (it may sign itself out); adding a device is the owner's (POST /api/devices is refused), so
   // there is no Enrol to press, only the note.
   const limited = useDeviceRole() === 'limited'
@@ -131,6 +136,7 @@ export function DevicesPanel() {
       .getSettings()
       .then((c) => setHost(hostForPairing(c?.apiBase ?? '')))
       .catch(() => setHost(''))
+    void window.beacon.thisComputerPicture().then(setThisComputer).catch(() => undefined)
   }, [load])
 
   /**
@@ -200,35 +206,68 @@ export function DevicesPanel() {
   const liveRows = activeDevices(sorted)
   const dead = revokedDevices(sorted)
 
-  // ONE row renderer for both groups: a tombstone that drifted from a live row (different columns,
-  // a Revoke button that cannot work) would be a second thing to keep right.
-  const deviceRow = (d: DeviceDTO) => (
-    <div
-      key={d.id}
-      style={{
-        display: 'flex', alignItems: 'center', gap: 10, padding: '8px 2px',
-        borderBottom: '1px solid var(--c-line)',
-        opacity: d.revoked_at ? 0.5 : 1
-      }}
-    >
-      <span style={{ display: 'inline-flex', color: 'var(--c-text-faint)', flexShrink: 0 }} aria-hidden>
-        <Icon name="plug" size={13} />
-      </span>
-      <span style={{ flex: 1, minWidth: 0, fontSize: 13, color: 'var(--c-text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-        {d.name}
-        {d.is_self ? <span style={{ fontSize: 10, color: 'var(--c-text-faint)' }}> · this device</span> : null}
-      </span>
-      <span style={{ fontSize: 10.5, color: 'var(--c-text-faint)', flexShrink: 0 }}>{d.platform}</span>
-      <span style={{ fontSize: 10.5, color: 'var(--c-text-faint)', flexShrink: 0, minWidth: 74, textAlign: 'right' }}>
-        {d.revoked_at ? 'revoked' : `seen ${fmtDeviceTime(d.last_seen_at)}`}
-      </span>
-      {d.revoked_at ? null : (
-        <button style={{ ...btn(), padding: '3px 8px', fontSize: 11 }} onClick={() => revoke(d)}>
-          Revoke
-        </button>
-      )}
-    </div>
+  const { recent, older } = splitBySeen(liveRows)
+
+  // The pieces every device shows, card or row, so the two cannot drift.
+  const marks = (d: DeviceDTO) => (
+    <>
+      {d.is_self ? <span className="device-mark">this device</span> : null}
+      {d.owner ? <span className="device-mark" title="An owner device: it sees every chat and can add or revoke devices.">owner</span> : null}
+      {d.computer ? <span className="device-mark" title="Marked for computer use: it may start a desktop task and answer its prompts.">computer use</span> : null}
+    </>
   )
+  const seen = (d: DeviceDTO) => {
+    const s = deviceSeen(d)
+    return (
+      <span className="device-seen" data-state={s.state}>
+        <span className="device-seen-dot" aria-hidden />
+        {s.words}
+      </span>
+    )
+  }
+  const revokeButton = (d: DeviceDTO) => (
+    <button style={{ ...btn(), padding: '3px 8px', fontSize: 11 }} onClick={() => revoke(d)} aria-label={`Revoke ${d.name}`}>
+      Revoke
+    </button>
+  )
+
+  const deviceCard = (d: DeviceDTO) => {
+    const pic = devicePicture(d, thisComputer)
+    return (
+      <li key={d.id} className="device-card" data-testid="device-card" data-device={d.id}>
+        <div className="device-card-picture">
+          <MachinePicture kind={pic.kind} width={114} />
+        </div>
+        <div className="device-card-name" title={d.name}>{d.name}</div>
+        <div className="device-card-facts">
+          <span>{pic.label}</span>
+          {marks(d)}
+        </div>
+        <div className="device-card-foot">
+          {seen(d)}
+          {revokeButton(d)}
+        </div>
+      </li>
+    )
+  }
+
+  // ONE row renderer for both groups below the cards: a tombstone that drifted from a live row (different columns, a Revoke button that
+  // cannot work) would be a second thing to keep right.
+  const deviceRow = (d: DeviceDTO) => {
+    const pic = devicePicture(d, thisComputer)
+    return (
+      <li key={d.id} className="device-row" data-testid="device-row" data-device={d.id}>
+        <span className="device-row-picture">
+          <MachinePicture kind={pic.kind} width={36} />
+        </span>
+        <span className="device-row-name" title={d.name}>{d.name}</span>
+        {marks(d)}
+        <span className="device-row-label">{pic.label}</span>
+        {seen(d)}
+        {d.revoked_at ? null : revokeButton(d)}
+      </li>
+    )
+  }
 
   return (
     <div style={panel}>
@@ -357,7 +396,13 @@ export function DevicesPanel() {
           </div>
         ) : (
           <>
-            {liveRows.map(deviceRow)}
+            {recent.length > 0 ? <ul className="device-cards">{recent.map(deviceCard)}</ul> : null}
+            {older.length > 0 ? (
+              <>
+                <div className="device-group">Not seen in the last 30 days</div>
+                <ul className="device-rows">{older.map(deviceRow)}</ul>
+              </>
+            ) : null}
             {dead.length > 0 ? (
               <div style={{ marginTop: liveRows.length > 0 ? 14 : 0 }}>
                 {/* Revoked rows are TOMBSTONES: `DELETE /api/devices/{id}` revokes, and the daemon
@@ -382,7 +427,7 @@ export function DevicesPanel() {
                     · kept as a record, cannot sign in
                   </span>
                 </button>
-                {showRevoked ? dead.map(deviceRow) : null}
+                {showRevoked ? <ul className="device-rows">{dead.map(deviceRow)}</ul> : null}
               </div>
             ) : null}
           </>
