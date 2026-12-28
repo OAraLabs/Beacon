@@ -73,6 +73,7 @@ import { registerLoopHandlers } from './loop-ipc'
 import { registerDiscoveryHandlers } from './discovery-ipc'
 import { registerPathAHandlers } from './path-a-ipc'
 import { defaultDeviceName } from './pairing/device-name'
+import { thisComputerPicture } from './this-computer-picture'
 import { ModelSetup } from './model-setup'
 import { registerModelSetupHandlers } from './model-setup-ipc'
 import { CREDENTIAL_KIND_KEY } from '@shared/model-setup'
@@ -3118,6 +3119,9 @@ app.whenReady().then(() => {
     if (loginItemState().supported) app.setLoginItemSettings({ openAtLogin: want })
     return loginItemState()
   })
+
+  // Config → Devices: the drawing for this Mac's own row. The answer is a drawing's name, never the model.
+  handleFromShell(IPC.THIS_COMPUTER_PICTURE, () => thisComputerPicture())
 
   // Settings → About (@shared/legal-docs): the license, the third-party notices, Chromium's licenses. The
   // renderer sends a document's NAME; anything else is refused, so this cannot open an arbitrary path.

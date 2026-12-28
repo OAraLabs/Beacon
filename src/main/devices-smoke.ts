@@ -24,6 +24,8 @@ import {
   pairPinVerdict,
   PAIR_TLS_PORTS,
   sortDevices,
+  splitBySeen,
+  deviceSeen,
   type DeviceDTO
 } from '@shared/devices'
 import { NAV_VIEWS, NAV_TREE, flattenNavTree, resolveView, DEFAULT_VIEW } from '@shared/views'
@@ -170,6 +172,33 @@ const now = 1_756_200_000_000
 assert(fmtDeviceTime(now / 1000 - 120, now) === '2m ago', 'float seconds render as a recent time')
 assert(fmtDeviceTime(null) === 'never', 'a device that has never connected says so')
 assert(fmtDeviceTime(0) === 'never', 'and a zero is absence, not 1970')
+
+console.log('')
+console.log('[smoke] === 6b. a card for a device in use, a row for an old one, and the state in words ===')
+{
+  const t = now / 1000
+  const day = 86_400
+  const list: DeviceDTO[] = [
+    { id: 'today', name: 'Phone', platform: 'ios', created_at: t - 90 * day, last_seen_at: t - 60 },
+    { id: 'edge', name: 'Laptop', platform: 'macos', created_at: t - 90 * day, last_seen_at: t - 30 * day },
+    { id: 'gone', name: 'Old phone', platform: 'ios', created_at: t - 90 * day, last_seen_at: t - 31 * day },
+    { id: 'fresh', name: 'Just enrolled', platform: 'other', created_at: t - 5, last_seen_at: null },
+    { id: 'unused', name: 'Never used', platform: 'other', created_at: t - 40 * day, last_seen_at: null },
+    { id: 'me', name: 'This Beacon', platform: 'macos', created_at: t - 90 * day, last_seen_at: null, is_self: true },
+    { id: 'bare', name: 'No times', platform: 'other' }
+  ]
+  const { recent, older } = splitBySeen(list, now)
+  assert(recent.map((d) => d.id).join() === 'today,edge,fresh,me', 'cards: used or enrolled in the last 30 days, and always this Beacon')
+  assert(older.map((d) => d.id).join() === 'gone,unused,bare', 'rows: the rest, in the same order')
+  assert(recent.length + older.length === list.length, 'every device lands in exactly one')
+  const seen = (id: string): string => { const s = deviceSeen(list.find((d) => d.id === id)!, now); return `${s.state}: ${s.words}` }
+  assert(seen('today') === 'connected: seen 1m ago' && seen('gone') === 'away: seen 31d ago', 'the state always comes with the words that say when')
+  const at = (secs: number): string => deviceSeen({ ...list[0], last_seen_at: t - secs }, now).state
+  assert(at(4 * 60 + 59) === 'connected' && at(5 * 60) === 'away', 'connected means heard from in the last 5 minutes')
+  assert(at(-7200) === 'connected' && deviceSeen({ ...list[0], last_seen_at: t + 7200 }, now).words === 'seen just now', 'a clock that runs ahead reads as just now, not as a time to come')
+  assert(seen('fresh') === 'never: never connected', 'and a device that never came says that, not "seen never"')
+  assert(deviceSeen({ ...list[0], revoked_at: t }, now).words === 'revoked', 'revoked wins over a recent visit')
+}
 
 console.log('')
 // 2026-09-03: Devices left the rail. Enrolment is a SETTING — you go there to mint or revoke a
@@ -328,7 +357,7 @@ async function fromThePin(): Promise<void> {
 }
 
 void fromThePin().then(() => {
-  const MIN_CHECKS = 98
+  const MIN_CHECKS = 106
   if (checks < MIN_CHECKS) {
     console.log(`[smoke] FAIL  only ${checks} checks ran, expected at least ${MIN_CHECKS}`)
     failures++

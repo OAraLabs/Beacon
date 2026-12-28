@@ -4,6 +4,14 @@ Beacon's releases, newest first. Installers for each published version are on th
 [Releases](https://github.com/OAraLabs/beacon/releases) page, which is also the update feed: Beacon 0.3.0 and
 later update themselves.
 
+## Unreleased
+
+### Devices
+- **Config → Devices shows a card for each machine,** with a drawing of it, when it was last seen, and marks for an
+  owner device and one allowed computer use. Devices not seen in 30 days are a compact list below the cards, and
+  revoked ones stay folded away. This Beacon's own card, when it is in the list, shows which Mac it runs on: that is
+  read on this Mac and is not sent to Prometheus.
+
 ## 0.6.10 (2026-12-27)
 
 Beacon 0.6.10 lets you add, edit, test and remove home machines right under **Config → Models**, and choose any
