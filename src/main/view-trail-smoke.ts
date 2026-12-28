@@ -51,35 +51,44 @@ console.log('\n[smoke] === what an input is called (never what was typed) ===')
   assert(clickName(el('DIV', { title: "Alex's iPhone", 'data-untrusted': '' })) === 'div' && clickName(el('BUTTON', {})) === 'button' && clickName(null) === 'page', "a device's name is never written down: only what kind of thing was clicked")
 }
 
-console.log('\n[smoke] === the home machines table: no address, model, machine name or raw error is written down ===')
+console.log("\n[smoke] === the labels with an address, a model, a machine's name or a raw error: home machines, Mission Control, the model switcher ===")
 {
-  // Every form of it: the one that can be edited, and the read-only ones (an older Prometheus's list, or one row for the main model).
-  const from = (file: string, start: string, end: string): string => {
+  // Every form of the table: the one that can be edited, and the read-only ones (an older Prometheus's list, or one row for the main model).
+  const from = (file: string, start = '', end?: string): string => {
     const text = readFileSync(join(process.cwd(), 'src/renderer/src/components', file), 'utf8')
+    if (end === undefined) return text
     const at = text.indexOf(start)
     return at < 0 ? '' : text.slice(at, text.indexOf(end, at))
   }
-  /** The opening tag around `at`, to the `>` that ends it (not one inside its braces). */
-  const tagAround = (text: string, at: number): string => {
-    const open = text.slice(0, at).search(/<[a-z]+(?![\s\S]*<[a-z])/)
+  /** From `at` to the character that ends it outside its braces: a tag to its `>`, a label's braces to their last `}`. */
+  const upTo = (text: string, at: number, end: '>' | '}'): string => {
     let depth = 0
-    for (let i = open; i < text.length; i++) {
+    for (let i = at; i < text.length; i++) {
       if (text[i] === '{') depth++
       else if (text[i] === '}') depth--
-      else if (text[i] === '>' && depth === 0) return text.slice(open, i + 1)
+      if (text[i] === end && depth === 0) return text.slice(at, i + 1)
     }
     return ''
   }
-  for (const [what, table, tooltips] of [
-    ['editable', from('HomeMachinesPanel.tsx', 'data-testid="backend-table"', '</table>'), ['row.modelPath ??', 'row.availableModels.join', 'row.baseUrl ??', 'row.error']],
-    ['read-only', from('ModelKeysTab.tsx', 'function BackendTable(', '\n}\n'), ['defaultRowLabel(main', 'title={name}', 'bk.model_path ??', 'pulled.join', 'bk.base_url ??', 'bk.error']]
+  // Every computed label in each of them: the ones that must be marked, and the known others, which are harmless or free text left for a
+  // follow-up (an approval's or a task's description, a story's title). One on neither list fails, so a new label is looked at before it ships.
+  for (const [what, source, marked, others] of [
+    ['home machines, editable', from('HomeMachinesPanel.tsx', 'data-testid="backend-table"', '</table>'), ['{hostWords}', 'row.modelPath ??', 'row.availableModels.join', 'row.baseUrl ??', 'row.error'], []],
+    ['home machines, read-only', from('ModelKeysTab.tsx', 'function BackendTable(', '\n}\n'), ['defaultRowLabel(main', '{name}', 'bk.model_path ??', 'pulled.join', 'bk.base_url ??', 'bk.error'], []],
+    ['Mission Control', from('MissionControl.tsx'), ['status?.model ??', 'm.model ?? m.key', 'm.health?.error', '{t.summary}', '{a.summary}'],
+      ['{a.description}', '{item.sessionId}', '{backgroundSummaryTitle(taskSnap)}', '{refused.title}', '{`Stop ${t.description || t.type}`}', '{`Stop task ${t.id}`}', "{j.lastStatus === 'success' ? 'last run ok' : `last run ${j.lastStatus ?? 'unknown'}`}", '{j.schedule}', '{checked ?? undefined}', '{r.title}']],
+    ['the model switcher', from('ModelSwitcher.tsx'), ['Model list unavailable', 'click to switch', 'o.detail'], ['{`${MC.other} ${v.label}`}']]
   ] as const) {
-    const label = /(?:title|aria-label)=\{/
-    const tags = [...table.matchAll(new RegExp(label, 'g'))]
-      .map((m) => tagAround(table, m.index))
-      .filter((t) => /base_?url|model_?path|\.model\b|models|pulled|defaultRowLabel|\.error\b|=\{name\}/i.test(t.slice(t.search(label))))
-    assert(tags.length === tooltips.length && tooltips.every((t, i) => tags[i].includes(t)), `${what}: the labels with an address, a model, a machine's name or a raw error are the ones expected`, tags)
-    assert(tags.length > 0 && tags.every((t) => /\sdata-untrusted[\s>]/.test(t)), `${what}: each of them is marked, so a click on it is not written down`, tags.filter((t) => !/\sdata-untrusted[\s>]/.test(t)))
+    const labels = [...source.matchAll(/(?:title|aria-label)=(?=\{)/g)]
+      .map((m) => {
+        // The tag it is in: the last `<` that is not a type's (`querySelector<HTMLElement>`).
+        const open = [...source.slice(0, m.index).matchAll(/(?<!\w)<[a-z]/gi)].at(-1)?.index ?? 0
+        return { tag: upTo(source, open, '>').replace(/\/\*[\s\S]*?\*\//g, ''), says: upTo(source, m.index + m[0].length, '}') }
+      })
+      .filter(({ tag }) => !/^<Card\b/.test(tag)) // a Card's title is its heading, not a tooltip
+    const [on, off] = [labels.filter((l) => /\sdata-untrusted[\s>]/.test(l.tag)), labels.filter((l) => !/\sdata-untrusted[\s>]/.test(l.tag))].map((ls) => ls.map((l) => l.says))
+    assert(on.length === marked.length && marked.every((t, i) => on[i].includes(t)), `${what}: the labels with an address, a model, a machine's name or a raw error are marked, so a click on one is not written down`, on)
+    assert(off.every((says) => (others as readonly string[]).includes(says)), `${what}: every other label is a known one`, off.filter((says) => !(others as readonly string[]).includes(says)))
   }
 }
 

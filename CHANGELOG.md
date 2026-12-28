@@ -20,6 +20,8 @@ later update themselves.
   this computer, `logs/view-trail.log` in its profile folder, noting the last click before the view changed. A click
   on one of those cells in **Config → Models → Your own hardware** could put the address or the model names in it.
   It now says only that a table cell or a button was clicked. Lines already in the file are not removed.
+- **The same goes for model names in Mission Control and in the chat's model switcher,** and for the reason a model is
+  down in Mission Control, which can include the machine's address.
 
 ## 0.6.10 (2026-12-27)
 
