@@ -6,6 +6,7 @@
  *
  * Run: npm run smoke:machine-picture
  */
+import { execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { MACHINE_KINDS, MACHINE_LABEL, devicePicture, macModelKind } from '@shared/machine-picture'
@@ -51,6 +52,9 @@ async function main(): Promise<void> {
   assert((await thisComputerPicture('darwin', async () => null)) === null && (await thisComputerPicture('darwin', async () => 'Mac99,1')) === null, 'unreadable or unknown: null, never the raw text')
   let asked = false
   assert((await thisComputerPicture('linux', async () => ((asked = true), 'Mac16,10'))) === null && !asked, 'off a Mac: nothing is read')
+  // The real read, on the Mac this runs on: were it to break, every person's own card would quietly say "Mac". Never printed.
+  const mine = process.platform === 'darwin' ? execFileSync('/usr/sbin/sysctl', ['-n', 'hw.model']).toString() : null
+  assert(mine === null || (mine.trim().length > 0 && (await thisComputerPicture()) === macModelKind(mine)), "on a Mac, the model really is read (this Mac's own drawing)")
   const reader = code('src/main/this-computer-picture.ts')
   assert(/\/usr\/sbin\/sysctl/.test(reader) && !/console\.|\blog\w*\(|fetch|request\(|writeFile|appendFile|setSetting|\.send\(/.test(reader), 'the file that reads it has no way to log, store or send it')
   const files: string[] = []
@@ -72,7 +76,7 @@ async function main(): Promise<void> {
   assert(!/https?:|<image|<img|<use|url\(|href|\bimport\([^)]*\)|\.(svg|png|jpe?g|webp)\b/i.test(art), 'nothing is loaded: no address, image file or outside reference')
   assert(!/(fill|stroke)="(?!none|currentColor)/.test(art), "they take the theme's colour, never one of their own")
 
-  const MIN_CHECKS = 42
+  const MIN_CHECKS = 43
   if (checks < MIN_CHECKS) assert(false, `only ${checks} checks ran, expected at least ${MIN_CHECKS}`)
   console.log(`\n[smoke] outcome: ${failures === 0 ? 'PASS ✓' : `FAIL ✗ (${failures})`} (${checks} checks)`)
   process.exit(failures === 0 ? 0 : 1)

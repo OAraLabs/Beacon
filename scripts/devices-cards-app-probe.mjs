@@ -24,7 +24,7 @@ if (process.platform !== 'darwin') {
 }
 for (const k of Object.keys(process.env)) if (k.startsWith('BEACON_') || k.startsWith('PROMETHEUS_')) delete process.env[k]
 const SHOTS = process.env.PROBE_SHOT_DIR
-const check = startChecks('devices-cards', 21)
+const check = startChecks('devices-cards', 22)
 
 const now = Date.now() / 1000
 const DAY = 86_400
@@ -98,6 +98,7 @@ try {
   await ev(`[...document.querySelectorAll('button')].find((b) => /1 revoked/.test(b.innerText))?.click(); true`)
   const gone = await waitFor(() => read('d-gone'), Boolean, 2000)
   check(/revoked/.test(gone?.text ?? '') && !/Revoke\b|owner|computer use/.test(gone?.text ?? ''), 'and opens to a row with no Revoke button, and no mark of what it used to be allowed', gone?.text)
+  check((await ev(`(() => { const n = [...document.querySelectorAll('.device-card-name, .device-row-name')]; return n.length === ${DEVICES.length} && n.every((e) => e.hasAttribute('data-untrusted')) })()`)) === true, 'every name is marked, so a click on one is not written to the view trail by name')
   check((await ev(`[...document.querySelectorAll('.device-card')].every((c) => c.scrollWidth <= c.clientWidth)`)) === true, 'a long name is cut inside its card')
   check((await ev(`[...document.querySelectorAll('[data-testid="device-revoke"]')].map((b) => b.getAttribute('aria-labelledby').split(' ').map((id) => document.getElementById(id)?.innerText).join(' ')).join('|')`)) === DEVICES.filter((d) => !d.revoked_at).sort((a, b) => b.created_at - a.created_at).map((d) => `Revoke ${d.name}`).join('|'), 'each Revoke is read out with the name of its device')
 
