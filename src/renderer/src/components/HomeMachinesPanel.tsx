@@ -17,6 +17,9 @@ import {
   type MachinePlace,
   type MachineTestResult
 } from '@shared/home-machines'
+import { gpuWords, homeMachineKey, homeMachinePicture } from '@shared/machine-picture'
+import { usePictureChoices } from '../picture-choices'
+import { PictureButton, PicturePicker } from './PicturePicker'
 
 // Config → Models → "Your own hardware" (editable home machines, gated on daemon `backend_settings`).
 // Only mounted when the connected Prometheus advertises `backend_settings` AND this Beacon is an owner.
@@ -103,6 +106,8 @@ const metaChip: CSSProperties = {
   padding: '1px 5px',
   marginLeft: 6
 }
+
+const hostCell: CSSProperties = { display: 'flex', alignItems: 'center', gap: 8 }
 
 const primaryBtn = (disabled: boolean): CSSProperties => ({
   font: 'inherit',
@@ -343,6 +348,8 @@ export function HomeMachinesSection({
   const [testingName, setTestingName] = useState<string | null>(null)
   const [testResults, setTestResults] = useState<Record<string, MachineTestResult>>({})
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
+  const { choices, choose } = usePictureChoices()
+  const [picking, setPicking] = useState<string | null>(null)
   const [removingName, setRemovingName] = useState<string | null>(null)
   const [removeError, setRemoveError] = useState<string | null>(null)
 
@@ -653,6 +660,15 @@ export function HomeMachinesSection({
 
   return (
     <div data-testid="home-machines-section">
+      {picking !== null ? (
+        <PicturePicker
+          name={picking}
+          automatic={homeMachinePicture()}
+          current={choices.get(homeMachineKey(picking))}
+          onChoose={(c) => choose(homeMachineKey(picking), c)}
+          onClose={() => setPicking(null)}
+        />
+      ) : null}
       <div
         style={{
           display: 'flex',
@@ -958,9 +974,9 @@ export function HomeMachinesSection({
         <table style={{ width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed' }} data-testid="backend-table">
           <thead>
             <tr>
-              <th style={{ ...th, width: 164 }}>host</th>
+              <th style={{ ...th, width: 194 }}>host</th>
               <th style={th}>runtime · model</th>
-              <th style={{ ...th, width: 142 }}>endpoint</th>
+              <th style={{ ...th, width: 112 }}>endpoint</th>
               <th style={{ ...th, width: 48 }}>window</th>
               <th style={{ ...th, width: 48 }}>lat</th>
               <th style={{ ...th, width: 88 }}>state</th>
@@ -982,14 +998,23 @@ export function HomeMachinesSection({
               const isConfirming = confirmRemove === row.name
               const busyRow = testingName === row.name || removingName === row.name
               const engineLabel = displayEngineName(row.engine, row.provider)
+              const look = homeMachinePicture(choices.get(homeMachineKey(row.name)))
+              // All of it, for when the name and its chips do not fit in the cell.
+              const hostWords = [row.name, row.isFallback ? 'fallback' : null, row.keySet ? 'key' : null, look.gpus > 0 ? gpuWords(look.gpus) : null].filter(Boolean).join(' · ')
               return (
                 <Fragment key={row.name}>
                   <tr data-testid="backend-row" data-machine={row.name} data-state={st.label}>
-                    <td style={{ ...td, color: 'var(--ink)' }} title={row.name}>
-                      {row.name}
-                      {row.name === 'local' ? <span style={{ color: 'var(--ink3)' }}> · default</span> : null}
-                      {row.isFallback ? <span style={metaChip}>fallback</span> : null}
-                      {row.keySet ? <span style={metaChip}>key</span> : null}
+                    <td style={{ ...td, color: 'var(--ink)', overflow: 'visible' }} title={hostWords} data-untrusted>
+                      <span style={hostCell}>
+                        <PictureButton name={row.name} look={look} width={30} onClick={() => setPicking(row.name)} />
+                        <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {row.name}
+                          {row.name === 'local' ? <span style={{ color: 'var(--ink3)' }}> · default</span> : null}
+                          {row.isFallback ? <span style={metaChip}>fallback</span> : null}
+                          {row.keySet ? <span style={metaChip}>key</span> : null}
+                          {look.gpus > 0 ? <span style={metaChip}>{gpuWords(look.gpus)}</span> : null}
+                        </span>
+                      </span>
                     </td>
                     <td style={td} title={`${engineLabel} · ${row.modelPath ?? row.model ?? ''}`}>
                       {engineLabel} · {shortModel(row.modelPath ?? row.model)}

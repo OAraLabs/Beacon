@@ -79,24 +79,105 @@ export function macModelKind(model: string): MachineKind | null {
   return BY_MODEL.get(m) ?? BY_FAMILY.find(([re]) => re.test(m))?.[1] ?? null
 }
 
-export interface MachinePictureChoice {
+/** What to draw for one machine, and the words under it. */
+export interface MachineLook {
   kind: MachineKind
   /** What is known, in words: may say less than the drawing shows ("Mac" under a MacBook). */
   label: string
+  gpus: number
 }
 
-/** The picture for one enrolled device. `thisComputer` is the drawing for the Mac Beacon runs on, and counts only for the row that is
- *  this Beacon. */
-export function devicePicture(d: { platform: string; is_self?: boolean }, thisComputer: MachineKind | null): MachinePictureChoice {
-  if (d.is_self === true && thisComputer) return { kind: thisComputer, label: MACHINE_LABEL[thisComputer] }
+/** The picture for one enrolled device: the person's choice, else what is known. `thisComputer` is the drawing for the Mac Beacon runs
+ *  on, and counts only for the row that is this Beacon. */
+export function devicePicture(d: { platform: string; is_self?: boolean }, thisComputer: MachineKind | null, choice?: PictureChoice): MachineLook {
+  if (choice) return chosenLook(choice)
+  if (d.is_self === true && thisComputer) return { kind: thisComputer, label: MACHINE_LABEL[thisComputer], gpus: 0 }
   switch (d.platform) {
     case 'ios':
-      return { kind: 'iphone', label: 'iPhone or iPad' }
+      return { kind: 'iphone', label: 'iPhone or iPad', gpus: 0 }
     case 'macos':
-      return { kind: 'macbook', label: 'Mac' }
+      return { kind: 'macbook', label: 'Mac', gpus: 0 }
     case 'acp':
-      return { kind: 'box', label: 'Code editor' }
+      return { kind: 'box', label: 'Code editor', gpus: 0 }
     default:
-      return { kind: 'box', label: 'Other device' }
+      return { kind: 'box', label: 'Other device', gpus: 0 }
   }
+}
+
+/** The picture for one home machine. Prometheus knows its server and model, not its hardware, so without a choice it is the plain box. */
+export function homeMachinePicture(choice?: PictureChoice): MachineLook {
+  return choice ? chosenLook(choice) : { kind: 'box', label: MACHINE_LABEL.box, gpus: 0 }
+}
+
+const chosenLook = (c: PictureChoice): MachineLook => ({ kind: c.picture, label: MACHINE_LABEL[c.picture], gpus: c.gpus })
+
+// ── A picture somebody chose ────────────────────────────────────────────────────────────────────────────────────────────────────────
+//
+// One setting, kept with the Prometheus it is about (@shared/daemon-profiles) and never sent to it: `{ "<key>": { picture, gpus } }`. The
+// key is the id Prometheus gave the device, or the name the home machine has on the Models page. That name is the person's own, but the one
+// Beacon suggests is the first part of the machine's address, so it can be a hostname's first word. No address, domain or Mac model is saved.
+
+export const MACHINE_PICTURES_KEY = 'machine:pictures'
+export const MAX_GPUS = 4
+
+export interface PictureChoice {
+  picture: MachineKind
+  /** 0 to MAX_GPUS; always 0 for a picture that holds none. */
+  gpus: number
+}
+
+export const deviceKey = (id: string): string => `device:${id}`
+export const homeMachineKey = (name: string): string => `machine:${name}`
+
+const HOLDS_GPUS: ReadonlySet<string> = new Set<MachineKind>(['mac-pro', 'dgx-spark', 'gpu-tower', 'gpu-card', 'cloud-gpu', 'rack-server', 'mini-pc', 'windows-laptop', 'box'])
+export const holdsGpus = (kind: MachineKind): boolean => HOLDS_GPUS.has(kind)
+
+export const gpuWords = (n: number): string => (n === 1 ? '1 GPU' : `${n} GPUs`)
+
+/** The stored object as it is, or {} for anything that is not one. */
+function storedPictures(raw: string | null): Record<string, unknown> {
+  try {
+    const v: unknown = JSON.parse(raw ?? '{}')
+    return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
+  } catch {
+    return {}
+  }
+}
+
+/** Every choice, by key. A picture this Beacon does not know (a newer one saved it) is the plain box; an entry with none is no choice. */
+export function parsePictureChoices(raw: string | null): Map<string, PictureChoice> {
+  const out = new Map<string, PictureChoice>()
+  for (const [key, v] of Object.entries(storedPictures(raw))) {
+    if (v === null || typeof v !== 'object') continue
+    const { picture, gpus } = v as { picture?: unknown; gpus?: unknown }
+    if (typeof picture !== 'string') continue
+    const kind = MACHINE_KINDS.find((k) => k === picture) ?? 'box'
+    out.set(key, { picture: kind, gpus: clampGpus(kind, gpus) })
+  }
+  return out
+}
+
+/** The setting with one machine's choice changed (null: back to Beacon's own pick). The others are kept exactly as stored. */
+export function withPictureChoice(raw: string | null, key: string, choice: PictureChoice | null): string {
+  const kept = Object.entries(storedPictures(raw)).filter(([k]) => k !== key)
+  if (choice) kept.push([key, { picture: choice.picture, gpus: clampGpus(choice.picture, choice.gpus) }])
+  return JSON.stringify(Object.fromEntries(kept))
+}
+
+let lastSave: Promise<unknown> = Promise.resolve()
+
+/** Saves one machine's choice and answers with the whole setting as it is now. One save at a time: each reads what the one before it wrote,
+ *  so two in quick succession both stay. */
+export function savePictureChoice(store: { get(key: string): Promise<string | null>; set(key: string, value: string): Promise<unknown> }, key: string, choice: PictureChoice | null): Promise<string> {
+  const save = lastSave.then(async () => {
+    const next = withPictureChoice(await store.get(MACHINE_PICTURES_KEY), key, choice)
+    await store.set(MACHINE_PICTURES_KEY, next)
+    return next
+  })
+  lastSave = save.catch(() => undefined)
+  return save
+}
+
+function clampGpus(kind: MachineKind, gpus: unknown): number {
+  return holdsGpus(kind) && typeof gpus === 'number' && Number.isInteger(gpus) ? Math.min(MAX_GPUS, Math.max(0, gpus)) : 0
 }
