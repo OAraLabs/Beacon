@@ -51,7 +51,7 @@ console.log('\n[smoke] === what an input is called (never what was typed) ===')
   assert(clickName(el('DIV', { title: "Alex's iPhone", 'data-untrusted': '' })) === 'div' && clickName(el('BUTTON', {})) === 'button' && clickName(null) === 'page', "a device's name is never written down: only what kind of thing was clicked")
 }
 
-console.log('\n[smoke] === the home machines table: no address or model is written down ===')
+console.log('\n[smoke] === the home machines table: no address, model, machine name or raw error is written down ===')
 {
   // Every form of it: the one that can be edited, and the read-only ones (an older Prometheus's list, or one row for the main model).
   const from = (file: string, start: string, end: string): string => {
@@ -71,14 +71,14 @@ console.log('\n[smoke] === the home machines table: no address or model is writt
     return ''
   }
   for (const [what, table, tooltips] of [
-    ['editable', from('HomeMachinesPanel.tsx', 'data-testid="backend-table"', '</table>'), ['row.modelPath ??', 'row.availableModels.join', 'row.baseUrl ??']],
-    ['read-only', from('ModelKeysTab.tsx', 'function BackendTable(', '\n}\n'), ['defaultRowLabel(main', 'bk.model_path ??', 'pulled.join', 'bk.base_url ??']]
+    ['editable', from('HomeMachinesPanel.tsx', 'data-testid="backend-table"', '</table>'), ['row.modelPath ??', 'row.availableModels.join', 'row.baseUrl ??', 'row.error']],
+    ['read-only', from('ModelKeysTab.tsx', 'function BackendTable(', '\n}\n'), ['defaultRowLabel(main', 'title={name}', 'bk.model_path ??', 'pulled.join', 'bk.base_url ??', 'bk.error']]
   ] as const) {
     const label = /(?:title|aria-label)=\{/
     const tags = [...table.matchAll(new RegExp(label, 'g'))]
       .map((m) => tagAround(table, m.index))
-      .filter((t) => /base_?url|model_?path|\.model\b|models|pulled|defaultRowLabel/i.test(t.slice(t.search(label))))
-    assert(tags.length === tooltips.length && tooltips.every((t, i) => tags[i].includes(t)), `${what}: the only labels with an address or a model are the model cells, the list of models and the address cell`, tags)
+      .filter((t) => /base_?url|model_?path|\.model\b|models|pulled|defaultRowLabel|\.error\b|=\{name\}/i.test(t.slice(t.search(label))))
+    assert(tags.length === tooltips.length && tooltips.every((t, i) => tags[i].includes(t)), `${what}: the labels with an address, a model, a machine's name or a raw error are the ones expected`, tags)
     assert(tags.length > 0 && tags.every((t) => /\sdata-untrusted[\s>]/.test(t)), `${what}: each of them is marked, so a click on it is not written down`, tags.filter((t) => !/\sdata-untrusted[\s>]/.test(t)))
   }
 }

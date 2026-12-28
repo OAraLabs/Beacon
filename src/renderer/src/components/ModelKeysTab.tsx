@@ -954,7 +954,7 @@ function BackendTable({ status, onlyProblems, onLoad }: { status: AgentStatusDTO
             return (
               <Fragment key={name}>
                 <tr data-testid="backend-row" data-state={st.label}>
-                  <td style={{ ...td, color: 'var(--ink)' }} title={name}>
+                  <td style={{ ...td, color: 'var(--ink)' }} title={name} data-untrusted>
                     {name}
                     {name === 'local' ? <span style={{ color: 'var(--ink3)' }}> · default</span> : null}
                   </td>
@@ -979,6 +979,7 @@ function BackendTable({ status, onlyProblems, onLoad }: { status: AgentStatusDTO
                     ]
                       .filter(Boolean)
                       .join(' ') || undefined}
+                    data-untrusted
                   >
                     <span style={stateChip(st.tone)}>
                       <span style={dot(st.tone)} />

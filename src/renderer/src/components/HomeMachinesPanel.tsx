@@ -1045,6 +1045,7 @@ export function HomeMachinesSection({
                       ]
                         .filter(Boolean)
                         .join(' ') || undefined}
+                      data-untrusted
                     >
                       <span style={stateChip(st.tone)}>
                         <span style={dot(st.tone)} />
