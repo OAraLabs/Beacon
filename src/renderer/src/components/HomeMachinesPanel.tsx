@@ -1016,7 +1016,7 @@ export function HomeMachinesSection({
                         </span>
                       </span>
                     </td>
-                    <td style={td} title={`${engineLabel} · ${row.modelPath ?? row.model ?? ''}`}>
+                    <td style={td} title={`${engineLabel} · ${row.modelPath ?? row.model ?? ''}`} data-untrusted>
                       {engineLabel} · {shortModel(row.modelPath ?? row.model)}
                       {row.availableModels.length > 0 ? (
                         <button
@@ -1025,12 +1025,13 @@ export function HomeMachinesSection({
                           onClick={() => setExpanded(isOpen ? null : row.name)}
                           aria-expanded={isOpen}
                           title={row.availableModels.join(', ')}
+                          data-untrusted
                         >
                           {row.availableModels.length} models
                         </button>
                       ) : null}
                     </td>
-                    <td style={{ ...td, color: 'var(--ink4)' }} title={row.baseUrl ?? ''}>{row.baseUrl ?? '—'}</td>
+                    <td style={{ ...td, color: 'var(--ink4)' }} title={row.baseUrl ?? ''} data-untrusted>{row.baseUrl ?? '—'}</td>
                     <td style={{ ...td, color: 'var(--ink4)' }}>{formatWindowTokens(row.nCtx) ?? '—'}</td>
                     <td style={{ ...td, color: 'var(--ink4)' }}>
                       {typeof row.latencyMs === 'number' ? `${Math.round(row.latencyMs)}ms` : '—'}

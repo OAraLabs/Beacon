@@ -15,6 +15,12 @@ later update themselves.
   hardware**, and pick from 19 drawings (Mac mini, Mac Studio, DGX Spark, GPU tower, rack server and more), with how
   many GPUs are in it, 0 to 4. The choice is saved on this computer and not sent to Prometheus.
 
+### Models & Home Machines
+- **A click on a home machine's address or model is no longer written down by its text.** Beacon keeps a small file on
+  this computer, `logs/view-trail.log` in its profile folder, noting the last click before the view changed. A click
+  on one of those cells in **Config → Models → Your own hardware** could put the address or the model names in it.
+  It now says only that a table cell or a button was clicked. Lines already in the file are not removed.
+
 ## 0.6.10 (2026-12-27)
 
 Beacon 0.6.10 lets you add, edit, test and remove home machines right under **Config → Models**, and choose any
