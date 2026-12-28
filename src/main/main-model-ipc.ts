@@ -17,4 +17,7 @@ export function registerMainModelHandlers(setting: MainModelSetting): void {
   handleFromShell(IPC.MAIN_MODEL_SAVE, async (_e, provider: unknown, version: unknown, useNewKey: unknown): Promise<MainModelSave> =>
     str(provider) && str(version) && typeof useNewKey === 'boolean' ? setting.save(provider, version, useNewKey) : bad
   )
+  handleFromShell(IPC.MAIN_MODEL_SAVE_BACKEND, async (_e, name: unknown): Promise<MainModelSave> =>
+    str(name) ? setting.saveBackend(name) : bad
+  )
 }

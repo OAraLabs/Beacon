@@ -176,6 +176,7 @@ export const HOME_MACHINES_COPY = {
         ? `Remove ${name}? 1 chat will go back to the main model.`
         : `Remove ${name}? ${chats} chats will go back to the main model.`,
   fallbackNote: 'This machine is the fallback, so it cannot be removed while it is in use.',
+  editMainModelNote: 'This is also your main model. If you change its address, choose it again under Main model.',
   placeLabel: {
     this_computer: 'this computer',
     home_network: 'home network',
@@ -584,6 +585,7 @@ export const HOME_MACHINE_ERRORS: Record<string, string> = {
   remote_backend: 'Your chats will be sent to this address. Confirm before saving.',
   bad_key: 'Prometheus would not accept that key (it is too long or contains unsupported characters).',
   key_for_other_host: 'The address changed, so enter a new API key or remove the saved key before saving.',
+  key_in_use: "The main model still uses this machine's key at the old address. Choose another main model first, or add this as a new machine.",
   bad_model: 'Prometheus did not accept that model name.',
   bad_context_limit: 'Context limit must be a positive whole number.',
   config_changed: 'prometheus.yaml changed while this was being saved, so nothing was saved. Refresh and try again.',

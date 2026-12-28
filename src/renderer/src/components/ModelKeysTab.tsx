@@ -1068,17 +1068,43 @@ export function ModelKeysTab({ data }: { data: unknown }) {
   const backendSettingsSupported = useBackendSettingsCapability()
   const showHomeMachines = backendSettingsSupported && role === 'owner'
   const [homeMachines, setHomeMachines] = useState<HomeMachineRow[] | null>(null)
+  const [mainModelBackends, setMainModelBackends] = useState<ReadonlySet<string>>(() => new Set())
+  const [mainModelRefreshKey, setMainModelRefreshKey] = useState(0)
+  const [homeMachinesRefreshKey, setHomeMachinesRefreshKey] = useState(0)
+  const handleMainModelLoaded = useCallback((info: { runningBackend: string | null; savedBackend: string | null }) => {
+    const next = new Set<string>()
+    if (info.runningBackend) next.add(info.runningBackend)
+    if (info.savedBackend) next.add(info.savedBackend)
+    setMainModelBackends(next)
+  }, [])
   useEffect(() => {
     if (!showHomeMachines) setHomeMachines(null)
   }, [showHomeMachines])
   const registry = status?.backends && typeof status.backends === 'object' ? Object.entries(status.backends).map(([k, bk]) => ({ name: bk.name ?? k, health: bk })) : []
   useBackendRecheck(registry, role === 'owner' && !showHomeMachines, loadStatus)
 
+  const handleMainModelSaved = useCallback(
+    (savedAsBackend: string | null) => {
+      loadStatus()
+      if (savedAsBackend) setHomeMachinesRefreshKey((k) => k + 1)
+    },
+    [loadStatus]
+  )
+  const handleMachinesStale = useCallback(() => {
+    loadStatus()
+    setHomeMachinesRefreshKey((k) => k + 1)
+  }, [loadStatus])
+
   const services = coerceKeyServices(catalog)
   if (services.length === 0) {
     return (
       <div style={{ maxWidth: 820 }}>
-        <MainModelSection />
+        <MainModelSection
+          refreshKey={mainModelRefreshKey}
+          onModelLoaded={handleMainModelLoaded}
+          onSaved={handleMainModelSaved}
+          onMachinesStale={handleMachinesStale}
+        />
         <div style={muted}>
         Couldn&apos;t load the model catalog — the daemon may be unreachable or too old for
         /api/providers/keys. Check the connection (⌘,) and reopen this tab.
@@ -1123,7 +1149,12 @@ export function ModelKeysTab({ data }: { data: unknown }) {
   return (
     <div style={{ maxWidth: 820 }}>
       {/* What the assistant thinks with comes first: the rest of this tab is extras and hardware. */}
-      <MainModelSection />
+      <MainModelSection
+        refreshKey={mainModelRefreshKey}
+        onModelLoaded={handleMainModelLoaded}
+        onSaved={handleMainModelSaved}
+        onMachinesStale={handleMachinesStale}
+      />
       <div style={summaryBar(trouble)} data-testid="models-summary">
         <span style={dot(trouble ? 'idle' : 'ok')} />
         <span style={{ flex: 1 }}>{trouble ? problems.join(' · ') : `${backendList.length || 1} backend${backendList.length === 1 ? '' : 's'} up · every provider keyed`}</span>
@@ -1135,8 +1166,13 @@ export function ModelKeysTab({ data }: { data: unknown }) {
       {showHomeMachines ? (
         <HomeMachinesSection
           onlyProblems={onlyProblems}
+          refreshKey={homeMachinesRefreshKey}
+          mainModelBackends={mainModelBackends}
           onMachinesLoaded={setHomeMachines}
-          onChanged={loadStatus}
+          onChanged={() => {
+            loadStatus()
+            setMainModelRefreshKey((k) => k + 1)
+          }}
         />
       ) : (
         <>

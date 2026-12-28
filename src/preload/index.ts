@@ -469,7 +469,8 @@ const api: BeaconBridge = {
     check: (provider: string, key: string, checkable: boolean) => ipcRenderer.invoke(IPC.MAIN_MODEL_CHECK, provider, key, checkable),
     signIn: () => ipcRenderer.invoke(IPC.MAIN_MODEL_SIGNIN),
     cancelSignIn: () => ipcRenderer.invoke(IPC.MAIN_MODEL_SIGNIN_CANCEL),
-    save: (provider: string, version: string, useNewKey: boolean) => ipcRenderer.invoke(IPC.MAIN_MODEL_SAVE, provider, version, useNewKey)
+    save: (provider: string, version: string, useNewKey: boolean) => ipcRenderer.invoke(IPC.MAIN_MODEL_SAVE, provider, version, useNewKey),
+    saveBackend: (name: string) => ipcRenderer.invoke(IPC.MAIN_MODEL_SAVE_BACKEND, name)
   },
   mcpOAuth: {
     prepare: (serverName: string, options?: import('@shared/connectors').McpOAuthPrepareOptions) =>

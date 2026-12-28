@@ -260,6 +260,7 @@ export const IPC = {
   MAIN_MODEL_SIGNIN: 'main-model:signin', // renderer -> main: sign in with OpenRouter, check the key it gives (held in main)
   MAIN_MODEL_SIGNIN_CANCEL: 'main-model:signin-cancel', // renderer -> main: stop a sign-in that is waiting for the browser
   MAIN_MODEL_SAVE: 'main-model:save', // renderer -> main: save a company, a version and the held key (or none); returns it read back
+  MAIN_MODEL_SAVE_BACKEND: 'main-model:save-backend', // renderer -> main: choose a saved home machine as main model (PUT /api/model {"backend": name})
   // Config → Connectors MCP OAuth 2.1 browser sign-in (@shared/connectors, src/main/mcp-oauth.ts).
   // Loopback listener (127.0.0.1 only), state, https authorize_url and code stay in main; renderer
   // confirms the issuer host before the browser opens and never sees the code.
@@ -1468,6 +1469,7 @@ export interface BeaconBridge {
     signIn(): Promise<import('./main-model').CheckOutcome>
     cancelSignIn(): Promise<void>
     save(provider: string, version: string, useNewKey: boolean): Promise<import('./main-model').MainModelSave>
+    saveBackend(name: string): Promise<import('./main-model').MainModelSave>
   }
   /** Config → Connectors MCP OAuth 2.1 sign-in. Loopback listener, state, authorize URL and code live in main. */
   mcpOAuth: {

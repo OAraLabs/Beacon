@@ -10,13 +10,16 @@
  *   * MainModelSetting in main, against a stubbed request: a key is checked before it can be saved, the key that was checked is
  *     the one saved, a sign-in's key never reaches the page, and a key is bound to the company it was checked for.
  */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import fixture from './fixtures/main_model_737.json'
 import banned from '@shared/onboarding-banned-words.json'
-import { MAIN_MODEL_COPY, companyName, putBody, readCheck, readModel, readSave, type MainModelRead } from '@shared/main-model'
+import { MAIN_MODEL_COPY, companyName, putBackendBody, putBody, readCheck, readModel, readSave, type MainModelRead } from '@shared/main-model'
 import { MainModelSetting } from './main-model'
 import type { HttpResult, RequestFn } from './pairing/http'
 
-const EXPECTED = 50
+const EXPECTED = 61
 let failures = 0
 let checks = 0
 function assert(cond: boolean, label: string, detail?: unknown): void {
@@ -193,6 +196,135 @@ async function main(): Promise<void> {
 
   const offline = new MainModelSetting({ base: () => null, token: () => null, request, newSignIn: async () => ({}) as never })
   assert((await offline.read()).kind === 'hidden' && (await offline.save('openai', '', false)).kind === 'refused', 'not connected: no section, and nothing can be saved')
+
+  // ── home machines in the main model picker (CONTRACT v3, Prometheus #1125) ─────────────────────────────────────────
+  // Older daemon without `backends`: page stays identical (hasBackends=false, empty list, no machine names).
+  assert(
+    v !== null && v.hasBackends === false && v.backends.length === 0 && v.runningBackend === null && v.savedBackend === null,
+    'older daemon without backends: hasBackends is false and view is unchanged',
+    v
+  )
+
+  const v3Base = {
+    ...(F.get_configured.json as Record<string, unknown>),
+    running: { provider: 'vllm', model: 'example-7b', api_key_env: null, kind: 'local' },
+    saved: { provider: 'vllm', model: 'example-7b', api_key_env: null, kind: 'local' },
+    running_backend: 'gpu_box',
+    saved_backend: 'home_2',
+    pending: true,
+    applied: 'on_restart',
+    key: null,
+    backends: [
+      { name: 'gpu_box', provider: 'vllm', engine: 'vLLM', model: 'example-7b', models: ['example-7b'], key_present: true },
+      { name: 'home_2', provider: 'vllm', engine: 'vLLM', model: 'example-7b', models: ['example-7b'], key_present: false }
+    ]
+  }
+  const v3Read = readModel(200, v3Base)
+  const v3View = shown(v3Read)
+  assert(
+    v3View !== null &&
+      v3View.hasBackends === true &&
+      v3View.backends.length === 2 &&
+      v3View.backends[0].name === 'gpu_box' &&
+      v3View.backends[0].engine === 'vLLM' &&
+      v3View.backends[0].model === 'example-7b' &&
+      v3View.runningBackend === 'gpu_box' &&
+      v3View.savedBackend === 'home_2',
+    'GET /api/model with backends parses saved machines, running_backend, and saved_backend',
+    v3View
+  )
+  assert(
+    v3View?.now === 'Now: your own hardware (gpu_box) · example-7b' &&
+      v3View?.next === 'After a restart: your own hardware (home_2) · example-7b' &&
+      v3View?.restartNeeded === true,
+    'Now and After a restart name the machine from running_backend / saved_backend (even when provider+model match)',
+    { now: v3View?.now, next: v3View?.next }
+  )
+  assert(
+    readModel(200, { ...(F.get_configured.json as object), backends: 'bad' }).kind === 'unreadable' &&
+      readModel(200, { ...(F.get_configured.json as object), backends: [{ name: '' }] }).kind === 'unreadable',
+    'malformed backends field fails closed as unreadable'
+  )
+  assert(
+    JSON.stringify(putBackendBody('gpu_box')) === '{"backend":"gpu_box"}',
+    'putBackendBody sends only {"backend": name}'
+  )
+
+  // MainModelSetting.saveBackend sends {"backend": name} with no key/provider/check, and refreshes via GET.
+  fresh()
+  answers = [reply(200, { ...v3Base, changed: true, key_saved: false, key_check: null }), reply(200, v3Base)]
+  const savedBk = await setting.saveBackend('gpu_box')
+  assert(
+    savedBk.kind === 'saved' &&
+      sent[0]?.method === 'PUT' &&
+      sent[0]?.url === 'http://p/api/model' &&
+      JSON.stringify(sent[0]?.body) === '{"backend":"gpu_box"}' &&
+      sent[1]?.method === 'GET' &&
+      savedBk.read.kind === 'shown' &&
+      savedBk.read.view.restartNeeded === true,
+    'saveBackend sends PUT /api/model {"backend":"gpu_box"} and reads back pending restart',
+    { savedBk, sent }
+  )
+  fresh()
+  assert(
+    (await setting.saveBackend('local')).kind === 'refused' &&
+      (await setting.saveBackend('Bad-Name')).kind === 'refused' &&
+      sent.length === 0,
+    'saveBackend refuses local and invalid names before sending anything',
+    sent
+  )
+
+  // Switching from own hardware to a cloud company returns saved_as_backend -> "Your own hardware is saved as <name>."
+  fresh()
+  answers = [
+    reply(200, { ...(F.put.openrouter.json as object), saved_as_backend: 'home' }),
+    reply(200, { ...(F.get_pending.json as object), backends: [{ name: 'home', provider: 'llama_cpp', engine: 'llama.cpp', model: 'example-7b', models: [], key_present: false }], running_backend: 'home', saved_backend: null })
+  ]
+  const switchedCloud = await setting.save('anthropic', '', false)
+  assert(
+    switchedCloud.kind === 'saved' && switchedCloud.savedAsBackend === 'home',
+    'PUT /api/model switching to cloud carries saved_as_backend ("home")',
+    switchedCloud
+  )
+
+  // Plain words for unknown_backend and cloud_key_missing (on a saved machine) — zero banned words.
+  const unkBk = readSave(400, { error: 'unknown_backend', detail: 'no saved backend named ghost' }, 'ghost', 'backend')
+  const missBkKey = readSave(400, { error: 'cloud_key_missing', detail: 'no API key is set for saved machine gpu_box' }, 'gpu_box', 'backend')
+  assert(
+    unkBk.kind === 'refused' &&
+      unkBk.code === 'unknown_backend' &&
+      unkBk.message === MAIN_MODEL_COPY.refused.unknown_backend &&
+      jargon(unkBk.message).length === 0 &&
+      missBkKey.kind === 'refused' &&
+      missBkKey.code === 'cloud_key_missing' &&
+      missBkKey.message.includes('gpu_box') &&
+      jargon(missBkKey.message).length === 0,
+    'unknown_backend and backend cloud_key_missing return plain words with code and zero banned jargon',
+    { unkBk, missBkKey }
+  )
+
+  // Source pins: MainModelSection lists saved machines FIRST only when hasBackends is true, with no key chip / key box.
+  const srcRoot = join(fileURLToPath(import.meta.url), '../../../src')
+  const sectionSrc = readFileSync(join(srcRoot, 'renderer/src/components/MainModelSection.tsx'), 'utf8')
+  const bkIdx = sectionSrc.indexOf('v.backends.map(')
+  const chIdx = sectionSrc.indexOf('v.choices.map(')
+  const bkBlock = bkIdx >= 0 && chIdx > bkIdx ? sectionSrc.slice(bkIdx, chIdx) : ''
+  assert(
+    sectionSrc.includes('v.hasBackends') &&
+      bkIdx > 0 &&
+      chIdx > bkIdx &&
+      !bkBlock.includes('chipKey') &&
+      !bkBlock.includes('chipNoKey') &&
+      sectionSrc.includes('b.mainModel.saveBackend(') &&
+      sectionSrc.includes('C.savedAsBackend') &&
+      sectionSrc.includes("r.code === 'unknown_backend'") &&
+      sectionSrc.includes('connection.onStatus('),
+    'MainModelSection gates machines on hasBackends, lists them before cloud companies without key chips, auto-reloads on unknown_backend/gateway switch, and renders savedAsBackend'
+  )
+
+  // Verify v3 words also pass the onboarding plain-language list.
+  const v3SaidHits = words(v3Read).filter((t) => jargon(t).length > 0)
+  assert(v3SaidHits.length === 0, 'v3 main-model strings stay free of banned jargon', v3SaidHits)
 }
 
 main().catch((e) => {

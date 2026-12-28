@@ -317,11 +317,21 @@ function editFormFor(row: HomeMachineRow): FormState {
 
 export interface HomeMachinesSectionProps {
   onlyProblems: boolean
+  /** Bumped when Main model saves a cloud switch that auto-saved own hardware into `backends:`. */
+  refreshKey?: number
+  /** Names of saved machines that currently back the Main model (running and/or saved for next start). */
+  mainModelBackends?: ReadonlySet<string>
   onMachinesLoaded?: (machines: HomeMachineRow[]) => void
   onChanged?: () => void
 }
 
-export function HomeMachinesSection({ onlyProblems, onMachinesLoaded, onChanged }: HomeMachinesSectionProps) {
+export function HomeMachinesSection({
+  onlyProblems,
+  refreshKey = 0,
+  mainModelBackends,
+  onMachinesLoaded,
+  onChanged
+}: HomeMachinesSectionProps) {
   const [machines, setMachines] = useState<HomeMachineRow[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -356,7 +366,7 @@ export function HomeMachinesSection({ onlyProblems, onMachinesLoaded, onChanged 
 
   useEffect(() => {
     void load()
-  }, [load])
+  }, [load, refreshKey])
 
   // Refresh cleanly when switching to another Prometheus; ignore status ticks on the same gateway.
   useEffect(() => {
@@ -696,6 +706,12 @@ export function HomeMachinesSection({ onlyProblems, onMachinesLoaded, onChanged 
               Cancel
             </button>
           </div>
+
+          {form.mode === 'edit' && mainModelBackends?.has(form.name) ? (
+            <div style={noteLine} data-testid="machine-main-model-note">
+              {C.editMainModelNote}
+            </div>
+          ) : null}
 
           <div style={fieldRow}>
             <label htmlFor="hm-url" style={fieldLabel}>Address</label>
