@@ -193,6 +193,9 @@ console.log('[smoke] === 6b. a card for a device in use, a row for an old one, a
   assert(recent.length + older.length === list.length, 'every device lands in exactly one')
   const seen = (id: string): string => { const s = deviceSeen(list.find((d) => d.id === id)!, now); return `${s.state}: ${s.words}` }
   assert(seen('today') === 'connected: seen 1m ago' && seen('gone') === 'away: seen 31d ago', 'the state always comes with the words that say when')
+  const at = (secs: number): string => deviceSeen({ ...list[0], last_seen_at: t - secs }, now).state
+  assert(at(4 * 60 + 59) === 'connected' && at(5 * 60) === 'away', 'connected means heard from in the last 5 minutes')
+  assert(at(-7200) === 'connected' && deviceSeen({ ...list[0], last_seen_at: t + 7200 }, now).words === 'seen just now', 'a clock that runs ahead reads as just now, not as a time to come')
   assert(seen('fresh') === 'never: never connected', 'and a device that never came says that, not "seen never"')
   assert(deviceSeen({ ...list[0], revoked_at: t }, now).words === 'revoked', 'revoked wins over a recent visit')
 }
@@ -354,7 +357,7 @@ async function fromThePin(): Promise<void> {
 }
 
 void fromThePin().then(() => {
-  const MIN_CHECKS = 104
+  const MIN_CHECKS = 106
   if (checks < MIN_CHECKS) {
     console.log(`[smoke] FAIL  only ${checks} checks ran, expected at least ${MIN_CHECKS}`)
     failures++

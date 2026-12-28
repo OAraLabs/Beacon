@@ -9,8 +9,8 @@ later update themselves.
 ### Devices
 - **Config → Devices shows a card for each machine,** with a drawing of it, when it was last seen, and marks for an
   owner device and one allowed computer use. Devices not seen in 30 days are a compact list below the cards, and
-  revoked ones stay folded away. The card for this Mac shows which Mac it is: that is read on this Mac and is not sent
-  to Prometheus.
+  revoked ones stay folded away. This Beacon's own card, when it is in the list, shows which Mac it runs on: that is
+  read on this Mac and is not sent to Prometheus.
 
 ## 0.6.10 (2026-12-27)
 

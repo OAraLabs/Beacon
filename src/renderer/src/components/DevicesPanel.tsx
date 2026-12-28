@@ -208,8 +208,15 @@ export function DevicesPanel() {
 
   const { recent, older } = splitBySeen(liveRows)
 
-  // The pieces every device shows, card or row, so the two cannot drift.
-  const marks = (d: DeviceDTO) => (
+  // The pieces every device shows, card or row, so the two cannot drift. A revoked device has no marks: Prometheus remembers that it was
+  // an owner, but it can no longer do any of what they say.
+  const nameId = (d: DeviceDTO): string => `device-name-${d.id}`
+  const deviceName = (d: DeviceDTO, className: string) => (
+    <span id={nameId(d)} className={className} title={d.name} data-untrusted>
+      {d.name}
+    </span>
+  )
+  const marks = (d: DeviceDTO) => d.revoked_at ? null : (
     <>
       {d.is_self ? <span className="device-mark">this device</span> : null}
       {d.owner ? <span className="device-mark" title="An owner device: it sees every chat and can add or revoke devices.">owner</span> : null}
@@ -225,8 +232,15 @@ export function DevicesPanel() {
       </span>
     )
   }
+  // Read out as "Revoke <name>", without the name becoming the button's own label (which the view trail writes down).
   const revokeButton = (d: DeviceDTO) => (
-    <button style={{ ...btn(), padding: '3px 8px', fontSize: 11 }} onClick={() => revoke(d)} aria-label={`Revoke ${d.name}`}>
+    <button
+      id={`device-revoke-${d.id}`}
+      style={{ ...btn(), padding: '3px 8px', fontSize: 11 }}
+      onClick={() => revoke(d)}
+      aria-labelledby={`device-revoke-${d.id} ${nameId(d)}`}
+      data-testid="device-revoke"
+    >
       Revoke
     </button>
   )
@@ -238,7 +252,7 @@ export function DevicesPanel() {
         <div className="device-card-picture">
           <MachinePicture kind={pic.kind} width={114} />
         </div>
-        <div className="device-card-name" title={d.name}>{d.name}</div>
+        {deviceName(d, 'device-card-name')}
         <div className="device-card-facts">
           <span>{pic.label}</span>
           {marks(d)}
@@ -260,11 +274,13 @@ export function DevicesPanel() {
         <span className="device-row-picture">
           <MachinePicture kind={pic.kind} width={36} />
         </span>
-        <span className="device-row-name" title={d.name}>{d.name}</span>
-        {marks(d)}
-        <span className="device-row-label">{pic.label}</span>
-        {seen(d)}
-        {d.revoked_at ? null : revokeButton(d)}
+        {deviceName(d, 'device-row-name')}
+        <span className="device-row-facts">
+          {marks(d)}
+          <span className="device-row-label">{pic.label}</span>
+          {seen(d)}
+          {d.revoked_at ? null : revokeButton(d)}
+        </span>
       </li>
     )
   }

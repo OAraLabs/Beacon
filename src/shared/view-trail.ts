@@ -43,6 +43,13 @@ export function inputLabel(i: Input): string {
   return `key ${mods}${i.key}`
 }
 
+/** What a clicked control is called in the trail: its own words, never a name somebody gave a device or a computer (`data-untrusted`). */
+export function clickName(el: { tagName: string; getAttribute(name: string): string | null; hasAttribute(name: string): boolean } | null | undefined): string {
+  if (!el) return 'page'
+  const own = el.hasAttribute('data-untrusted') ? null : el.getAttribute('title') || el.getAttribute('aria-label')
+  return own || el.tagName.toLowerCase()
+}
+
 /** The end of a log, cut at a line boundary so it is at most `max` characters. */
 export function keepTail(text: string, max: number): string {
   if (text.length <= max) return text

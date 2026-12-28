@@ -2,7 +2,7 @@
 // so a view that jumps (Settings opened from Chats, Mission Control behind it) explains itself next time.
 //
 //   npm run build && npm run smoke:view-trail
-import { inputLabel, keepTail, pushStep, trailLine, VIEW_TRAIL_KEEP, type ViewStep } from '@shared/view-trail'
+import { clickName, inputLabel, keepTail, pushStep, trailLine, VIEW_TRAIL_KEEP, type ViewStep } from '@shared/view-trail'
 
 let failures = 0
 function assert(cond: boolean, label: string, extra?: unknown): void {
@@ -44,6 +44,9 @@ console.log('\n[smoke] === what an input is called (never what was typed) ===')
   assert(inputLabel({ kind: 'key', key: 'Escape' }) === 'key Escape', 'a named key by name')
   assert(inputLabel({ kind: 'click', label: 'Chats' }) === 'click Chats', 'a click by the control it hit')
   assert(inputLabel({ kind: 'click', label: 'x'.repeat(200) }).length <= 50, 'a long label is cut short')
+  const el = (tagName: string, attrs: Record<string, string>): Parameters<typeof clickName>[0] => ({ tagName, getAttribute: (n) => attrs[n] ?? null, hasAttribute: (n) => n in attrs })
+  assert(clickName(el('BUTTON', { title: 'Refresh', 'aria-label': 'Refresh devices' })) === 'Refresh' && clickName(el('BUTTON', { 'aria-label': 'Send' })) === 'Send', "a control goes by its tooltip, else its label")
+  assert(clickName(el('DIV', { title: "Alex's iPhone", 'data-untrusted': '' })) === 'div' && clickName(el('BUTTON', {})) === 'button' && clickName(null) === 'page', "a device's name is never written down: only what kind of thing was clicked")
 }
 
 console.log('\n[smoke] === the file stays small ===')

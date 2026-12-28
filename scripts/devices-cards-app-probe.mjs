@@ -8,7 +8,7 @@
 //     the page, and not in the app's log;
 //   * the page asks Prometheus for /api/devices and nothing new.
 //
-// PROBE_SHOT_DIR=<dir> writes screenshots (made-up devices; this Mac's own picture is swapped for a stand-in first). macOS (app-driver).
+// PROBE_SHOT_DIR=<dir> writes screenshots (made-up devices and a stand-in for this Mac's own picture). macOS (app-driver).
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -24,17 +24,17 @@ if (process.platform !== 'darwin') {
 }
 for (const k of Object.keys(process.env)) if (k.startsWith('BEACON_') || k.startsWith('PROMETHEUS_')) delete process.env[k]
 const SHOTS = process.env.PROBE_SHOT_DIR
-const check = startChecks('devices-cards', 17)
+const check = startChecks('devices-cards', 21)
 
 const now = Date.now() / 1000
 const DAY = 86_400
 const DEVICES = [
-  { id: 'd-self', name: 'Desk Mac', platform: 'macos', created_at: now - 80 * DAY, last_seen_at: now - 20, revoked_at: null, is_self: true, owner: true, computer: true },
-  { id: 'd-phone', name: "Alex's iPhone", platform: 'ios', created_at: now - 60 * DAY, last_seen_at: now - 3 * 3600, revoked_at: null, is_self: false, owner: false, computer: false },
+  { id: 'd-self', name: 'Desk Mac', platform: 'macos', created_at: now - 80 * DAY, last_seen_at: now - 20, revoked_at: null, is_self: true, owner: true, computer: false },
+  { id: 'd-phone', name: "Alex's iPhone", platform: 'ios', created_at: now - 60 * DAY, last_seen_at: now - 3 * 3600, revoked_at: null, is_self: false, owner: false, computer: true },
   { id: 'd-mac', name: 'A laptop with quite a long name that has to be cut short', platform: 'macos', created_at: now - 50 * DAY, last_seen_at: now - 4 * DAY, revoked_at: null, is_self: false },
   { id: 'd-new', name: 'gpu_box', platform: 'other', created_at: now - 600, last_seen_at: null, revoked_at: null, is_self: false },
   { id: 'd-old', name: 'Old phone', platform: 'ios', created_at: now - 200 * DAY, last_seen_at: now - 90 * DAY, revoked_at: null, is_self: false },
-  { id: 'd-gone', name: 'Lost phone', platform: 'ios', created_at: now - 220 * DAY, last_seen_at: now - 210 * DAY, revoked_at: now - 200 * DAY, is_self: false }
+  { id: 'd-gone', name: 'Lost phone', platform: 'ios', created_at: now - 220 * DAY, last_seen_at: now - 210 * DAY, revoked_at: now - 200 * DAY, is_self: false, owner: true, computer: true }
 ]
 const json = (res, code, body) => res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(body))
 const seen = []
@@ -72,17 +72,22 @@ try {
     await ev(`[...document.querySelectorAll('button, [role="tab"]')].find((b) => b.innerText.trim() === 'Devices')?.click(); true`)
     return waitFor(() => ev(`document.querySelectorAll('[data-testid="device-card"]').length`), (n) => n > 0, 8000)
   }
+  // What this Mac really answers is checked without being printed; then a Mac Studio stands in for it, so the checks below (and the
+  // screenshots) are the same on every computer and cannot pass by luck on a MacBook.
+  const model = execFileSync('/usr/sbin/sysctl', ['-n', 'hw.model']).toString().trim()
+  const real = await ev('window.beacon.thisComputerPicture()')
+  check(model.length > 0 && real !== model && (real === null || ['mac-mini', 'mac-studio', 'mac-pro', 'macbook', 'imac'].includes(real)), "main answers with a Mac's drawing (or none), never the model")
+  await app.mainEval(`(() => { const { ipcMain } = __electron; ipcMain.removeHandler('this-computer:picture'); ipcMain.handle('this-computer:picture', () => 'mac-studio'); return true })()`)
   const before = seen.length
   check((await openDevices()) === 4, 'four cards: this Beacon, a phone in use, a laptop, one just enrolled')
   await sleep(600)
   const read = (id) => ev(`(() => { const e = document.querySelector('[data-device="${id}"]'); return e ? { at: e.dataset.testid, kind: e.querySelector('svg')?.dataset.machinePicture, state: e.querySelector('.device-seen')?.dataset.state, text: e.innerText.replace(/\\s+/g, ' ') } : null })()`)
 
-  const local = await ev('window.beacon.thisComputerPicture()')
   const self = await read('d-self')
-  check(self?.kind === (local ?? 'macbook'), 'this Beacon\'s card has the picture read on this Mac')
-  check(/this device/.test(self?.text) && /owner/.test(self?.text) && /computer use/.test(self?.text) && self?.state === 'connected', 'and says: this device, owner, computer use, seen just now')
+  check(self?.kind === 'mac-studio' && /Mac Studio/.test(self.text), 'this Beacon\'s card has the picture read on this Mac', self?.text)
+  check(/this device/.test(self?.text) && /owner/.test(self?.text) && !/computer use/.test(self?.text) && self?.state === 'connected', 'and says: this device, owner, seen just now')
   const phone = await read('d-phone')
-  check(phone?.kind === 'iphone' && /iPhone or iPad/.test(phone.text) && /seen 3h ago/.test(phone.text) && !/owner|this device|computer use/.test(phone.text), 'a phone: its picture, when it was seen, and no mark it does not have', phone?.text)
+  check(phone?.kind === 'iphone' && /iPhone or iPad/.test(phone.text) && /seen 3h ago/.test(phone.text) && /computer use/.test(phone.text) && !/owner|this device/.test(phone.text), 'a phone: its picture, when it was seen, the mark it has and none it does not', phone?.text)
   const mac = await read('d-mac')
   check(mac?.kind === 'macbook' && /\bMac\b/.test(mac.text) && !/MacBook/.test(mac.text), 'another Mac: the words say "Mac", not a model', mac?.text)
   const fresh = await read('d-new')
@@ -92,26 +97,35 @@ try {
   check((await read('d-gone')) === null, 'a revoked one is folded away')
   await ev(`[...document.querySelectorAll('button')].find((b) => /1 revoked/.test(b.innerText))?.click(); true`)
   const gone = await waitFor(() => read('d-gone'), Boolean, 2000)
-  check(/revoked/.test(gone?.text ?? '') && !/Revoke\b/.test(gone?.text ?? ''), 'and opens to a row with no Revoke button', gone?.text)
+  check(/revoked/.test(gone?.text ?? '') && !/Revoke\b|owner|computer use/.test(gone?.text ?? ''), 'and opens to a row with no Revoke button, and no mark of what it used to be allowed', gone?.text)
   check((await ev(`[...document.querySelectorAll('.device-card')].every((c) => c.scrollWidth <= c.clientWidth)`)) === true, 'a long name is cut inside its card')
-  check((await ev(`[...document.querySelectorAll('[data-testid="device-card"] button')].every((b) => /^Revoke ./.test(b.getAttribute('aria-label') ?? ''))`)) === true, 'each Revoke says which device it is for')
+  check((await ev(`[...document.querySelectorAll('[data-testid="device-revoke"]')].map((b) => b.getAttribute('aria-labelledby').split(' ').map((id) => document.getElementById(id)?.innerText).join(' ')).join('|')`)) === DEVICES.filter((d) => !d.revoked_at).sort((a, b) => b.created_at - a.created_at).map((d) => `Revoke ${d.name}`).join('|'), 'each Revoke is read out with the name of its device')
 
   const asked = [...new Set(seen.slice(before).map((r) => r.line).filter((l) => /devices|backends|machine|computer/i.test(l)))]
   check(asked.join() === 'GET /api/devices', 'the page asked Prometheus for its device list and nothing new', asked.join(', '))
-  const model = execFileSync('/usr/sbin/sysctl', ['-n', 'hw.model']).toString().trim()
-  check(model.length > 0 && !seen.some((r) => r.all.includes(model)), `this Mac's model is in none of the ${seen.length} requests and messages Beacon sent`)
+  check(!seen.some((r) => r.all.includes(model)), `this Mac's model is in none of the ${seen.length} requests and messages Beacon sent`)
   check((await ev(`document.documentElement.outerHTML.includes(${JSON.stringify(model)})`)) === false, 'nor anywhere on the page')
   check(!app.log.join('').includes(model), "nor in the app's log")
 
-  // Revoke still goes to the one device, from a card.
-  await ev(`document.querySelector('[data-device="d-new"] button').click(); true`)
-  const del = await waitFor(async () => seen.find((r) => r.line.startsWith('DELETE'))?.line, Boolean, 4000)
-  check(del === 'DELETE /api/devices/d-new', 'Revoke on a card revokes that device', del)
+  // Revoke goes to its own device, from a card and from a row (neither of them the first in the list).
+  for (const id of ['d-phone', 'd-old']) {
+    const from = seen.length
+    await ev(`document.querySelector('[data-device="${id}"] [data-testid="device-revoke"]').click(); true`)
+    const del = await waitFor(async () => seen.slice(from).find((r) => r.line.startsWith('DELETE'))?.line, Boolean, 4000)
+    check(del === `DELETE /api/devices/${id}`, `Revoke on ${id === 'd-old' ? 'a row' : 'a card'} revokes that device`, del)
+  }
+
+  // The smallest window: every name can still be read, and nothing hangs over the edge.
+  for (const [w, h] of [[700, 700], [480, 600]]) {
+    await app.mainEval(`(() => { const win = __electron.BrowserWindow.getAllWindows()[0]; win.setMinimumSize(480, 400); win.setContentSize(${w}, ${h}); return true })()`)
+    await sleep(500)
+    const fit = await ev(`(() => { const box = document.querySelector('.device-cards').parentElement.getBoundingClientRect(); const all = [...document.querySelectorAll('.device-card, .device-row, [data-testid="device-revoke"]')]; return { name: Math.min(...[...document.querySelectorAll('.device-row-name')].map((e) => e.getBoundingClientRect().width)), over: Math.max(...all.map((e) => Math.round(e.getBoundingClientRect().right - box.right))), widest: all.map((e) => [Math.round(e.getBoundingClientRect().right - box.right), e.className || e.id]).sort((a, b) => b[0] - a[0])[0][1], box: Math.round(box.width) } })()`)
+    check(fit.name >= 60 && fit.over <= 0, `at ${w} wide, names keep their room and nothing is cut off`, JSON.stringify(fit))
+  }
 
   if (SHOTS) {
     mkdirSync(SHOTS, { recursive: true })
-    await app.mainEval(`(() => { const { ipcMain } = __electron; ipcMain.removeHandler('this-computer:picture'); ipcMain.handle('this-computer:picture', () => 'mac-studio'); return true })()`)
-    for (const [name, theme, w, h] of [['dark', 'dark', 1280, 820], ['light', 'light', 1280, 820], ['light-narrow', 'light', 820, 760]]) {
+    for (const [name, theme, w, h] of [['dark', 'dark', 1280, 820], ['light', 'light', 1280, 820], ['light-narrow', 'light', 700, 760]]) {
       await app.mainEval(`(() => { __electron.BrowserWindow.getAllWindows()[0].setContentSize(${w}, ${h}); return true })()`)
       await ev(`document.documentElement.dataset.theme = '${theme}'; document.querySelector('nav[aria-label="Views"] button[title="Mission"]')?.click(); true`)
       await sleep(400)

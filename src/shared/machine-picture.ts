@@ -1,9 +1,10 @@
 // Which drawing stands for which machine — shared by the renderer (MachinePicture.tsx draws them), main (which reads this Mac's model)
 // and the smoke. No DOM, no Node.
 //
-// A picture is a claim about someone's hardware, so the rule is: only from a fact, else the plain box. Prometheus keeps one word per
-// device (ios, macos, acp, other) and no model, so "macos" gets a Mac labelled "Mac", never "MacBook". The one model Beacon knows is
-// that of the Mac it runs on, read there and used there: main turns it into a MachineKind and only the kind reaches the page.
+// The words under a picture are a claim about someone's hardware, so they say only what is known. Prometheus keeps one word per device
+// (ios, macos, acp, other) and no model: "macos" is drawn as the commonest Mac and labelled "Mac", never "MacBook"; "ios" is drawn as a
+// phone and labelled "iPhone or iPad"; anything else is the plain box. The one model Beacon knows is that of the Mac it runs on, read
+// there and used there: main turns it into a MachineKind and only the kind reaches the page.
 
 export const MACHINE_KINDS = [
   'mac-mini',
