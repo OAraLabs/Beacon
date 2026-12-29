@@ -227,6 +227,7 @@ console.log('7. keys and call sites')
   check(/if \(!at\.loaded\) return/.test(today) && /if \(cur === at\.instance\)/.test(today), 'Today writes the last look only after reading it, and only into the Prometheus it read it from')
   check(/addEventListener\('blur', write\)/.test(today) && /addEventListener\('pagehide', write\)/.test(today) && /visibilitychange/.test(today), 'and writes it when the window is left or hidden, not only on leaving the view')
   check(/const mayReadSchedule = role !== undefined && role !== 'limited' && !refused/.test(today) && /if \(mayReadSchedule\)/.test(today), 'the schedule is not asked for on an approved device, before the role is known, or while refused')
-  check(/onOpenStatus=\{viewVisible\('status', uiMode\) \?/.test(main), 'the context meter links to Status only where Status is shown')
+  check(/const openStatus = viewVisible\('status', uiMode\) \? \(\) => setView\('status'\) : undefined/.test(main) && main.split('onOpenStatus={openStatus}').length === 3, 'both context meters, the sidebar\'s and the message box\'s, link to Status only where Status is shown')
+  check(/<ContextMeter sessionId=\{sessionId\} onOpen=\{onOpenStatus\} variant="composer" \/>/.test(read('src/renderer/src/components/ChatShell.tsx')), "the message box's meter opens it the way it is told to, not by an event of its own")
   check(/setChosenView\(viewInMode\(v, uiModeRef\.current\)\)/.test(main), 'a put-away view is never remembered as the chosen one')
 }
