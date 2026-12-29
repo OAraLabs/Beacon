@@ -12,6 +12,7 @@ import {
 } from '@shared/attachments'
 import { usePreview } from '../preview-store'
 import { sendUploads, stageFiles, type PendingFile } from '../attachments-io'
+import { openStaged, stageWhenRead, unpackStaged, useStagedFiles } from '../staged-files-store'
 import { MessageBody } from './MessageRenderer'
 import { Icon } from './Icon'
 import { ToolTimeline } from './ToolTimeline'
@@ -484,6 +485,8 @@ export function ChatShell({
    * next launch.
    */
   const draftKnownRef = useRef(draft)
+  // Attached and not sent yet. Kept outside this component for the same reason as the draft, but in memory only.
+  const [pendingFiles, setPendingFiles] = useStagedFiles(sessionId)
 
   // A delivered dictation appends to the draft and is then consumed. Keyed on
   // `dictated.n`: two identical transcripts are two insertions, and re-renders
@@ -605,7 +608,17 @@ export function ChatShell({
     onFileInsertConsumed?.()
     // The message box is NOT given the keyboard: these files came from outside Beacon, and what
     // the person types next should go where they were typing, not here with Enter one key away.
-  }, [fileInsert, onFileInsertConsumed, onModeChange, sessionId])
+  }, [fileInsert, onFileInsertConsumed, onModeChange, sessionId, setPendingFiles])
+  // This conversation just moved here from another window: its unsent files came with it, by way of main.
+  useEffect(() => {
+    const taken = window.beacon?.sessionWindows.takeFiles(sessionId).catch(() => [])
+    if (!taken) return
+    unpackStaged(sessionId, taken)
+    void taken.then((files) => {
+      if (files.length > 0) onModeChange?.('agent') // the mode attachments send in; each window remembers its own
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per mount
+  }, [sessionId])
   // A git action button (@shared/git-actions) asks for something in words: the prepared request goes
   // into the message box, in Agent mode (the mode with tools), and the person sends it. This is not
   // a send, and it touches nothing but the draft.
@@ -662,8 +675,6 @@ export function ChatShell({
   // Main has not said yet whether this is the owner (the page's first moments): those reads wait.
   const roleHeard = deviceRole !== undefined
   const [sending, setSending] = useState(false)
-  // Force-search one-shot arm (per NEXT message, never sticky — consumed by the send attempt).
-  const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([])
   /** rowId of the message a search jump landed on — drives the transient highlight. */
   const [highlightRow, setHighlightRow] = useState<number | null>(null)
   /** The rowId still being chased. Cleared once landed, or once declared unreachable. */
@@ -1577,7 +1588,7 @@ export function ChatShell({
       return
     }
     setDraft('')
-    setPendingFiles([])
+    setPendingFiles(() => [])
     setAtChips([])
     setSending(true)
     const clientMsgId = crypto.randomUUID()
@@ -1660,6 +1671,7 @@ export function ChatShell({
 
   function grabShot(sourceId: string): void {
     setShotNote('capturing…')
+    const staged = openStaged(sessionId)
     void window.beacon?.screenshot
       .grab(sourceId)
       .then((r) => {
@@ -1669,7 +1681,7 @@ export function ChatShell({
           return
         }
         const name = screenshotFilename(Date.now(), r.mimeType)
-        setPendingFiles((prev) => [
+        staged.update((prev) => [
           ...prev,
           {
             dataUrl: `data:${r.mimeType};base64,${r.base64}`,
@@ -1689,9 +1701,9 @@ export function ChatShell({
     const arr = Array.from(files)
     if (arr.length === 0) return
     // Staging + the oversize refusal live in ../attachments-io, shared with the home composer.
-    const { ok, note } = await stageFiles(arr)
-    setAttachNote(note)
-    if (ok.length > 0) setPendingFiles((prev) => [...prev, ...ok])
+    const read = stageFiles(arr)
+    stageWhenRead(sessionId, read.then((r) => r.ok))
+    setAttachNote((await read).note)
   }
 
   function onFilePick(e: React.ChangeEvent<HTMLInputElement>): void {

@@ -50,6 +50,8 @@ export interface SessionWindows {
   /** The session whose window has focus, if one does. */
   focused(): string | null
   has(sessionId: string): boolean
+  /** Main has asked the session's window to save and close, and it has not answered yet. */
+  closing(sessionId: string): boolean
   list(): string[]
   /** Reopen the windows that were open when Beacon last quit (only sessions `keep` accepts). */
   restore(keep?: (sessionId: string) => boolean): void
@@ -206,5 +208,5 @@ export function createSessionWindows(deps: SessionWindowsDeps): SessionWindows {
     persist()
   }
 
-  return { open, requestClose, closeReady, focus, focused, has: (id) => wins.has(id), list, restore }
+  return { open, requestClose, closeReady, focus, focused, has: (id) => wins.has(id), closing: (id) => timers.has(id), list, restore }
 }

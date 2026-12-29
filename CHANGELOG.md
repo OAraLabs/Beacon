@@ -6,27 +6,41 @@ later update themselves.
 
 ## Unreleased
 
-### Devices
-- **Config → Devices shows a card for each machine,** with a drawing of it, when it was last seen, and marks for an
-  owner device and one allowed computer use. Devices not seen in 30 days are a compact list below the cards, and
-  revoked ones stay folded away. This Beacon's own card, when it is in the list, shows which Mac it runs on: that is
-  read on this Mac and is not sent to Prometheus.
-- **Change a machine's picture:** click it, on a device's card or beside a home machine in **Config → Models → Your own
-  hardware**, and pick from 19 drawings (Mac mini, Mac Studio, DGX Spark, GPU tower, rack server and more), with how
-  many GPUs are in it, 0 to 4. The choice is saved on this computer and not sent to Prometheus.
-
-### Chats
-- **The context meter in the message box now opens Status when you click it,** like the one under the conversation
-  list. Before, a click did nothing. Where Status can't show that conversation (the everyday views, a conversation in
-  its own window, a bot's chat) it only shows the numbers.
-
-### Privacy
-- **Beacon's local click log now writes only the names of Beacon's own pages and menus.** Lines already in the file
-  stay until newer ones replace them.
-
 ### For developers
 - **The test check no longer contacts a Prometheus running on your computer.** `npm run verify` and `npm run smoke:all`
   use one only when you name it with `BEACON_GATEWAY_HOST`.
+
+## 0.6.11 (2026-12-29)
+
+Beacon 0.6.11 gives each of your devices a card with a picture, which you can change, keeps files you haven't sent yet
+with their conversation, makes the context meter in the message box open Status, and keeps Beacon's local click log to
+Beacon's own page and menu names.
+
+> **Prometheus version note:** pictures beside home machines need **Prometheus 0.10.8**, the version that lets Beacon
+> edit that list. Everything else here works with older versions too.
+
+### Devices
+- **Config → Devices shows a card for each device (`#183`),** with a drawing of it, when it was last seen, and marks
+  for an owner device and one that may use the computer. Devices not seen in 30 days are a short list below the
+  cards, and revoked ones stay folded away. The card for the Mac you are using shows which Mac it is. Beacon reads
+  that on this Mac and doesn't send it to Prometheus.
+- **Choose the picture yourself (`#184`).** Click the drawing on a device's card, or beside a home machine in
+  **Config → Models → Your own hardware**, and pick from 19 (Mac mini, Mac Studio, DGX Spark, GPU tower, rack server
+  and more). You can also say how many GPUs it has, 0 to 4. Your choice is saved on this computer and not sent to
+  Prometheus.
+
+### Chats
+- **The context meter in the message box now opens Status when you click it (`#187`),** like the one under the
+  conversation list. Before, a click did nothing. Where Status can't show that conversation (the everyday views, a
+  conversation in its own window, a bot's chat) it only shows the numbers.
+- **Files you attach but haven't sent yet now stay with their conversation (`#189`),** like the text you typed, when
+  you open another view, switch chats or move the conversation to its own window and back. Before, they were dropped
+  without a word. They are kept in memory only, so they go when you quit Beacon or switch to another Prometheus.
+  Deleting a conversation now also closes its own window, and setting Beacon up again closes them all.
+
+### Privacy
+- **Beacon's local click log now writes only the names of Beacon's own pages and menus.** Lines already in the file
+  stay until newer ones replace them. (`#185`, `#186`)
 
 ## 0.6.10 (2026-12-27)
 

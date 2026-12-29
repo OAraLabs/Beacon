@@ -63,6 +63,7 @@ import { LINK_BLOCKED_NOTICE, firstDeepLinkInArgv, parseDeepLink } from '@shared
 // so the two surfaces cannot drift into different opinions of what a page is.
 import { safeExternalUrl } from '@shared/browser-pane'
 import { isPlausibleSessionId } from '@shared/session-windows'
+import { createHeldFiles } from '@shared/staged-files'
 import { MAX_PANES } from '@shared/split-panes'
 import { createSessionWindows } from './session-windows'
 import { registerSessionWindowHandlers } from './session-window-ipc'
@@ -529,6 +530,8 @@ const sessionWindows = createSessionWindows({
   onChange: (ids) => broadcast(IPC.SESSION_WINDOWS_CHANGED, ids),
   beforeSend: () => streamBatcher.flushNow()
 })
+// Unsent attachments of a conversation moving between windows (@shared/staged-files).
+const heldFiles = createHeldFiles()
 /** Show a session: in its own window when it has one (one place at a time), else in the main window. */
 function showSession(sessionId: string): void {
   if (sessionWindows.focus(sessionId)) return
@@ -758,7 +761,10 @@ function bringUpConnection(gw: GatewayConfig, knownFp: string | null = null, kno
   // from now on. It goes with the news, so the window wears it in the same step as the remount and never paints the old Prometheus's
   // skin over the new one. Settled before the window reads anything, at launch too.
   const skin = ensureInstanceSkin(folder.repo.getSetting(THEME_INSTANCE_KEY), folders!.app.getSetting(THEME_KEY), (v) => folder.repo.setSetting(THEME_INSTANCE_KEY, v))
-  if (before !== null && before !== folder.id) broadcast(IPC.CACHE_FOLDER_CHANGED, { theme: skin, dark: nativeTheme.shouldUseDarkColors })
+  if (before !== null && before !== folder.id) {
+    heldFiles.clear()
+    broadcast(IPC.CACHE_FOLDER_CHANGED, { theme: skin, dark: nativeTheme.shouldUseDarkColors })
+  }
   connection.start()
   pairingWatcher.reset() // a new connection may be a different computer, or a different kind of device
   pairingWatcher.start()
@@ -812,10 +818,10 @@ function activeHealth(): InstanceHealth {
 }
 
 /** Pop-out conversations belong to the Prometheus they came from (docs/MULTI-PROMETHEUS.md §4): closed before another one becomes
- *  the one Beacon is on, so each saves its draft into its own folder first. */
-async function closePopoutsFirst(): Promise<void> {
-  for (const sid of sessionWindows.list()) sessionWindows.requestClose(sid)
-  for (let t = 0; sessionWindows.list().length > 0 && t < 60; t++) await new Promise((r) => setTimeout(r, 50))
+ *  the one Beacon is on, so each saves its draft into its own folder first. The same before one conversation is deleted. */
+async function closePopoutsFirst(ids = sessionWindows.list()): Promise<void> {
+  for (const sid of ids) sessionWindows.requestClose(sid)
+  for (let t = 0; ids.some((id) => sessionWindows.has(id)) && t < 60; t++) await new Promise((r) => setTimeout(r, 50))
 }
 
 /** A move the person has yet to confirm: the Prometheus at `gw` signed with a new node key under its pinned instance_id. */
@@ -1011,6 +1017,7 @@ function forgetConnection(): SetupForgetResult {
     applyPins(null)
     connectedLink = null
     cache = null
+    heldFiles.clear()
     currentKey()?.clear() // that Prometheus's key, before its folder is let go
     repo?.setSetting(CREDENTIAL_KIND_KEY, '') // no credential, so nothing to trade (that Prometheus's, so before its folder closes)
     folders?.closeCurrent() // the conversations stay in their folder; nothing of theirs shows while no Prometheus is saved
@@ -2447,13 +2454,20 @@ app.whenReady().then(() => {
     getCache: () => cache,
     setupStatus,
     saveSetup,
-    forgetConnection,
+    forgetConnection: async () => {
+      await closePopoutsFirst()
+      return forgetConnection()
+    },
     pairWithCode,
     pairPoll,
     probeSetup,
     getConnectionSettings,
     saveConnectionSettings,
-    testConnection
+    testConnection,
+    beforeForget: async (id) => {
+      await closePopoutsFirst([id])
+      heldFiles.forget(id)
+    }
   })
   // Loop Manager: registry handlers + project files routed through the daemon (/api/project-file),
   // so a remote Beacon (e.g. on a Mac) can edit files that live on the daemon host.
@@ -2621,6 +2635,7 @@ app.whenReady().then(() => {
   })
   registerSessionWindowHandlers({
     windows: sessionWindows,
+    held: heldFiles,
     // Runs once the session's window is gone, so the main window's popped-out set no longer holds it
     // and the switch lands in the main window instead of being bounced back to the closed one.
     showInMain: (sessionId) => {

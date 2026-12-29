@@ -1,6 +1,6 @@
 {
   "name": "beacon-desktop",
-  "version": "0.6.10",
+  "version": "0.6.11",
   "description": "Prometheus Beacon — native desktop client (Electron shell over the Beacon chat UI, talking to the Prometheus daemon as a peer surface).",
   "private": true,
   "author": {
@@ -85,6 +85,7 @@
     "smoke:attachment": "ELECTRON_RUN_AS_NODE=1 electron out/main/attachment-smoke.js",
     "smoke:forget": "ELECTRON_RUN_AS_NODE=1 electron out/main/forget-smoke.js",
     "smoke:kept-panes": "ELECTRON_RUN_AS_NODE=1 electron out/main/kept-panes-smoke.js",
+    "smoke:staged-files": "ELECTRON_RUN_AS_NODE=1 electron out/main/staged-files-smoke.js",
     "smoke:frame-batch": "ELECTRON_RUN_AS_NODE=1 electron out/main/frame-batch-smoke.js",
     "smoke:settings-batch": "ELECTRON_RUN_AS_NODE=1 electron out/main/settings-batch-smoke.js",
     "smoke:title-refresh": "ELECTRON_RUN_AS_NODE=1 electron out/main/title-refresh-smoke.js",
