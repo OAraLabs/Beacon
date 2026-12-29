@@ -2200,6 +2200,10 @@ export function MainView() {
     return () => window.removeEventListener('keydown', onKey)
   }, [togglePane, closePanel, toggleFocusMode, goViewBack, goViewForward, onHandsFreeToggle])
 
+  // The context meters' way to the full breakdown. Status is put away in everyday mode: a meter is then a reading, not a link (a
+  // click that left the conversation for Today would explain nothing).
+  const openStatus = viewVisible('status', uiMode) ? () => setView('status') : undefined
+
   const paletteCommands: PaletteCommand[] = [
     // Only the views this mode shows; the home goes by its name in this mode (Today or Mission).
     ...NAV_VIEWS.filter((v) => viewVisible(v.id, uiMode)).map<PaletteCommand>((v) => ({
@@ -2414,9 +2418,7 @@ export function MainView() {
                   onRename={(id, t) => void rename(id, t)}
                   onNew={goHome}
                   onManage={() => setView('sessions')}
-                  // Status is put away in everyday mode: the meter is then a reading, not a link (a
-                  // click that left the conversation for Today would explain nothing).
-                  onOpenStatus={viewVisible('status', uiMode) ? () => setView('status') : undefined}
+                  onOpenStatus={openStatus}
                   width={listShown}
                   onWidth={onListWidth}
                   popped={popped}
@@ -2551,6 +2553,7 @@ export function MainView() {
                   onTogglePin={() => void togglePin(target, !pinned[target])}
                   onRenameSession={(t) => void rename(target, t)}
                   onDeleteSession={() => void forget(target)}
+                  onOpenStatus={openStatus}
                 />
               )}
               </ErrorBoundary>

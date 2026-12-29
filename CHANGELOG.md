@@ -15,6 +15,11 @@ later update themselves.
   hardware**, and pick from 19 drawings (Mac mini, Mac Studio, DGX Spark, GPU tower, rack server and more), with how
   many GPUs are in it, 0 to 4. The choice is saved on this computer and not sent to Prometheus.
 
+### Chats
+- **The context meter in the message box now opens Status when you click it,** like the one under the conversation
+  list. Before, a click did nothing. Where Status can't show that conversation (the everyday views, a conversation in
+  its own window, a bot's chat) it only shows the numbers.
+
 ### Privacy
 - **Beacon's local click log now writes only the names of Beacon's own pages and menus.** Lines already in the file
   stay until newer ones replace them.

@@ -77,7 +77,8 @@ export function ContextMeter({
 }: {
   sessionId: string
   /** Opens the full breakdown (Status). Absent where there is nowhere to open it (everyday mode
-   *  puts Status away): the footer is then a reading, not a button. */
+   *  puts Status away; a conversation in its own window or under Bots has none of its own): the
+   *  footer and the composer's are then a reading, not a button. */
   onOpen?: () => void
   /** `footer`: readout + 3px bar (the sessions panel, screen 3). `composer`: the compact
    *  `5.3k/33k` + 34px meter at the right of the composer's control row (screen 1) — the reading
@@ -137,9 +138,10 @@ export function ContextMeter({
     known && usage.segments
       ? ` — ${usage.segments.summaryTokens.toLocaleString()} summarised + ${usage.segments.freshTokens.toLocaleString()} fresh`
       : ''
-  const title = known
-    ? `Context window — ${usage.total.toLocaleString()} / ${usage.limit.toLocaleString()} tokens (${usage.pct}%)${breakdown}, limit ${usage.source}. Click for detail.`
-    : `Context window unknown — ${usage.reason}. No denominator resolved, so no percentage is shown. Click for detail.`
+  const words = known
+    ? `Context window — ${usage.total.toLocaleString()} / ${usage.limit.toLocaleString()} tokens (${usage.pct}%)${breakdown}, limit ${usage.source}.`
+    : `Context window unknown — ${usage.reason}. No denominator resolved, so no percentage is shown.`
+  const title = onOpen ? `${words} Click for detail.` : words
 
   const bar = (
       <div style={variant === 'footer' ? { ...track, height: 3, background: 'var(--line2)' } : track} role="progressbar" aria-valuemin={0} aria-valuemax={100}
@@ -160,18 +162,15 @@ export function ContextMeter({
         )}
       </div>
   )
-  if (variant === 'composer') {
-    return (
-      <button className="ctx-composer" onClick={onOpen} title={title} aria-label={title} data-testid="ctx-composer">
+  if (variant !== 'rail') {
+    const reading = variant === 'composer' ? (
+      <>
         <span className="ctx-composer-n">{known ? `${fmtTokens(usage.total)}/${fmtTokens(usage.limit)}` : '— / ?'}</span>
         <span className="ctx-composer-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={known ? usage.pct : undefined}>
           {known ? <span className="ctx-composer-fill" style={{ width: `${usage.pct}%`, background: fillColor(usage.pct) }} /> : null}
         </span>
-      </button>
-    )
-  }
-  if (variant === 'footer') {
-    const reading = (
+      </>
+    ) : (
       <>
         <span className="ctx-footer-row">
           <span>{known ? `${fmtTokens(usage.total)} / ${fmtTokens(usage.limit)} ctx` : 'ctx — / ?'}</span>
@@ -180,18 +179,15 @@ export function ContextMeter({
         {bar}
       </>
     )
-    if (!onOpen) {
-      const words = title.replace(/ Click for detail\.$/, '')
-      return (
-        <div className="ctx-footer" title={words} aria-label={words} role="group" data-testid="ctx-footer">
-          {reading}
-        </div>
-      )
-    }
-    return (
-      <button className="ctx-footer" onClick={onOpen} title={title} aria-label={title} data-testid="ctx-footer">
+    const name = `ctx-${variant}`
+    return onOpen ? (
+      <button className={name} onClick={onOpen} title={title} aria-label={title} data-testid={name}>
         {reading}
       </button>
+    ) : (
+      <div className={name} title={title} aria-label={title} role="group" data-testid={name}>
+        {reading}
+      </div>
     )
   }
   return (

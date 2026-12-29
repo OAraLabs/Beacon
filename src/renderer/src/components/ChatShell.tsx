@@ -321,6 +321,7 @@ export function ChatShell({
   onPopOut,
   onPopIn,
   onClosePane,
+  onOpenStatus,
   shown = true
 }: {
   sessionId: string
@@ -332,6 +333,8 @@ export function ChatShell({
   shown?: boolean
   /** Split panes: close this pane (the conversation is not affected). Absent when it is the only one. */
   onClosePane?: () => void
+  /** Main window: open Status for this conversation (the composer's context meter). Absent where Status can't be opened for it. */
+  onOpenStatus?: () => void
   /** Main window: move this conversation into its own window (@shared/session-windows). */
   onPopOut?: () => void
   /** Session window: move this conversation back into the main window. */
@@ -2886,7 +2889,7 @@ export function ChatShell({
               reading (screen 3); this is the one at the moment of sending, which is when "will
               the next message fit" is actually the question. */}
           <span className="composer-ctx">
-            <ContextMeter sessionId={sessionId} onOpen={() => window.dispatchEvent(new Event('beacon:open-status'))} variant="composer" />
+            <ContextMeter sessionId={sessionId} onOpen={onOpenStatus} variant="composer" />
           </span>
         </div>
         {atChips.length > 0 ? (
