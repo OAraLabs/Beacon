@@ -8,6 +8,7 @@ import { GatewayStoreProvider } from '../gateway-store'
 import { ComputerEmergencyStop } from './ComputerEmergencyStop'
 import { PreviewProvider } from '../preview-store'
 import { loadAndApplyTheme } from '../theme/apply-theme'
+import { clearStaged, packStagedToClose } from '../staged-files-store'
 
 // A session window (@shared/session-windows): one conversation in its own OS window, so it can sit
 // on another monitor. The same ChatShell the main window shows, with the parts that make sense on
@@ -61,12 +62,18 @@ export function SessionWindow({ sessionId }: { sessionId: string }) {
   // Main closing this window (its close button, ⌘W, or "Return it here" in the main window).
   useEffect(() => window.beacon?.sessionWindows.onClosing(() => setClosing((c) => c ?? 'close')), [])
   // The chat has unmounted in the commit that set `closing`, so its draft write is already on its way
-  // to main. Invokes from one page reach main in order: the close cannot overtake the save.
+  // to main. Invokes from one page reach main in order: the close cannot overtake the save. Unsent attachments go with the close.
   useEffect(() => {
     if (!closing) return
-    const t = setTimeout(() => void window.beacon?.sessionWindows.closeReady(closing === 'return'), 0)
+    const close = async (): Promise<void> => {
+      const files = await packStagedToClose(sessionId)
+      await window.beacon?.sessionWindows.closeReady(closing === 'return', files)
+    }
+    const t = setTimeout(() => void close(), 0)
     return () => clearTimeout(t)
-  }, [closing])
+  }, [closing, sessionId])
+  // Beacon is on another Prometheus now: files attached for the one before must not go to it.
+  useEffect(() => window.beacon?.connection.onFolderChanged(() => clearStaged()), [])
 
   const pinned = pinnedOverride ?? summary?.pinned === true
   const togglePin = useCallback(async () => {

@@ -258,7 +258,18 @@ export class CacheService {
       // Offline / daemon error — proceed with the local purge regardless. If the session still
       // lives in the daemon's memory it may reappear on a later list; the user can forget again.
     }
+    this.forgets.set(sessionId, (this.forgets.get(sessionId) ?? 0) + 1)
     this.repo.deleteSession(sessionId)
+  }
+
+  /** How often each conversation was forgotten. History asked for before that and answered after it would write it back. */
+  private readonly forgets = new Map<string, number>()
+
+  private async pull(sessionId: string, since: number): Promise<ReconcileStats> {
+    const before = this.forgets.get(sessionId)
+    const history = await this.connection.fetchHistory(sessionId, since)
+    if (this.forgets.get(sessionId) !== before) return { sessionId, pulled: 0, inserted: 0, updated: 0, fromWatermark: 0, toWatermark: 0 }
+    return this.repo.reconcileSession(sessionId, history.messages, history.watermark)
   }
 
   /**
@@ -271,8 +282,7 @@ export class CacheService {
    */
   async backfill(sessionId: string): Promise<HistoryMessage[]> {
     this.refuseWhileHeld()
-    const history = await this.connection.fetchHistory(sessionId, 0)
-    this.repo.reconcileSession(sessionId, history.messages, history.watermark)
+    await this.pull(sessionId, 0)
     return this.getHistory(sessionId)
   }
 
@@ -281,9 +291,7 @@ export class CacheService {
    * tracks the daemon's high-water mark for unread dots and may run ahead of the cache. */
   async reconcile(sessionId: string): Promise<ReconcileStats> {
     this.refuseWhileHeld()
-    const since = this.repo.getMaxMessageRowId(sessionId)
-    const history = await this.connection.fetchHistory(sessionId, since)
-    return this.repo.reconcileSession(sessionId, history.messages, history.watermark)
+    return this.pull(sessionId, this.repo.getMaxMessageRowId(sessionId))
   }
 }
 

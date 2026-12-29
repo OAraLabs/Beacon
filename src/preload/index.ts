@@ -1,5 +1,6 @@
 import { parseFolderChange, type FolderChange } from '@shared/theme-instance'
 import type { ApprovalSurface } from '@shared/approval-critical'
+import type { HandedFile } from '@shared/staged-files'
 import { contextBridge, ipcRenderer } from 'electron'
 import { IPC } from '@shared/ipc'
 import { deliverBatch, type StreamItem } from '@shared/frame-batch'
@@ -211,9 +212,10 @@ const api: BeaconBridge = {
     }
   },
   sessionWindows: {
-    open: (sessionId: string) => ipcRenderer.invoke(IPC.SESSION_WINDOW_OPEN, sessionId),
+    open: (sessionId: string, files?: HandedFile[]) => ipcRenderer.invoke(IPC.SESSION_WINDOW_OPEN, sessionId, files ?? []),
     requestClose: (sessionId: string) => ipcRenderer.invoke(IPC.SESSION_WINDOW_REQUEST_CLOSE, sessionId),
-    closeReady: (returnToMain: boolean) => ipcRenderer.invoke(IPC.SESSION_WINDOW_CLOSE_READY, returnToMain === true),
+    closeReady: (returnToMain: boolean, files?: HandedFile[]) => ipcRenderer.invoke(IPC.SESSION_WINDOW_CLOSE_READY, returnToMain === true, files ?? []),
+    takeFiles: (sessionId: string) => ipcRenderer.invoke(IPC.SESSION_WINDOW_TAKE_FILES, sessionId),
     list: () => ipcRenderer.invoke(IPC.SESSION_WINDOW_LIST),
     onChanged: (cb: (sessionIds: string[]) => void) => {
       const listener = (_e: Electron.IpcRendererEvent, ids: string[]): void => cb(Array.isArray(ids) ? ids : [])

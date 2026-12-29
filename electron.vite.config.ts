@@ -95,6 +95,7 @@ export default defineConfig({
           'theme-applier-smoke': resolve('src/main/theme-applier-smoke.ts'),
           'session-activity-smoke': resolve('src/main/session-activity-smoke.ts'),
           'kept-panes-smoke': resolve('src/main/kept-panes-smoke.ts'),
+          'staged-files-smoke': resolve('src/main/staged-files-smoke.ts'),
           'frame-batch-smoke': resolve('src/main/frame-batch-smoke.ts'),
           'settings-batch-smoke': resolve('src/main/settings-batch-smoke.ts'),
           'title-refresh-smoke': resolve('src/main/title-refresh-smoke.ts'),

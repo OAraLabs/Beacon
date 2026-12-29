@@ -62,13 +62,15 @@ export interface IpcDeps {
   getCache: () => CacheService | null
   setupStatus: () => Promise<SetupStatus>
   saveSetup: (req: SetupRequest) => Promise<SetupResult>
-  forgetConnection: () => SetupForgetResult
+  forgetConnection: () => Promise<SetupForgetResult>
   pairWithCode: (req: PairRequest) => Promise<PairResult>
   pairPoll: () => Promise<PairPollResult>
   probeSetup: (req: SetupProbeRequest) => Promise<SetupProbeResult>
   getConnectionSettings: () => ConnectionSettings
   saveConnectionSettings: (req: SaveConnectionSettingsRequest) => Promise<SaveConnectionSettingsResult>
   testConnection: (req: ConnectionTestRequest) => Promise<ConnectionTestResult>
+  /** Before a conversation is deleted: its own window closes, and what main holds for it in memory goes. */
+  beforeForget: (sessionId: string) => Promise<void>
 }
 
 /**
@@ -485,6 +487,8 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   )
 
   handleFromShell(IPC.SESSION_FORGET, async (_e, sessionId: string) => {
+    // First, so that what its window saves as it closes is there to be deleted below.
+    if (typeof sessionId === 'string' && sessionId) await deps.beforeForget(sessionId)
     await deps.getCache()?.forgetSession(sessionId)
     // The session's local overrides (title/viewed/pinned) go with it — leaving them was the leak.
     if (typeof sessionId === 'string' && sessionId) deps.repo.deleteSessionSettings(sessionId)

@@ -19,6 +19,10 @@ later update themselves.
 - **The context meter in the message box now opens Status when you click it,** like the one under the conversation
   list. Before, a click did nothing. Where Status can't show that conversation (the everyday views, a conversation in
   its own window, a bot's chat) it only shows the numbers.
+- **Files you attach but haven't sent yet now stay with their conversation,** like the text you typed, when you open
+  another view, switch chats or move the conversation to its own window and back. Before, they were dropped without
+  a word. They are kept in memory only, so they go when you quit Beacon or switch to another Prometheus. Deleting
+  a conversation now also closes its own window, and setting Beacon up again closes them all.
 
 ### Privacy
 - **Beacon's local click log now writes only the names of Beacon's own pages and menus.** Lines already in the file

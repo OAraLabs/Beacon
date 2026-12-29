@@ -7,7 +7,8 @@
  *
  * Proves: (1) deleteSession removes EVERY row for the target session across all three tables —
  * messages, outbox, sessions; (2) a control session is left fully intact (delete is scoped by id);
- * (3) it is idempotent — forgetting again, or forgetting an unknown id, is a safe no-op.
+ * (3) it is idempotent — forgetting again, or forgetting an unknown id, is a safe no-op;
+ * (4) history asked for before a forget and answered after it does not write the conversation back.
  *
  * This is the desktop half of "Forget session"; the daemon half (DELETE /api/sessions removing the
  * in-memory entry) is covered by Prometheus tests/test_api_session_delete.py.
@@ -16,6 +17,8 @@ import { existsSync, unlinkSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { openCache } from './cache/db'
 import { CacheRepo, type CanonicalMessage } from './cache/repo'
+import { CacheService } from './cache/service'
+import type { ConnectionManager } from './connection'
 
 const DB_PATH = '/tmp/beacon-forget-smoke.db'
 const NONCE = `${process.pid}.${Date.now()}`
@@ -40,7 +43,7 @@ function seed(repo: CacheRepo, sessionId: string, canon: CanonicalMessage[]): vo
   repo.reconcileSession(sessionId, canon, canon[canon.length - 1]?.rowId ?? 0)
 }
 
-function main(): void {
+async function main(): Promise<void> {
   cleanDb()
   const db = openCache(DB_PATH)
   const repo = new CacheRepo(db)
@@ -97,6 +100,25 @@ function main(): void {
   assert(nMessages(FORGET) === 0 && nSessions(FORGET) === 0, 'FORGET still fully gone after repeat')
   assert(nMessages(KEEP) === 2 && listed(KEEP), 'KEEP still intact after the no-op deletes')
 
+  console.log('\n[smoke] === history on its way when the session is forgotten ===')
+  const late: CanonicalMessage[] = [{ rowId: 3001, ordinal: 0, role: 'user', content: 'late' }]
+  const answers: Array<() => void> = []
+  const cache = new CacheService(repo, {
+    fetchHistory: () => new Promise((r) => answers.push(() => r({ messages: late, watermark: 3001 }))),
+    deleteSession: async () => undefined
+  } as unknown as ConnectionManager)
+  const asked = [cache.reconcile(FORGET), cache.backfill(FORGET), cache.reconcile(KEEP)]
+  await cache.forgetSession(FORGET)
+  for (const answer of answers) answer()
+  await Promise.all(asked)
+  assert(nMessages(FORGET) === 0 && nSessions(FORGET) === 0, `answered after the forget: FORGET stays gone (got ${nMessages(FORGET)}/${nSessions(FORGET)})`)
+  assert(nMessages(KEEP) === 3, `another session's answer is still written (got ${nMessages(KEEP)})`)
+  const again = cache.reconcile(FORGET)
+  answers[3]()
+  await again
+  assert(nMessages(FORGET) === 1, 'asked for after the forget (opened again on purpose): written')
+  repo.deleteSession(FORGET)
+
   // ── A6: session-scoped settings hygiene ──────────────────────────────────
   console.log('[smoke] === A6. settings rows go with the session ===')
   repo.setSetting(`title:${KEEP}`, 'keep me')
@@ -144,9 +166,7 @@ function main(): void {
   process.exit(failures === 0 ? 0 : 1)
 }
 
-try {
-  main()
-} catch (err) {
+main().catch((err) => {
   console.error('[smoke] FAILED:', err)
   process.exit(1)
-}
+})
