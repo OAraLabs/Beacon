@@ -19,6 +19,7 @@ import { readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { connect } from 'node:net'
+import { TOKEN_NAMES, offlineEnv } from './lib/offline-env.mjs'
 
 /**
  * Smokes that drive the REAL daemon. Verified by running each against a live one: step2 and step4
@@ -35,13 +36,6 @@ const NEEDS_DAEMON = {
 }
 
 const HOST = process.env.BEACON_GATEWAY_HOST ?? ''
-// One token in, three names out. The smokes read three different variables for the SAME secret
-// (BEACON_API_TOKEN, PROMETHEUS_API_TOKEN, BEACON_GATEWAY_TOKEN) — a caller should not have to
-// know that, and a caller who guesses wrong gets a confusing auth failure instead of a skip.
-const TOKEN_NAMES = ['BEACON_SMOKE_TOKEN', 'BEACON_API_TOKEN', 'PROMETHEUS_API_TOKEN', 'BEACON_GATEWAY_TOKEN']
-// PROMETHEUS_API_TOKEN belongs in this list: the comment above already says the smokes read it,
-// and it is the name the daemon's own env file uses, so it is the one a caller reaches for first.
-// Leaving it out meant exporting the obvious variable produced three skips AND a false OVER-BROAD.
 const TOKEN = TOKEN_NAMES.map((n) => process.env[n]).find(Boolean) || ''
 
 const reachable = (host, port) =>
@@ -66,21 +60,17 @@ if (HOST) {
   }
 }
 
-const env = daemonUp
-  ? { ...process.env, BEACON_API_TOKEN: TOKEN, PROMETHEUS_API_TOKEN: TOKEN, BEACON_GATEWAY_TOKEN: TOKEN }
-  : process.env
+// Only the live smokes get an address and a token, and only when the caller named both. Every other run, the audit of the
+// skip list included, gets an environment that leads to no Prometheus: just clearing the caller's settings would fall back
+// to the default address, where a computer that runs Prometheus has a real one (scripts/lib/offline-env.mjs). And with the
+// caller's settings left in, the audit would reach the daemon, pass, and be called OVER-BROAD for needing what it just used.
+//
+// One token in, three names out: the smokes read three different variables for the SAME secret, and a caller should not have
+// to know that. One who guesses wrong gets a confusing auth failure instead of a skip.
+const LIVE_ENV = { ...process.env, BEACON_API_TOKEN: TOKEN, PROMETHEUS_API_TOKEN: TOKEN, BEACON_GATEWAY_TOKEN: TOKEN }
+const OFFLINE_ENV = offlineEnv(process.env)
 
-// The skip-list audit below claims to run each skipped smoke "without a daemon". Inheriting
-// process.env does NOT give you that: the host and any token still in the caller's shell come
-// along, the smoke reaches the real daemon, passes, and gets branded OVER-BROAD for needing the
-// daemon it just used. A control has to actually withhold the thing being controlled for.
-const OFFLINE_ENV = (() => {
-  const e = { ...process.env }
-  for (const n of [...TOKEN_NAMES, 'BEACON_GATEWAY_HOST', 'BEACON_GATEWAY_API_PORT']) delete e[n]
-  return e
-})()
-
-const run = (script, runEnv = env) =>
+const run = (script, runEnv = OFFLINE_ENV) =>
   new Promise((resolve) => {
     const child = spawn('npm', ['run', '--silent', script], { env: runEnv, stdio: ['ignore', 'pipe', 'pipe'] })
     let out = ''
@@ -185,7 +175,7 @@ for (const s of liveQueue) {
     console.log(`  SKIP  ${s} — ${NEEDS_DAEMON[s]} (${daemonWhy})`)
     continue
   }
-  const r = await run(s)
+  const r = await run(s, LIVE_ENV)
   if (r.code === 0) {
     reportPass(s, r.out, ' (live, serial)')
   } else {
@@ -216,7 +206,7 @@ if (failed.length) {
 if (skipped.length && !daemonUp) {
   console.log('\n[smoke:all] auditing the skip list (each must genuinely fail without a daemon)')
   for (const s of skipped) {
-    const r = await run(s, OFFLINE_ENV)
+    const r = await run(s)
     if (r.code === 0) {
       overBroad.push(s)
       console.log(`  OVER-BROAD  ${s} — passes WITHOUT a daemon; it should not be in NEEDS_DAEMON`)

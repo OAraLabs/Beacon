@@ -4,6 +4,12 @@ Beacon's releases, newest first. Installers for each published version are on th
 [Releases](https://github.com/OAraLabs/beacon/releases) page, which is also the update feed: Beacon 0.3.0 and
 later update themselves.
 
+## Unreleased
+
+### For developers
+- **The test check no longer contacts a Prometheus running on your computer.** `npm run verify` and `npm run smoke:all`
+  use one only when you name it with `BEACON_GATEWAY_HOST`.
+
 ## 0.6.11 (2026-12-29)
 
 Beacon 0.6.11 gives each of your devices a card with a picture, which you can change, keeps files you haven't sent yet
