@@ -172,6 +172,7 @@ import {
 import { resolveSessionMode, type ChatMode } from '@shared/composer-controls'
 import { isDisclosureOpen, toggleDisclosure, type DisclosureState } from '@shared/approval-disclosure'
 import { dropDraftMemory, forgetDraft } from '@shared/drafts'
+import { forgetStaged, packStaged, unpackStaged } from '../staged-files-store'
 import { trace } from '../ui-trace-client'
 import { isOwnerOnlyView } from '@shared/device-role'
 import { OwnerOnlyNote, useDeviceRole } from './OwnerOnlyNote'
@@ -1263,12 +1264,22 @@ export function MainView() {
   // A pop-out of the OPEN conversation, waiting for the chat view to unmount first (its unmount
   // writes the draft, which the new window then reads).
   const [popping, setPopping] = useState<string | null>(null)
+  // Being deleted. Its own window closes first, and the conversation must not come up here because of that: it would ask for its
+  // history again, and the answer would write it back. It counts as popped out until the list has let go of it.
+  const deletingRef = useRef(new Set<string>())
+  const doneDeleting = useCallback(async (id: string) => {
+    deletingRef.current.delete(id)
+    const open: string[] = (await window.beacon?.sessionWindows.list().catch(() => [])) ?? []
+    if (open.includes(id) || !poppedRef.current.has(id)) return
+    poppedRef.current = new Set([...poppedRef.current].filter((x) => x !== id))
+    setPopped(poppedRef.current)
+  }, [])
   useEffect(() => {
     const b = window.beacon
     if (!b?.sessionWindows) return
     const apply = (ids: string[]): void => {
-      const next = new Set(ids)
       const prev = poppedRef.current
+      const next = new Set([...ids, ...[...deletingRef.current].filter((id) => prev.has(id))])
       // A session coming BACK: you were reading it in its window, so it is not unread here, and
       // its last-viewed mark moves to where it is now (else the next refresh flags it).
       for (const id of prev) {
@@ -1309,9 +1320,13 @@ export function MainView() {
   useEffect(() => {
     if (!popping) return
     // This runs after the commit that unmounted the chat, so its draft write is already sent; the
-    // open below reaches main after it.
-    void window.beacon?.sessionWindows.open(popping).then((ok) => {
-      if (!ok) setPopping(null) // refused: show the conversation here again rather than a dead placeholder
+    // open below reaches main after it. Its unsent attachments go with the open: they are never written down.
+    const files = packStaged(popping)
+    const opened = window.beacon?.sessionWindows.open(popping, files).catch(() => false)
+    void opened?.then((ok) => {
+      if (ok) return
+      unpackStaged(popping, Promise.resolve(files))
+      setPopping(null) // refused: show the conversation here again rather than a dead placeholder
     })
   }, [popping])
   const returnHere = useCallback((id: string) => {
@@ -1853,12 +1868,14 @@ export function MainView() {
         `Forget "${id}"?\n\nThis removes the session from Beacon's sidebar for good. Durable history kept on the daemon is not deleted.`
       )
       if (!ok) return
+      deletingRef.current.add(id)
       await b.session.forget(id).catch(() => undefined)
       // Drop the draft AND tombstone it. Order is load-bearing in both directions: after the
       // `session.forget` await, because main's deleteSessionSettings is what removes the durable
       // `draft:<id>` row; before setActive, because that is what unmounts ChatShell and runs the
       // unmount flush that would otherwise write the row straight back. See @shared/drafts.
       forgetDraft(id)
+      forgetStaged(id)
       // In a split, its pane just closes. Otherwise, if the forgotten session was open, clear the chat
       // view by switching to another session (or the default): ChatShell is keyed by session, so this
       // remounts it empty.
@@ -1876,8 +1893,9 @@ export function MainView() {
         return next
       })
       await refreshSessions()
+      void doneDeleting(id)
     },
-    [refreshSessions]
+    [refreshSessions, doneDeleting]
   )
 
   useEffect(() => {
@@ -2693,7 +2711,13 @@ export function MainView() {
                 // keep serving a conversation that no longer exists anywhere else — the exact
                 // "deleted but still readable" state a purge exists to prevent. Reuses the forget
                 // path, which also clears the local title/viewed/pinned rows.
-                void window.beacon?.session.forget(id).catch(() => undefined)
+                deletingRef.current.add(id)
+                const forgotten = window.beacon?.session.forget(id).catch(() => undefined)
+                void forgotten?.then(async () => {
+                  forgetStaged(id)
+                  await refreshSessions() // not before: until then the list still has it
+                  await doneDeleting(id)
+                })
                 if (layoutRef.current.panes.length > 1 && layoutRef.current.panes.includes(id)) {
                   setActive((l) => removeSession(l, id))
                 } else if (activeRef.current === id) {
@@ -2701,7 +2725,6 @@ export function MainView() {
                   setActive(fallback)
                   window.beacon?.session.setActive(fallback ?? '')
                 }
-                void refreshSessions()
               }}
             />
           ) : view === 'board' ? (

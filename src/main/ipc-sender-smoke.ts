@@ -188,7 +188,7 @@ const REGISTRATIONS: Record<string, { helper: number; raw: number }> = {
   'src/main/screenshot-ipc.ts': { helper: 3, raw: 0 },
   'src/main/voice.ts': { helper: 8, raw: 0 },
   'src/main/vad-client.ts': { helper: 4, raw: 0 },
-  'src/main/session-window-ipc.ts': { helper: 4, raw: 0 },
+  'src/main/session-window-ipc.ts': { helper: 5, raw: 0 },
   // raw, each handler's first call is paneHost (isShellSender + the pane's two host windows)
   'src/main/browser-pane.ts': { helper: 0, raw: 16 },
   // raw, each handler's first call is isBeaconWindowFrame (= isShellSender), with typed refusals

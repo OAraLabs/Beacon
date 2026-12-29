@@ -6,6 +6,7 @@ import type { IdentityNotice } from './identity-challenge'
 import type { InstanceState } from './instance-watch'
 import type { GatewayEvent, EventRow } from './gateway-events'
 import type { ExportFormat } from './session-export'
+import type { HandedFile } from './staged-files'
 import type { ProjectHint } from './session-projects'
 import type { LoopProject, LoopFileRead, LoopFileWrite, LoopPickedFile } from './loop'
 
@@ -208,6 +209,7 @@ export const IPC = {
   SESSION_WINDOW_OPEN: 'session-window:open', // renderer -> main: open (or bring forward) a session's window
   SESSION_WINDOW_REQUEST_CLOSE: 'session-window:request-close', // renderer -> main: close it (it saves first)
   SESSION_WINDOW_CLOSE_READY: 'session-window:close-ready', // session window -> main: saved, close me
+  SESSION_WINDOW_TAKE_FILES: 'session-window:take-files', // renderer -> main: the unsent attachments this conversation was moved here with
   SESSION_WINDOW_LIST: 'session-window:list', // renderer -> main: which sessions are popped out
   SESSION_WINDOWS_CHANGED: 'session-window:changed', // main -> renderers: the popped-out set changed
   SESSION_WINDOW_CLOSING: 'session-window:closing', // main -> one session window: save, then say ready
@@ -1211,13 +1213,15 @@ export interface BeaconBridge {
   }
   /** A conversation in its own OS window (@shared/session-windows). One place at a time. */
   sessionWindows: {
-    /** Open the session's window, or bring it forward if it is already open. */
-    open(sessionId: string): Promise<boolean>
+    /** Open the session's window, or bring it forward if it is already open. `files`: the attachments it takes along. */
+    open(sessionId: string, files?: HandedFile[]): Promise<boolean>
     /** Close the session's window; it saves its draft first. The session goes back to the main window. */
     requestClose(sessionId: string): Promise<boolean>
     /** From a session window: the draft is saved, close me (and show the session in the main window
-     *  when `returnToMain`). */
-    closeReady(returnToMain: boolean): Promise<boolean>
+     *  when `returnToMain`). `files`: its unsent attachments, for wherever it is shown next. */
+    closeReady(returnToMain: boolean, files?: HandedFile[]): Promise<boolean>
+    /** The unsent attachments a conversation was moved here with, once (@shared/staged-files). */
+    takeFiles(sessionId: string): Promise<HandedFile[]>
     /** The sessions that are popped out right now. */
     list(): Promise<string[]>
     onChanged(cb: (sessionIds: string[]) => void): Unsubscribe

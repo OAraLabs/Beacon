@@ -11,6 +11,7 @@ import { AppChrome } from './components/AppChrome'
 import { ConnectionSettings } from './components/ConnectionSettings'
 import { UnreachableBanner } from './components/UnreachableBanner'
 import { loadAndApplyTheme, wearInstanceTheme } from './theme/apply-theme'
+import { clearStaged } from './staged-files-store'
 import { AddPhone } from './components/AddPhone'
 import { AddInstance } from './components/AddInstance'
 import { writeTrail } from './view-trail-store'
@@ -73,6 +74,7 @@ export default function App() {
   const startOver = useCallback(async () => {
     const keep = currentAddress
     await window.beacon?.setup.forget().catch(() => undefined)
+    clearStaged() // the next Prometheus may be another one
     setForceLegacy(false)
     setSettingsOpen(false)
     await checkSetup(keep)
@@ -121,6 +123,7 @@ export default function App() {
     const offFolder = window.beacon?.connection.onFolderChanged((change) => {
       wearInstanceTheme(change) // this Prometheus's skin, in the same step as the remount
       onChanged()
+      clearStaged() // unsent attachments belong to the Prometheus they were attached for
     })
     return () => {
       window.removeEventListener('beacon:open-settings', onOpen)
