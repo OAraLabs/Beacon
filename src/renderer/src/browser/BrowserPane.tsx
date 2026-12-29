@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { EMPTY_BROWSER_STATE, composeSendToChat, type BrowserState, type BrowserTab } from '@shared/browser-pane'
+import { TRAIL_CONTROLS } from '@shared/view-trail'
 import { Icon } from '../components/Icon'
 import { useViewBounds } from './use-view-bounds'
 
@@ -392,7 +393,7 @@ export function BrowserPane({ mode = 'dock', onClose, onSendToChat, hidden = fal
           <button
             className="browser-btn browser-send"
             title="Send this page (or your selection) to the composer — you send it from there"
-            aria-label="Send to chat"
+            aria-label={TRAIL_CONTROLS.sendToChat}
             disabled={!tab || !!tab.error || detached || sendState === 'busy'}
             onClick={() => void sendToChat()}
           >

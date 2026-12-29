@@ -3,7 +3,13 @@
 // keeps its view across remounts), so the line says how long the page has been up, each recent change of view (a mount is a fresh
 // MainView) and the input just before it. Main appends it to <profile>/logs/view-trail.log (src/main/view-trail-log.ts).
 //
+// A click goes by its control's label only when that label is one of Beacon's own names (ownNames), else by its tag: a label can hold an
+// address, a model, a chat's title or an error.
+//
 // No Node/Electron imports (same rule as the rest of src/shared).
+
+import { homeLabel, navTreeFor, type UiMode } from './ui-mode'
+import { NAV_VIEWS } from './views'
 
 export interface ViewStep {
   at: number
@@ -35,20 +41,40 @@ export function trailLine(o: { at: number; opener: string; view: string; rendere
 
 type Input = { kind: 'key'; key: string; meta?: boolean; ctrl?: boolean; alt?: boolean; shift?: boolean } | { kind: 'click'; label: string }
 
-/** An input as the trail names it: a click by the control's label, a shortcut by its keys, typing never by what was typed. */
+/** An input as the trail names it: a click by its control (clickName), a shortcut by its keys, typing never by what was typed. */
 export function inputLabel(i: Input): string {
-  if (i.kind === 'click') return `click ${i.label.replace(/\s+/g, ' ').trim().slice(0, 40) || '(unlabelled)'}`
+  if (i.kind === 'click') return `click ${i.label}`
   const mods = `${i.ctrl ? '⌃' : ''}${i.alt ? '⌥' : ''}${i.meta ? '⌘' : ''}`
   if (i.key.length === 1 && !i.meta && !i.ctrl && !i.alt) return 'key (typing)'
   return `key ${mods}${i.key}`
 }
 
-/** What a clicked control is called in the trail: its own words, but not those of anything marked `data-untrusted` (a device's name, a home machine's
- *  address). The mark counts on the control itself: a button inside a marked cell needs its own. */
+/** The controls outside the rail that open Settings or change the view, and have a label of their own. Each takes it from here. */
+export const TRAIL_CONTROLS = {
+  connectionSettings: 'Connection settings',
+  mainKeySettings: 'Connect with Prometheus’s main key in Settings → Connection → Advanced to add connectors',
+  activityFeed: 'Open the Activity feed',
+  allSessions: 'All sessions — the full tree, purge and export',
+  connectors: 'Browse and manage MCP Connectors (Config → Connectors)',
+  sendToChat: 'Send to chat',
+  openInChats: 'Open this bot conversation in the Chats view'
+} as const
+
+const MODES: readonly UiMode[] = ['full', 'everyday']
+
+/** Every label the trail may write: the views, the rail's groups and the home as each mode names them, and TRAIL_CONTROLS. Read from the
+ *  registries at each click, so a new view is on it by itself. */
+export function ownNames(): string[] {
+  const rail = MODES.flatMap((mode) => [homeLabel(mode), ...navTreeFor(mode).flatMap((e) => (e.kind === 'group' ? [e.group.label] : []))])
+  return [...new Set([...NAV_VIEWS.map((v) => v.label), ...rail, ...Object.values(TRAIL_CONTROLS)])]
+}
+
+/** What a clicked control is called in the trail: its tooltip or label when that is exactly one of ownNames, else its tag. Text marked
+ *  `data-untrusted` never counts, so a device that happens to be named "Files" is not taken for the page. */
 export function clickName(el: { tagName: string; getAttribute(name: string): string | null; hasAttribute(name: string): boolean } | null | undefined): string {
   if (!el) return 'page'
-  const own = el.hasAttribute('data-untrusted') ? null : el.getAttribute('title') || el.getAttribute('aria-label')
-  return own || el.tagName.toLowerCase()
+  const labels = el.hasAttribute('data-untrusted') ? [] : [el.getAttribute('title'), el.getAttribute('aria-label')]
+  return ownNames().find((name) => labels.includes(name)) ?? el.tagName.toLowerCase()
 }
 
 /** The end of a log, cut at a line boundary so it is at most `max` characters. */

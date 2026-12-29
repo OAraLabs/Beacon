@@ -32,6 +32,7 @@ import { composeAttention } from '@shared/attention'
 import type { ModelCatalog, ModelOption } from '@shared/composer-controls'
 import type { ViewId } from '@shared/views'
 import { backendReading, cloudTwin, defaultRowLabel, isCloudPrimary } from '@shared/backend-health'
+import { TRAIL_CONTROLS } from '@shared/view-trail'
 import { useGateway } from '../gateway-store'
 import { useBackendRecheck } from '../backend-recheck'
 import { clearStall, useStalls } from '../attention-store'
@@ -429,7 +430,7 @@ export function MissionControl({
           <button style={actionBtn} onClick={() => void window.beacon?.connection.reconnect()}>
             <Icon name="refresh" size={13} /> Reconnect
           </button>
-          <button style={{ ...actionBtn, padding: '5px 7px' }} onClick={() => window.dispatchEvent(new Event('beacon:open-settings'))} title="Connection settings" aria-label="Connection settings">
+          <button style={{ ...actionBtn, padding: '5px 7px' }} onClick={() => window.dispatchEvent(new Event('beacon:open-settings'))} title={TRAIL_CONTROLS.connectionSettings} aria-label={TRAIL_CONTROLS.connectionSettings}>
             <Icon name="config" size={13} />
           </button>
         </div>
@@ -535,7 +536,7 @@ export function MissionControl({
                   {backgroundSummary(taskSnap)}
                 </span>
                 {failedTasks > 0 ? (
-                  <button style={linkBtn} onClick={() => onOpenView('activity')} title="Open the Activity feed">
+                  <button style={linkBtn} onClick={() => onOpenView('activity')} title={TRAIL_CONTROLS.activityFeed}>
                     {failedTasks} failed →
                   </button>
                 ) : null}

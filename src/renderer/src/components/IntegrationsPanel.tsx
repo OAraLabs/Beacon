@@ -20,6 +20,7 @@ import {
 import rawExtensionsCatalog from '../extensions-catalog.json'
 import { HomePanel } from './HomePanel'
 import { homeEntryVisible } from '@shared/home-devices'
+import { TRAIL_CONTROLS } from '@shared/view-trail'
 import { refreshHomeCapability, useHomeCapability } from '../home-capability-store'
 import { publishIntegrationStatuses } from '../integrations-embed-store'
 import { useDeviceRole } from './OwnerOnlyNote'
@@ -543,7 +544,7 @@ export function IntegrationsPanel({
           <button
             style={{ ...btn(), display: 'inline-flex', alignItems: 'center', gap: 6 }}
             onClick={onOpenConnectors}
-            title="Browse and manage MCP Connectors (Config → Connectors)"
+            title={TRAIL_CONTROLS.connectors}
           >
             <ServiceBadge id="plug" size={12} framed={false} />
             MCP Connectors →

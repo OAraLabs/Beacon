@@ -2,9 +2,9 @@
 // so a view that jumps (Settings opened from Chats, Mission Control behind it) explains itself next time.
 //
 //   npm run build && npm run smoke:view-trail
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { clickName, inputLabel, keepTail, pushStep, trailLine, VIEW_TRAIL_KEEP, type ViewStep } from '@shared/view-trail'
+import { homeLabel, navTreeFor } from '@shared/ui-mode'
+import { clickName, inputLabel, keepTail, ownNames, pushStep, TRAIL_CONTROLS, trailLine, VIEW_TRAIL_KEEP, type ViewStep } from '@shared/view-trail'
+import { NAV_TREE, NAV_VIEWS, viewLabel, type NavGroupId, type ViewId } from '@shared/views'
 
 let failures = 0
 function assert(cond: boolean, label: string, extra?: unknown): void {
@@ -44,43 +44,54 @@ console.log('\n[smoke] === what an input is called (never what was typed) ===')
   assert(inputLabel({ kind: 'key', key: ',', meta: true }) === 'key ⌘,', 'a shortcut by its keys')
   assert(inputLabel({ kind: 'key', key: 'a' }) === 'key (typing)' && inputLabel({ kind: 'key', key: 'A', shift: true }) === 'key (typing)', 'typing is never recorded')
   assert(inputLabel({ kind: 'key', key: 'Escape' }) === 'key Escape', 'a named key by name')
-  assert(inputLabel({ kind: 'click', label: 'Chats' }) === 'click Chats', 'a click by the control it hit')
-  assert(inputLabel({ kind: 'click', label: 'x'.repeat(200) }).length <= 50, 'a long label is cut short')
-  const el = (tagName: string, attrs: Record<string, string>): Parameters<typeof clickName>[0] => ({ tagName, getAttribute: (n) => attrs[n] ?? null, hasAttribute: (n) => n in attrs })
-  assert(clickName(el('BUTTON', { title: 'Refresh', 'aria-label': 'Refresh devices' })) === 'Refresh' && clickName(el('BUTTON', { 'aria-label': 'Send' })) === 'Send', "a control goes by its tooltip, else its label")
-  assert(clickName(el('DIV', { title: "Alex's iPhone", 'data-untrusted': '' })) === 'div' && clickName(el('BUTTON', {})) === 'button' && clickName(null) === 'page', "a device's name is never written down: only what kind of thing was clicked")
 }
 
-console.log('\n[smoke] === the home machines table: no address, model, machine name or raw error is written down ===')
+console.log("\n[smoke] === a click is written down only by one of Beacon's own names ===")
 {
-  // Every form of it: the one that can be edited, and the read-only ones (an older Prometheus's list, or one row for the main model).
-  const from = (file: string, start: string, end: string): string => {
-    const text = readFileSync(join(process.cwd(), 'src/renderer/src/components', file), 'utf8')
-    const at = text.indexOf(start)
-    return at < 0 ? '' : text.slice(at, text.indexOf(end, at))
+  const clicked = (attrs: Record<string, string>, tagName = 'BUTTON'): string =>
+    inputLabel({ kind: 'click', label: clickName({ tagName, getAttribute: (n) => attrs[n] ?? null, hasAttribute: (n) => n in attrs }) })
+  /** Its label as a tooltip, as what a screen reader says, and as both: all must come out the same. */
+  const all = (label: string, want: string): boolean => [['title'], ['aria-label'], ['title', 'aria-label']].every((on) => clicked(Object.fromEntries(on.map((n) => [n, label]))) === want)
+
+  const names = ownNames()
+  const lost = names.filter((n) => !all(n, `click ${n}`))
+  assert(names.length > 0 && lost.length === 0, 'every name on the list is kept, whole', lost)
+  // Asked of the registries, not of the list: the pages, and what the rail shows in each mode.
+  const shown = [
+    ...NAV_VIEWS.map((v) => v.label),
+    ...(['full', 'everyday'] as const).flatMap((m) => navTreeFor(m).map((e) => (e.kind === 'group' ? e.group.label : e.id === 'mission' ? homeLabel(m) : viewLabel(e.id))))
+  ]
+  assert(['Chats', 'Mission', 'Today', 'Config'].every((n) => shown.includes(n)) && shown.every((n) => all(n, `click ${n}`)), "every page and every button in the rail is kept, in both modes", shown.filter((n) => !all(n, `click ${n}`)))
+  assert(Object.values(TRAIL_CONTROLS).every((n) => all(n, `click ${n}`)), 'so is every fixed control that opens Settings or changes the view')
+  const extra = names.filter((n) => !shown.includes(n) && !(Object.values(TRAIL_CONTROLS) as string[]).includes(n))
+  assert(extra.length === 0, 'and nothing else is on the list', extra)
+
+  for (const [what, label] of [
+    ['an address', 'http://gpu-box:11434'],
+    ['a model', 'example-model · ollama'],
+    ["a machine's name", 'gpu_box'],
+    ["a chat's title", 'Notes for the trip'],
+    ['a file path', '/models/example-model.gguf'],
+    ['a raw error', 'http://gpu-box:11434 said no'],
+    ['a name with more after it', 'Chats · example-model'],
+    ['a name with a space after it', 'Chats '],
+    ['a name in other letters', 'chats'],
+    ["one of Beacon's own labels that is not on the list", 'Refresh']
+  ]) {
+    assert(all(label, 'click button') && clicked({ title: label }, 'TD') === 'click td', `${what}: only the tag is written`, clicked({ title: label }))
+    assert(clicked({ title: label, 'data-untrusted': '' }) === 'click button', `${what}, marked data-untrusted: the same`)
   }
-  /** The opening tag around `at`, to the `>` that ends it (not one inside its braces). */
-  const tagAround = (text: string, at: number): string => {
-    const open = text.slice(0, at).search(/<[a-z]+(?![\s\S]*<[a-z])/)
-    let depth = 0
-    for (let i = open; i < text.length; i++) {
-      if (text[i] === '{') depth++
-      else if (text[i] === '}') depth--
-      else if (text[i] === '>' && depth === 0) return text.slice(open, i + 1)
-    }
-    return ''
-  }
-  for (const [what, table, tooltips] of [
-    ['editable', from('HomeMachinesPanel.tsx', 'data-testid="backend-table"', '</table>'), ['row.modelPath ??', 'row.availableModels.join', 'row.baseUrl ??', 'row.error']],
-    ['read-only', from('ModelKeysTab.tsx', 'function BackendTable(', '\n}\n'), ['defaultRowLabel(main', 'title={name}', 'bk.model_path ??', 'pulled.join', 'bk.base_url ??', 'bk.error']]
-  ] as const) {
-    const label = /(?:title|aria-label)=\{/
-    const tags = [...table.matchAll(new RegExp(label, 'g'))]
-      .map((m) => tagAround(table, m.index))
-      .filter((t) => /base_?url|model_?path|\.model\b|models|pulled|defaultRowLabel|\.error\b|=\{name\}/i.test(t.slice(t.search(label))))
-    assert(tags.length === tooltips.length && tooltips.every((t, i) => tags[i].includes(t)), `${what}: the labels with an address, a model, a machine's name or a raw error are the ones expected`, tags)
-    assert(tags.length > 0 && tags.every((t) => /\sdata-untrusted[\s>]/.test(t)), `${what}: each of them is marked, so a click on it is not written down`, tags.filter((t) => !/\sdata-untrusted[\s>]/.test(t)))
-  }
+  assert(clicked({ title: 'gpu_box', 'aria-label': 'Chats' }) === 'click Chats', 'a control with two labels goes by the one on the list')
+  assert(clicked({ title: 'Files', 'data-untrusted': '' }, 'SPAN') === 'click span', 'a device named like a page is not taken for the page')
+  assert(clicked({}) === 'click button' && clickName(null) === 'page', 'no label: the tag; nothing to name: the page')
+
+  // A page and a rail group added to the registries (this process's copy), and nothing else touched.
+  assert(all('Brand New', 'click button') && all('New Group', 'click button'), 'before they are added, a new page and a new group are not known')
+  NAV_VIEWS.push({ id: 'brand-new' as ViewId, label: 'Brand New' })
+  NAV_TREE.push({ kind: 'group', group: { id: 'grp:new' as NavGroupId, label: 'New Group', children: ['brand-new' as ViewId] } })
+  assert(all('Brand New', 'click Brand New') && all('New Group', 'click New Group'), 'a new page and a new group are on the list by themselves')
+  NAV_VIEWS.pop()
+  NAV_TREE.pop()
 }
 
 console.log('\n[smoke] === the file stays small ===')

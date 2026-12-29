@@ -40,6 +40,7 @@ import {
   type PresetDraft
 } from '@shared/connector-catalog'
 import { DEVICES_PATH } from '@shared/device-role'
+import { TRAIL_CONTROLS } from '@shared/view-trail'
 import { ConnectorLogo } from './ConnectorLogo'
 
 // Config → Connectors — Installed MCP server cards + Curated Connector Gallery over
@@ -1690,7 +1691,7 @@ export function ConnectorsTab({ initial, reload }: { initial: unknown; reload: (
                             <button
                               style={{ ...btn(), color: 'var(--c-text-dim)' }}
                               onClick={() => window.dispatchEvent(new CustomEvent('beacon:open-settings', { detail: { section: 'connection' } }))}
-                              title="Connect with Prometheus’s main key in Settings → Connection → Advanced to add connectors"
+                              title={TRAIL_CONTROLS.mainKeySettings}
                               aria-label={`Open Connection Settings to add ${preset.name}`}
                             >
                               Main key

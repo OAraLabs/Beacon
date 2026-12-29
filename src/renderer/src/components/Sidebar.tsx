@@ -30,6 +30,7 @@ import {
   type UnfiledMode,
   type ProjectHint
 } from '@shared/session-projects'
+import { TRAIL_CONTROLS } from '@shared/view-trail'
 import { useProjectsSource } from '../projects-source'
 import { ProjectQuestion } from './ProjectQuestion'
 import { ProjectSettings } from './ProjectSettings'
@@ -569,7 +570,7 @@ export function Sidebar({ sessions, active, unread, onSelect, onForget, titles, 
             sets is explained where it is actionable — the source popover's Automated facet. The
             heading is still the way into the manager (it is a button); it just says what it is. */}
         {onManage ? (
-          <button className="sidebar-manage" onClick={onManage} title="All sessions — the full tree, purge and export">
+          <button className="sidebar-manage" onClick={onManage} title={TRAIL_CONTROLS.allSessions}>
             <span>Sessions</span>
           </button>
         ) : (

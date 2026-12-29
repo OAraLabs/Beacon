@@ -86,6 +86,7 @@ import { ArtifactChips } from './ArtifactChips'
 import { useDeviceRole } from './OwnerOnlyNote'
 import { useInstances } from '../instances-store'
 import { composerPlaceholder } from '@shared/instance-rows'
+import { TRAIL_CONTROLS } from '@shared/view-trail'
 
 /** Windowed tail (Slice 3): render only the most recent rows by default — long sessions stop
  * mounting thousands of markdown trees. "Show earlier" reveals the rest on demand. */
@@ -2054,7 +2055,7 @@ export function ChatShell({
                   cursor: embeddedBot.disabledReason ? 'not-allowed' : 'pointer'
                 }}
                 onClick={embeddedBot.onOpenInChats}
-                title={embeddedBot.disabledReason || 'Open this bot conversation in the Chats view'}
+                title={embeddedBot.disabledReason || TRAIL_CONTROLS.openInChats}
               >
                 Open in Chats
               </button>
