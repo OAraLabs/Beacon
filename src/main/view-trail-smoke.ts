@@ -63,6 +63,8 @@ console.log("\n[smoke] === a click is written down only by one of Beacon's own n
   ]
   assert(['Chats', 'Mission', 'Today', 'Config'].every((n) => shown.includes(n)) && shown.every((n) => all(n, `click ${n}`)), "every page and every button in the rail is kept, in both modes", shown.filter((n) => !all(n, `click ${n}`)))
   assert(Object.values(TRAIL_CONTROLS).every((n) => all(n, `click ${n}`)), 'so is every fixed control that opens Settings or changes the view')
+  const extra = names.filter((n) => !shown.includes(n) && !(Object.values(TRAIL_CONTROLS) as string[]).includes(n))
+  assert(extra.length === 0, 'and nothing else is on the list', extra)
 
   for (const [what, label] of [
     ['an address', 'http://gpu-box:11434'],

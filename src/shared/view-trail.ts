@@ -56,7 +56,8 @@ export const TRAIL_CONTROLS = {
   activityFeed: 'Open the Activity feed',
   allSessions: 'All sessions — the full tree, purge and export',
   connectors: 'Browse and manage MCP Connectors (Config → Connectors)',
-  sendToChat: 'Send to chat'
+  sendToChat: 'Send to chat',
+  openInChats: 'Open this bot conversation in the Chats view'
 } as const
 
 const MODES: readonly UiMode[] = ['full', 'everyday']
