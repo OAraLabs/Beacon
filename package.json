@@ -195,6 +195,7 @@
     "smoke:retire-optimistic": "ELECTRON_RUN_AS_NODE=1 electron out/main/retire-optimistic-smoke.js",
     "smoke:context-meter": "node scripts/context-meter-smoke.mjs",
     "smoke:drafts": "node scripts/drafts-smoke.mjs",
+    "smoke:offline-env": "node scripts/offline-env-smoke.mjs",
     "probe:drafts": "node scripts/drafts-app-probe.mjs",
     "probe:perf-flood": "node scripts/perf-flood-probe.mjs",
     "probe:os-entry": "node scripts/os-entry-app-probe.mjs",

@@ -300,7 +300,8 @@ npm run dist:linux     # build + package the Linux AppImage + .deb explicitly
 batching, session grouping, attention ranking, presence) is written pure specifically
 to be provable headless. Most smokes are pure/stubbed; `step2`/`step4` exercise the
 LIVE daemon end-to-end and need a bearer + a patient timeout when the model backend
-is slow:
+is slow. `verify` and `smoke:all` never contact a Prometheus you have not named with
+`BEACON_GATEWAY_HOST`, this computer's own included. A live smoke run by itself does.
 
 ```bash
 BEACON_GATEWAY_HOST=<host> BEACON_SMOKE_TOKEN=<token> npm run smoke:all   # the live smokes too

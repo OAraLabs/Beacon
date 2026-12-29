@@ -24,6 +24,10 @@ later update themselves.
 - **Beacon's local click log now writes only the names of Beacon's own pages and menus.** Lines already in the file
   stay until newer ones replace them.
 
+### For developers
+- **The test check no longer contacts a Prometheus running on your computer.** `npm run verify` and `npm run smoke:all`
+  use one only when you name it with `BEACON_GATEWAY_HOST`.
+
 ## 0.6.10 (2026-12-27)
 
 Beacon 0.6.10 lets you add, edit, test and remove home machines right under **Config → Models**, and choose any
