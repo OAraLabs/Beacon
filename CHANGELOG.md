@@ -17,8 +17,8 @@ later update themselves.
 
 ### Chats
 - **The context meter in the message box now opens Status when you click it,** like the one under the conversation
-  list. Before, a click did nothing. Where there is no Status page to open (the everyday views, a conversation in its
-  own window, a bot's chat) it only shows the numbers.
+  list. Before, a click did nothing. Where Status can't show that conversation (the everyday views, a conversation in
+  its own window, a bot's chat) it only shows the numbers.
 
 ### Privacy
 - **Beacon's local click log now writes only the names of Beacon's own pages and menus.** Lines already in the file
