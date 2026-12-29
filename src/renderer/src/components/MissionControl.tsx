@@ -32,6 +32,7 @@ import { composeAttention } from '@shared/attention'
 import type { ModelCatalog, ModelOption } from '@shared/composer-controls'
 import type { ViewId } from '@shared/views'
 import { backendReading, cloudTwin, defaultRowLabel, isCloudPrimary } from '@shared/backend-health'
+import { TRAIL_CONTROLS } from '@shared/view-trail'
 import { useGateway } from '../gateway-store'
 import { useBackendRecheck } from '../backend-recheck'
 import { clearStall, useStalls } from '../attention-store'
@@ -416,7 +417,7 @@ export function MissionControl({
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, flex: 1 }}>
             <span style={statLabel}>model · provider · profile</span>
-            <span style={{ fontFamily: MONO, fontSize: 12, color: 'var(--ink5)', ...ellipsis }} title={`${status?.model ?? '?'} · ${status?.provider ?? '?'} · ${status?.profile ?? '?'}`} data-untrusted>
+            <span style={{ fontFamily: MONO, fontSize: 12, color: 'var(--ink5)', ...ellipsis }} title={`${status?.model ?? '?'} · ${status?.provider ?? '?'} · ${status?.profile ?? '?'}`}>
               {status?.model ?? '—'} <span style={{ color: 'var(--ink4)' }}>· {status?.provider ?? '—'} · {status?.profile ?? '—'}</span>
             </span>
             <span style={mono11}>up {fmtUptime(status?.uptime_seconds)}</span>
@@ -429,7 +430,7 @@ export function MissionControl({
           <button style={actionBtn} onClick={() => void window.beacon?.connection.reconnect()}>
             <Icon name="refresh" size={13} /> Reconnect
           </button>
-          <button style={{ ...actionBtn, padding: '5px 7px' }} onClick={() => window.dispatchEvent(new Event('beacon:open-settings'))} title="Connection settings" aria-label="Connection settings">
+          <button style={{ ...actionBtn, padding: '5px 7px' }} onClick={() => window.dispatchEvent(new Event('beacon:open-settings'))} title={TRAIL_CONTROLS.connectionSettings} aria-label={TRAIL_CONTROLS.connectionSettings}>
             <Icon name="config" size={13} />
           </button>
         </div>
@@ -535,7 +536,7 @@ export function MissionControl({
                   {backgroundSummary(taskSnap)}
                 </span>
                 {failedTasks > 0 ? (
-                  <button style={linkBtn} onClick={() => onOpenView('activity')} title="Open the Activity feed">
+                  <button style={linkBtn} onClick={() => onOpenView('activity')} title={TRAIL_CONTROLS.activityFeed}>
                     {failedTasks} failed →
                   </button>
                 ) : null}
@@ -619,7 +620,6 @@ export function MissionControl({
                         <span
                           style={{ ...ellipsis, fontFamily: MONO, fontSize: 12, color: 'var(--ink5)' }}
                           title={[`${m.model ?? m.key}${m.provider ? ` · ${m.provider}` : ''}`, checked].filter(Boolean).join(' · ')}
-                          data-untrusted
                         >
                           {m.is_default || m.key === modelsDefaultKey ? defaultRowLabel(m, models) : m.label}
                           {m.is_default || m.key === modelsDefaultKey ? <span style={{ color: 'var(--ink3)' }}> · default</span> : null}
@@ -643,7 +643,7 @@ export function MissionControl({
                         </span>
                       </div>
                       {r?.state === 'down' && r.reason ? (
-                        <div style={{ ...sentence, fontSize: 11, paddingLeft: 14 }} title={m.health?.error ?? undefined} data-untrusted>
+                        <div style={{ ...sentence, fontSize: 11, paddingLeft: 14 }} title={m.health?.error ?? undefined}>
                           {r.reason}
                         </div>
                       ) : null}
@@ -702,7 +702,7 @@ export function MissionControl({
                     <span style={{ color: t.type === 'task_failed' ? 'var(--sang)' : 'var(--online)', flexShrink: 0, display: 'inline-flex' }} aria-hidden>
                       <Icon name={t.type === 'task_failed' ? 'x' : 'check'} size={12} />
                     </span>
-                    <span style={{ ...ellipsis, fontSize: 12, color: 'var(--ink5)' }} title={t.summary} data-untrusted>{t.summary}</span>
+                    <span style={{ ...ellipsis, fontSize: 12, color: 'var(--ink5)' }} title={t.summary}>{t.summary}</span>
                     <span style={mono11}>{relTime(t.ts)}</span>
                   </div>
                 ))}
@@ -826,7 +826,7 @@ export function MissionControl({
               <span className="mission-level" data-level={a.type.startsWith('task_') ? 'task' : 'event'}>
                 {a.type.startsWith('task_') ? 'task' : a.type.replace(/_/g, ' ')}
               </span>
-              <span style={{ ...ellipsis, fontFamily: 'var(--font-body)', fontSize: 13, color: 'var(--ink5)' }} title={a.summary} data-untrusted>{a.summary}</span>
+              <span style={{ ...ellipsis, fontFamily: 'var(--font-body)', fontSize: 13, color: 'var(--ink5)' }} title={a.summary}>{a.summary}</span>
             </div>
           ))
         )}

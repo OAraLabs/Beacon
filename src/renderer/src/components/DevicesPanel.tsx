@@ -236,7 +236,7 @@ export function DevicesPanel() {
       </span>
     )
   }
-  // Read out as "Revoke <name>", without the name becoming the button's own label (which the view trail writes down).
+  // Read out as "Revoke <name>", without the name becoming the button's own label.
   const revokeButton = (d: DeviceDTO) => (
     <button
       id={`device-revoke-${d.id}`}

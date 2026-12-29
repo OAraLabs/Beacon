@@ -101,7 +101,7 @@ export function ModelSwitcher({
 
   if (!interactive) {
     return (
-      <span className={`model-switcher model-switcher-${variant} is-readonly`} title={error ? 'Model list unavailable — showing current model' : `Model: ${label}${authSuffix}`} data-untrusted>
+      <span className={`model-switcher model-switcher-${variant} is-readonly`} title={error ? 'Model list unavailable — showing current model' : `Model: ${label}${authSuffix}`}>
         <Icon name="code" size={12} />
         <span className="model-switcher-label">{label}</span>
         {error ? <span className="model-switcher-warn">· offline</span> : null}
@@ -117,7 +117,6 @@ export function ModelSwitcher({
         aria-haspopup="listbox"
         aria-expanded={open}
         title={`Model: ${label}${authSuffix} — click to switch (this session)`}
-        data-untrusted
       >
         <Icon name="code" size={12} />
         <span className="model-switcher-label">{label}</span>
@@ -147,7 +146,6 @@ export function ModelSwitcher({
                   aria-selected={o.key === currentKey}
                   className={`model-switcher-opt${o.key === currentKey ? ' is-active' : ''}${o.available === false ? ' is-unavailable' : ''}`}
                   title={o.detail ?? undefined}
-                  data-untrusted
                   onClick={() => {
                     setOpen(false)
                     if (o.key !== currentKey) onSelect(o.key)
