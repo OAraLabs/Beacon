@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { formatGB } from '@shared/mac-check'
+import { formatMemoryGB } from '@shared/mac-check'
 import type { LocalDetectedOption } from '@shared/model-setup'
 import { COPY, fill } from '@shared/onboarding-strings'
 
@@ -153,7 +153,7 @@ export function ThinkHow({ onContinue, onUseLocal, onBack }: Props): React.JSX.E
           ) : null}
         </div>
       ) : null}
-      {memory !== null && memory > 0 ? <p className="setup-sub onb-quiet">{fill(t.memory, { memory: formatGB(memory) })}</p> : null}
+      {memory !== null && memory > 0 ? <p className="setup-sub onb-quiet">{fill(t.memory, { memory: formatMemoryGB(memory) })}</p> : null}
       <div className="onb-nav">
         <button className="setup-test" onClick={onBack}>
           {COPY.main.common.back}

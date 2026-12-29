@@ -80,6 +80,11 @@ export function formatGB(bytes: number): string {
   return `${gb < 10 ? gb.toFixed(1) : String(Math.round(gb))} GB`
 }
 
+/** "16 GB": memory, which a Mac counts in 1024s ("About This Mac" says 16 GB for 17.2 billion bytes; disk space, above, is decimal). */
+export function formatMemoryGB(bytes: number): string {
+  return `${Math.round(Math.max(0, bytes) / 1024 ** 3)} GB`
+}
+
 /** The row to show for a Prometheus already on this Mac. Only the hello says anything about it; the other two ways
  *  of recognising it say that something is there, so the row is "This Mac" at the port that answered. */
 export function computerFromRunning(r: RunningHere, port: number): DiscoveredComputer {

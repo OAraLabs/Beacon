@@ -6,6 +6,15 @@ later update themselves.
 
 ## Unreleased
 
+### First-time setup
+- **Setup says plainly which Google keys work.** Google's newer keys (they start with "AQ.") can't be used yet, so the
+  choice asks for an older one, and pasting a new one explains why instead of saying it doesn't look like a key.
+- **Setup keeps the AI you picked last.** A slow key check could replace the company you picked next, so setup could
+  finish with the one you had just left. An answer that comes late now changes nothing.
+- Setup says what Google may do with messages sent on its free tier, asks you to "add your key" rather than "connect
+  your account", and gives a 16 GB Mac 16 GB of memory instead of 17.
+- The setup guide starts with the setup Beacon has today.
+
 ### For developers
 - **The test check no longer contacts a Prometheus running on your computer.** `npm run verify` and `npm run smoke:all`
   use one only when you name it with `BEACON_GATEWAY_HOST`.

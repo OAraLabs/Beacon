@@ -180,7 +180,7 @@ try {
 
   check((await click('Continue')) && (await onScreen('A3c-1')) === 'A3c-1' && /\$5 is the smallest amount/.test(await text()), 'A3c-1: Sign in with OpenRouter, Recommended, with what it needs (credit) on the card', await text())
   await shot('a3c-1')
-  check((await click('Other options')) && (await click('Use a key from Anthropic (Claude)')) && (await onScreen('A3c-2')) === 'A3c-2' && (await h1()) === 'Connect your Anthropic account', 'Other options → a key from Anthropic', await h1())
+  check((await click('Other options')) && (await click('Use a key from Anthropic (Claude)')) && (await onScreen('A3c-2')) === 'A3c-2' && (await h1()) === 'Add your Anthropic key', 'Other options → a key from Anthropic', await h1())
   check(/credit or a payment method/.test(await text()), 'A3c-2 says the account needs credit or a payment method (a good key is not proof of it)', await text())
   const before = stub.requests.length
   await type('[data-testid="pasted-key"]', 'sk-proj-' + 'x'.repeat(30))

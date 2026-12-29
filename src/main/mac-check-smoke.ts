@@ -25,6 +25,7 @@ import {
   configuredRunning,
   evaluateMacCheck,
   formatGB,
+  formatMemoryGB,
   macFactsOverride,
   macMajor,
   setupStatusRunning,
@@ -41,7 +42,7 @@ function assert(cond: boolean, label: string, detail?: string): void {
   console.log(`[mac-check-smoke] ${cond ? 'PASS' : 'FAIL'}  ${label}${!cond && detail ? `  — ${detail}` : ''}`)
   if (!cond) failures++
 }
-const EXPECTED = 37
+const EXPECTED = 38
 
 const GOOD: MacFacts = { platform: 'darwin', arch: 'arm64', macos: '15.6.1', freeBytes: 50e9, memoryBytes: 16e9, port: 8005, running: null }
 const verdict = (o: Partial<MacFacts>): string => evaluateMacCheck({ ...GOOD, ...o }).kind
@@ -63,6 +64,7 @@ assert(running.kind === 'running' && running.computer.endpoints[0].port === 8123
 // ── small helpers ───────────────────────────────────────────────────────────────────────────────
 assert(macMajor('15.6.1') === 15 && macMajor('10.15.7') === 10 && macMajor('13') === 13 && macMajor('') === null && macMajor(null) === null && macMajor('Sonoma') === null && macMajor('15.x') === null, 'macMajor: the major version of a version string, null for anything else')
 assert(formatGB(0.6 * 1024 ** 3) === '0.6 GB' && formatGB(1.5e9) === '1.5 GB' && formatGB(12.4e9) === '12 GB' && formatGB(0) === '0.0 GB' && formatGB(-5) === '0.0 GB', 'formatGB: decimal gigabytes (what System Settings shows), one decimal under ten')
+assert(formatMemoryGB(16 * 1024 ** 3) === '16 GB' && formatMemoryGB(8 * 1024 ** 3) === '8 GB' && formatMemoryGB(-1) === '0 GB', 'formatMemoryGB: a Mac with 16 GB of memory is told 16 GB (memory is counted in 1024s), not 17')
 assert(computerFromRunning(here, 9) === HELLO && computerFromRunning({ kind: 'configured' }, 8005).version === '' && computerFromRunning({ kind: 'setup', version: 'v'.repeat(80) }, 8005).version.length === 32, 'computerFromRunning: a hello is passed through; setup mode and a configured daemon become a "This Mac" row; a version is capped')
 assert(DOWNLOAD_ESTIMATE_MB > 0 && REQUIRED_FREE_BYTES === 2_000_000_000, 'constants: about 2 GB of room is what the confirmation and the check both mean')
 // Prometheus 0.9.17's zip, as its release says (Prometheus-mac-arm64.zip, size 71538835 bytes, read 2026-10-27). macOS counts decimal MB.

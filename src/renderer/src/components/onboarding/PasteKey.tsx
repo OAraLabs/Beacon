@@ -1,7 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { keyPrefix, type KeyStep, type PastedKeyCompany } from '@shared/model-setup'
 import { COPY, fill } from '@shared/onboarding-strings'
+import { pastedKeyCard } from '@shared/setup-cards'
 import { SETUP_LINKS } from '@shared/setup-links'
+import { CardHeading } from './CardHeading'
 
 interface Props {
   company: PastedKeyCompany
@@ -56,7 +58,7 @@ function BillingLink({ company, label }: { company: PastedKeyCompany; label: str
   )
 }
 
-/** A3c-2: paste a key from Anthropic or OpenAI. The key is sent to main once, checked by Prometheus there, and never comes back to
+/** A3c-2: paste a key from Anthropic, OpenAI or Google. The key is sent to main once, checked by Prometheus there, and never comes back to
  *  the page; the field is cleared once it is accepted. */
 export function PasteKey({ company, onAccepted, onBack }: Props): React.JSX.Element {
   const t = COPY.main.a3c2
@@ -67,12 +69,22 @@ export function PasteKey({ company, onAccepted, onBack }: Props): React.JSX.Elem
   const [busy, setBusy] = useState(false)
   const [step, setStep] = useState<KeyStep | null>(null)
   const [copied, setCopied] = useState(false)
+  // Back works while a key is being checked: its answer then belongs to a step that was left, here and in main.
+  const live = useRef(true)
+  useEffect(() => {
+    live.current = true
+    return () => {
+      live.current = false
+      void window.beacon?.model.cancelSignIn().catch(() => undefined)
+    }
+  }, [])
   const check = async (): Promise<void> => {
     if (busy || key.trim().length === 0) return
     setBusy(true)
     setCopied(false)
     try {
       const r = (await window.beacon?.model.checkKey(company, key)) ?? { ok: false as const, card: 'unreachable' as const, details: 'Beacon could not ask' }
+      if (!live.current) return
       if (r.ok) {
         setKey('')
         onAccepted()
@@ -80,9 +92,9 @@ export function PasteKey({ company, onAccepted, onBack }: Props): React.JSX.Elem
       }
       setStep(r)
     } catch {
-      setStep({ ok: false, card: 'unreachable', details: 'Beacon could not ask' })
+      if (live.current) setStep({ ok: false, card: 'unreachable', details: 'Beacon could not ask' })
     } finally {
-      setBusy(false)
+      if (live.current) setBusy(false)
     }
   }
   const again = (): void => {
@@ -91,13 +103,13 @@ export function PasteKey({ company, onAccepted, onBack }: Props): React.JSX.Elem
   }
 
   if (step && !step.ok) {
-    const card = step.card === 'shape' ? t.shape : step.card === 'bad_key' ? t.bad : step.card === 'no_credit' ? t.noCredit : t.unreachable
+    const card = pastedKeyCard(company, step.card)
     return (
       <div data-failure={step.card}>
-        <h1>{fill(card.title, v)}</h1>
+        <CardHeading>{fill(card.title, v)}</CardHeading>
         <p className="setup-sub">{fill(card.body, v)}</p>
         <p className="setup-sub onb-links">
-          {step.card === 'shape' ? null : (
+          {step.card === 'shape' || step.card === 'newer-key' ? null : (
             <button className="setup-test" onClick={() => void navigator.clipboard?.writeText(step.details).then(() => setCopied(true)).catch(() => undefined)}>
               {copied ? c.copied : c.copyDetails}
             </button>
@@ -109,7 +121,7 @@ export function PasteKey({ company, onAccepted, onBack }: Props): React.JSX.Elem
             {COPY.main.common.back}
           </button>
           <button className="setup-connect onb-primary" onClick={again}>
-            {step.card === 'shape' ? t.shape.pasteAgain : c.tryAgain}
+            {step.card === 'shape' || step.card === 'newer-key' ? t.shape.pasteAgain : c.tryAgain}
           </button>
         </div>
       </div>
@@ -122,8 +134,8 @@ export function PasteKey({ company, onAccepted, onBack }: Props): React.JSX.Elem
         <li>
           <KeysLink company={company} label={fill(t.openKeys, v)} />
         </li>
-        {t.steps.map((line) => (
-          <li key={line}>{line}</li>
+        {(company === 'gemini' ? t.stepsOlder : t.steps).map((line) => (
+          <li key={line}>{fill(line, v)}</li>
         ))}
       </ol>
       <label className="setup-field">

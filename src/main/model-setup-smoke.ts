@@ -17,13 +17,15 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
-import { CHECK_KEY_ROUTE, CREDENTIAL_KIND_KEY, DETECT_ROUTE, configureBody, localConfigureBody, parseLocalDetect, pastedKeyLooksRight, readKeyCheck, resumeAtTrade } from '@shared/model-setup'
+import { CHECK_KEY_ROUTE, CREDENTIAL_KIND_KEY, DETECT_ROUTE, configureBody, isNewerGoogleKey, localConfigureBody, parseLocalDetect, pastedKeyLooksRight, readKeyCheck, resumeAtTrade, type LocalDetectedOption } from '@shared/model-setup'
 import { initialOnboardingState, onboardingEntry, onboardingReduce, PENDING_SCREENS, type OnboardingEvent, type OnboardingState, type ScreenId } from '@shared/onboarding'
 import { PAIR_SECRET_IN_HOME } from '@shared/prometheus-app'
 import { COPY } from '@shared/onboarding-strings'
+import { pastedKeyCard } from '@shared/setup-cards'
 import { decideStartupRoute, type LaunchProbe } from '@shared/setup-wizard'
 import { ModelSetup, type ModelSetupView } from './model-setup'
 import type { ExecFn } from './prometheus-install'
+import { SetupChoice } from './setup-choice'
 import type { HttpRequest, HttpResult } from './pairing/http'
 import type { GatewayConfig } from './connection/config'
 import wire from './fixtures/model_setup_732.json'
@@ -35,7 +37,7 @@ function assert(cond: boolean, label: string, detail?: string): void {
   console.log(`[model-setup-smoke] ${cond ? 'PASS' : 'FAIL'}  ${label}${!cond && detail ? `  — ${detail}` : ''}`)
   if (!cond) failures++
 }
-const EXPECTED = 37
+const EXPECTED = 43
 process.on('exit', () => {
   if (checks !== EXPECTED) {
     console.error(`[model-setup-smoke] FAIL — ran ${checks} checks, expected exactly ${EXPECTED}`)
@@ -64,6 +66,17 @@ const conf = wire.configure_openrouter.json
 assert(wire.configure_openrouter.status === 200 && conf.configured === true && conf.provider === 'openrouter' && conf.model === 'anthropic/claude-sonnet-5' && conf.api_key_saved === true && !wire.key_in_config_yaml && wire.key_kept_in.length === 1 && /\/\.config\/prometheus\/env$/.test(wire.key_kept_in[0]), 'recorded (#732): configure {provider: openrouter, api_key} with no model is configured on anthropic/claude-sonnet-5, a paid one; the key is kept in Prometheus\'s env file only, never its config', JSON.stringify({ conf, kept: wire.key_kept_in }))
 assert(pastedKeyLooksRight('anthropic', '  sk-ant-api03-abc  ') && !pastedKeyLooksRight('anthropic', 'sk-proj-abc') && pastedKeyLooksRight('openai', 'sk-proj-abc') && !pastedKeyLooksRight('openai', 'sk-ant-api03-abc') && !pastedKeyLooksRight('openai', '') && !pastedKeyLooksRight('anthropic', 'sk-ant-'), 'keys: an Anthropic key starts sk-ant-, an OpenAI one sk- (and is not an Anthropic one); spaces around a paste are forgiven; a prefix alone is not a key')
 assert(pastedKeyLooksRight('gemini', '  AIzaSyDemoKey12345  ') && !pastedKeyLooksRight('gemini', 'sk-proj-abc') && !pastedKeyLooksRight('gemini', 'AIza') && JSON.stringify(configureBody('gemini', 'AIzaSyDemoKey12345')) === JSON.stringify({ provider: 'gemini', api_key: 'AIzaSyDemoKey12345' }), 'keys: a Google Gemini key starts AIza (not just the prefix) and configure sends {provider: gemini, api_key}')
+assert(
+  isNewerGoogleKey('gemini', '  AQ.' + 'x'.repeat(50)) && !pastedKeyLooksRight('gemini', 'AQ.' + 'x'.repeat(50)) && !isNewerGoogleKey('gemini', 'AIzaSyDemoKey12345') && !isNewerGoogleKey('openai', 'AQ.' + 'x'.repeat(50)) &&
+    /AQ\./.test(COPY.main.a3c2.newer.body) && /AIza/.test(COPY.main.a3c2.newer.body) && /AIza/.test(COPY.main.a3c1.geminiFree.detail),
+  "keys: Google's newer ones (AQ.) are turned away until one has been seen to answer a chat, with a card of their own; the choice itself says an older key is needed"
+)
+const badKey = (['anthropic', 'openai', 'gemini'] as const).map((c) => pastedKeyCard(c, 'bad_key').body)
+assert(
+  /Make a new key/.test(badKey[0]) && badKey[1] === badKey[0] && !/new key/i.test(badKey[2]) && /older key/.test(badKey[2]) && /choose another AI/.test(badKey[2]) &&
+    (['shape', 'newer-key', 'no_credit', 'unreachable'] as const).every((c) => pastedKeyCard('gemini', c).title.length > 0) && new Set((['shape', 'newer-key', 'bad_key', 'no_credit', 'unreachable'] as const).map((c) => pastedKeyCard('gemini', c).title)).size === 5,
+  'cards: a Google key that was refused is not answered with "make a new key", which setup would turn away; each refusal has a card of its own'
+)
 // Two facts from Prometheus #732 the copy must carry: a good Anthropic or OpenAI key is "ok" even on an account with no credit (only
 // OpenRouter is checked for credit), and a busy (rate-limited) company reads "unreachable", the same as no connection.
 assert(
@@ -383,7 +396,80 @@ async function main(): Promise<void> {
   )
 }
 
+/** The choice between the step that accepts it and the finish: what goes to Prometheus, and that the last one picked is the one used. */
+async function choices(): Promise<void> {
+  const GOOGLE_NEWER = 'AQ.' + 'x'.repeat(50)
+  const ANT = 'sk-ant-api03-not-a-real-key'
+  const OAI = 'sk-proj-not-a-real-key'
+  const calls: string[] = []
+  let ends: ModelSetupView = { phase: 'failed', step: 'save', failure: { kind: 'not-started', details: '' } }
+  let checks = 'ok' as 'ok' | 'bad_key'
+  let slow: Promise<void> | null = null
+  const app: LocalDetectedOption = { app: 'ollama', appLabel: 'Ollama', provider: 'ollama', baseUrl: 'http://localhost:11434', model: 'm' }
+  const c = new SetupChoice({
+    tradeOwed: () => false,
+    setup: {
+      check: async (company, key) => {
+        calls.push(`check ${company} ${key}`)
+        const answer = checks
+        await slow
+        return { result: answer, detail: '' }
+      },
+      detectLocal: async () => [app],
+      finish: async (company, key) => (calls.push(`finish ${company} ${key}`), ends),
+      finishLocal: async (l) => (calls.push(`finish ${l.app} ${l.model}`), ends),
+      resumeTrade: async () => (calls.push('trade'), ends)
+    }
+  })
+  const refused = [await c.pasted('gemini', GOOGLE_NEWER), await c.pasted('gemini', `  ${GOOGLE_NEWER} `), await c.pasted('anthropic', OAI), await c.pasted('openai', 42), await c.pasted('acme', OAI)]
+  assert(calls.length === 0 && JSON.stringify(refused.map((r) => (r.ok ? 'ok' : r.card))) === '["newer-key","newer-key","shape","shape","shape"]' && !JSON.stringify(refused).includes('xxx'), 'choice: a Google key that can\'t be used yet, or anything not shaped like that company\'s key, is sent nowhere', JSON.stringify([calls, refused]))
+  await c.pasted('anthropic', ` ${ANT} `)
+  await c.finish()
+  await c.pasted('openai', OAI)
+  await c.finish()
+  await c.detect()
+  const picked = [c.local({ ...app, model: 'never found' }), c.local(app)]
+  await c.finish()
+  assert(
+    JSON.stringify(calls) === JSON.stringify([`check anthropic ${ANT}`, `finish anthropic ${ANT}`, `check openai ${OAI}`, `finish openai ${OAI}`, 'finish ollama m']) && !picked[0] && picked[1],
+    'choice: a second one replaces the first (a key, then another, then an app on this Mac), and only an app that was found can be picked',
+    JSON.stringify(calls)
+  )
+  // A check still out when the person goes back and picks something else: its answer, good or bad, changes nothing.
+  const lateAnswer = async (answer: typeof checks, then: () => unknown): Promise<{ late: string; ran: string }> => {
+    let release = (): void => undefined
+    slow = new Promise<void>((r) => (release = r))
+    checks = answer
+    const late = c.pasted('anthropic', ANT)
+    slow = null
+    checks = 'ok'
+    await then()
+    release()
+    const r = await late
+    calls.length = 0
+    await c.finish()
+    return { late: r.ok ? 'ok' : r.card, ran: calls.join() }
+  }
+  const lates = [await lateAnswer('ok', () => c.pasted('openai', OAI)), await lateAnswer('ok', () => c.local(app)), await lateAnswer('bad_key', () => c.local(app)), await lateAnswer('ok', () => c.leave())]
+  assert(
+    lates.every((l) => l.late === 'not-finished') && lates.map((l) => l.ran).join(' | ') === `finish openai ${OAI} | finish ollama m | finish ollama m | finish ollama m`,
+    'choice: an answer that comes after another pick, or after the step was left, does not count: what runs is what was picked last',
+    JSON.stringify(lates)
+  )
+  calls.length = 0
+  checks = 'bad_key'
+  await c.pasted('openai', OAI)
+  const afterRefusal = await c.finish()
+  checks = 'ok'
+  ends = { phase: 'done', step: 'owner' }
+  await c.pasted('openai', OAI)
+  await c.finish()
+  const afterDone = await c.finish()
+  assert(calls.filter((x) => x.startsWith('finish')).length === 1 && afterRefusal.phase === 'failed' && afterDone.phase === 'failed', 'choice: nothing is held after a key that was refused, or once setup is done', JSON.stringify(calls))
+}
+
 main()
+  .then(choices)
   .catch((e) => assert(false, 'the smoke ran to the end', String((e as Error)?.stack ?? e)))
   .finally(() => {
     rmSync(root, { recursive: true, force: true })

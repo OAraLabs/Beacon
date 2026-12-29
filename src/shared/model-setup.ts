@@ -109,6 +109,12 @@ export function pastedKeyLooksRight(company: PastedKeyCompany, key: string): boo
 export function keyPrefix(company: PastedKeyCompany): string {
   return PREFIX[company]
 }
+/** Google's newer keys (AI Studio has made only these since 2026-05-28) start AQ. Setup turns them away, and says so in its own words:
+ *  Prometheus checks a key at Google's native address but chats at its OpenAI-style one, and no AQ. key has been seen to answer a
+ *  chat there. One that passes the check and then can't chat is worse than a refusal. Take this out once a real one has answered. */
+export function isNewerGoogleKey(company: PastedKeyCompany, key: string): boolean {
+  return company === 'gemini' && /^AQ\../.test(key.trim())
+}
 
 /** b.settings key: what the kept credential is, for a connection Beacon set up on this Mac: 'master' from A-inst's pairing with a
  *  setup-mode daemon, 'owner' once the trade is done (or when A-inst paired with a daemon that was already configured). Any other
@@ -130,7 +136,7 @@ export interface ModelSetupView {
 }
 
 /** What a step that takes a key (the OpenRouter sign-in, a pasted key) tells the page: on, or which card, with Copy details. */
-export type KeyCard = 'no_credit' | 'bad_key' | 'unreachable' | 'shape' | 'not-finished' | 'declined'
+export type KeyCard = 'no_credit' | 'bad_key' | 'unreachable' | 'shape' | 'newer-key' | 'not-finished' | 'declined'
 export type KeyStep = { ok: true } | { ok: false; card: KeyCard; details: string }
 /** A key check's verdict as a step. */
 export function keyStepFrom(v: { result: KeyCheck; detail: string }): KeyStep {
