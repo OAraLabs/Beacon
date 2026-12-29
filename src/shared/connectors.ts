@@ -643,7 +643,7 @@ export function parseOAuthStartResponse(
 export type ParsedOAuthCallback =
   | { kind: 'not-ours' }
   | { kind: 'declined'; detail: string }
-  | { kind: 'code'; code: string; state: string }
+  | { kind: 'code'; code: string; state: string; iss?: string }
 
 /** Parse one loopback callback request. Only callbacks matching `/oauth/callback` AND the expected
  *  `state` (compared via caller-supplied constant-time comparator) are accepted. */
@@ -662,7 +662,9 @@ export function parseOAuthCallbackUrl(
     return { kind: 'not-ours' }
   }
   if (u.origin !== 'http://127.0.0.1' || u.pathname !== MCP_OAUTH_CALLBACK_PATH) return { kind: 'not-ours' }
-  const state = u.searchParams.get('state') ?? ''
+  const states = u.searchParams.getAll('state')
+  if (states.length !== 1) return { kind: 'not-ours' }
+  const state = states[0] ?? ''
   if (!state || !stateEquals(state, expectedState)) return { kind: 'not-ours' }
   const err = u.searchParams.get('error')
   if (err) {
@@ -674,8 +676,17 @@ export function parseOAuthCallbackUrl(
     const d = clean(desc)
     return { kind: 'declined', detail: d ? `${e}: ${d}` : e || 'Sign-in was declined.' }
   }
-  const code = u.searchParams.get('code') ?? ''
+  const codes = u.searchParams.getAll('code')
+  if (codes.length !== 1) return { kind: 'not-ours' }
+  const code = codes[0] ?? ''
   if (!code || code.length > 4096 || CONTROL_RE.test(code)) return { kind: 'not-ours' }
+  const issuers = u.searchParams.getAll('iss')
+  if (issuers.length > 1) return { kind: 'not-ours' }
+  if (issuers.length === 1) {
+    const rawIss = issuers[0] ?? ''
+    if (rawIss.length > 2048 || CONTROL_RE.test(rawIss)) return { kind: 'not-ours' }
+    return { kind: 'code', code, state, iss: rawIss }
+  }
   return { kind: 'code', code, state }
 }
 
