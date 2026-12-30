@@ -1,25 +1,8 @@
 # Setting up Beacon
 
-This page covers connecting Beacon to a Prometheus daemon in detail, how updates work, and what the common messages mean. For the short version, see the [README](../README.md#connection-setup).
+Beacon is the app you chat in. Prometheus is your assistant's brain, and it runs on a computer you own. This page covers setting both up, how updates work, and what the common messages mean. For the short version, see the [README](../README.md#connection-setup).
 
-## Before you start
-
-- **A Prometheus daemon** that Beacon can reach:
-
-  ```sh
-  brew install oaralabs/tap/oara
-  ```
-
-  or
-
-  ```sh
-  pip install oara-prometheus
-  ```
-
-- **Ports 8005 (REST) and 8010 (WebSocket)** reachable from Beacon. Setup always connects on these two ports, and ignores any port typed into the address.
-- **macOS on Apple Silicon**, or **64-bit x86 Linux**. Windows: coming soon.
-
-The daemon's command is `oara`. Older documentation and some Beacon versions say `prometheus daemon` and `prometheus setup`: `prometheus` is still an alias for `oara`, so either works.
+**On a Mac with Apple silicon you don't need a terminal:** [install Beacon](#install), open it, and it sets Prometheus up for you.
 
 ## Install
 
@@ -42,9 +25,44 @@ Download the file for your computer from [Releases → Latest](https://github.co
 
 - **Windows:** coming soon.
 
-The macOS app is signed and notarized by Apple. The Linux packages are not signed, which is normal for Linux.
+Beacon runs on **macOS on Apple silicon** and **64-bit x86 Linux**. The macOS app is signed and notarized by Apple. The Linux packages are not signed, which is normal for Linux.
 
-## First time: pair with a code
+## First time: set it up on this Mac
+
+1. **Open Beacon and choose Get started.** Beacon asks whether you already have Prometheus. Choose **No, set it up on this Mac**.
+2. **Choose Set up Prometheus.** Beacon gets it from OAra Labs (about 71 MB), checks that it's genuine, puts it in your Applications folder and starts it. Your Mac shows a note that Prometheus was added to Login Items: that keeps your assistant running when Beacon is closed.
+3. **Choose how your assistant thinks.**
+   - **Privately on this Mac:** open an AI app such as Ollama or LM Studio, with an AI ready to use in it, before you reach this step. Beacon finds it by itself. It's free, and your messages stay on this Mac.
+   - **With a cloud AI:** your messages go to the company you pick. Sign in with OpenRouter, or paste a key from Anthropic (Claude), OpenAI (ChatGPT) or Google (Gemini). OpenRouter, Anthropic and OpenAI need credit or a payment method on your account; a ChatGPT Plus or Claude Pro plan doesn't cover this. Google has a free tier, but for now it has to be an older key, one that starts with `AIza`.
+4. **Say hello.** Send the first message. When your assistant answers, choose **Start chatting**.
+
+You need macOS 13 or later and about 2 GB of free space.
+
+## You already have Prometheus on another computer
+
+Choose **Yes, connect to it**. Beacon looks on this computer and your home network, and your Mac asks for permission to look. Pick the computer, then approve the request in Beacon on the computer running Prometheus. Check that both show the same four digits.
+
+If Beacon can't find it, make sure that computer is awake and on the same network, or choose **Advanced** to type its address.
+
+## Connecting another way: pair with a code
+
+This is the older setup, for a Prometheus you run from a terminal. Beacon offers it as **Connect another way** when the computer you picked can't approve this one, or didn't. You need:
+
+- **A Prometheus daemon** that Beacon can reach:
+
+  ```sh
+  brew install oaralabs/tap/oara
+  ```
+
+  or
+
+  ```sh
+  pip install oara-prometheus
+  ```
+
+- **Ports 8005 (REST) and 8010 (WebSocket)** reachable from Beacon. This setup always connects on these two ports, and ignores any port typed into the address.
+
+The daemon's command is `oara`. Older documentation and some Beacon versions say `prometheus daemon` and `prometheus setup`: `prometheus` is still an alias for `oara`, so either works.
 
 ![The Connect step of setup: gateway address, 6-digit pairing code, Test and Pair](../assets/setup-connect.png)
 
@@ -56,10 +74,10 @@ The macOS app is signed and notarized by Apple. The Linux packages are not signe
 
    With no configuration yet, it starts in **setup mode** and prints a banner, once, with a **6-digit pairing code**. The code is valid for 15 minutes, for one client, with 5 tries. If it expires or locks, restart `oara daemon` to get a new one.
 
-2. **Open Beacon.** On first launch it opens setup: *Welcome · Connect · Model · Identity · Gateways · Apply & wake · Smoke test · First flight*.
+2. **Open the older setup in Beacon** with **Connect another way**: *Welcome · Connect · Model · Identity · Gateways · Apply & wake · Smoke test · First flight*.
 
 3. **Connect.** On the **Pairing code** tab, fill in:
-   - **Gateway address**: the daemon machine's host name, Tailscale name or LAN IP. Use `localhost` if the daemon runs on this machine.
+   - **Gateway address**: the daemon machine's Tailscale name or address, or `localhost` if the daemon runs on this machine. Beacon refuses an unencrypted connection to an address on your home network; connect to that computer with **Yes, connect to it** instead.
    - **Pairing code**: the 6 digits from the banner.
 
    **Test** is optional and checks the address. **Pair** connects.

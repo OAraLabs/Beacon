@@ -156,8 +156,8 @@ export const COPY = {
       copyDetails: 'Copy details',
       copied: 'Copied'
     },
-    // O9: how the assistant thinks (docs/ONBOARDING-v0.4.0-O9.md §2). {company} is Anthropic or OpenAI; {prefix} is how its keys start;
-    // {memory} is what Beacon measured. Two facts from Prometheus #732 shape the cards: a valid Anthropic or OpenAI key on an account
+    // O9: how the assistant thinks (docs/ONBOARDING-v0.4.0-O9.md §2). {company} is Anthropic, OpenAI or Google; {prefix} is how
+    // its keys start; {memory} is what Beacon measured. Two facts from Prometheus #732 shape the cards: a valid Anthropic or OpenAI key on an account
     // with no credit is still "accepted" (only OpenRouter can be checked for credit), so the paste screen says the account needs it;
     // and a company that is busy (rate-limited) reads the same as one that cannot be reached, so those cards say both.
     a2: {
@@ -181,9 +181,10 @@ export const COPY = {
       credit: 'OpenRouter needs a few dollars of credit before your assistant can answer: $5 is the smallest amount, plus a small card fee.',
       addCredit: 'Add credit on OpenRouter',
       geminiFree: {
-        title: 'Start free with Google (Gemini)',
-        tag: 'Free · no card',
-        detail: 'Get a free key from Google AI Studio with no credit card — great for trying Prometheus out. Google may use free-tier usage to improve its service.'
+        title: 'Use a key from Google (Gemini)',
+        tag: 'Free option',
+        // Keys made since 2026-05-28 start AQ. and are refused for now (@shared/model-setup isNewerGoogleKey): said before anyone makes one.
+        detail: 'For now it has to be an older key, one that starts with "AIza". The keys Google makes today don\'t work here yet.'
       },
       otherOptions: 'Other options',
       anthropic: 'Use a key from Anthropic (Claude)',
@@ -201,19 +202,22 @@ export const COPY = {
       unreachable: { title: "We couldn't reach OpenRouter", body: 'Check your internet connection. If OpenRouter is busy, wait a minute. Then try again.' }
     },
     a3c2: {
-      title: 'Connect your {company} account',
+      title: 'Add your {company} key',
       openKeys: "Open {company}'s key page",
       steps: ['Create a key named "Prometheus".', 'Copy it, then paste it here.'],
+      stepsOlder: ['Find an older key, one that starts with "{prefix}".', 'Copy it, then paste it here.'],
       fieldLabel: 'Your {company} key',
       show: 'Show',
       hide: 'Hide',
       // A good key is not proof of credit (Prometheus #732): say so before the first message finds out.
       finePrint: '{company} charges you for use, so your account needs credit or a payment method before your assistant can answer. Your key stays on this Mac.',
-      finePrintFree: '{company} offers a free option with no credit card so you can try Prometheus right away. Free usage has tighter limits and {company} may use it to improve its service; switch to a paid account for private work. Your key stays on this Mac.',
+      finePrintFree: "On {company}'s free tier, {company} may use and read what you send. 18+. Not for the EU, UK or Switzerland without a paid plan. Your key stays on this Mac.",
       check: 'Check key',
       checking: 'Checking…',
       shape: { title: "That doesn't look like a key from {company}", body: '{company} keys start with "{prefix}". Copy the whole key and paste it again.', pasteAgain: 'Paste again' },
-      bad: { title: "{company} didn't accept this key", body: 'It may have been deleted, or copied only in part. Make a new key and paste it here.', open: 'Open {company}' },
+      // The whole card is about Google: no other company's keys are turned away for being new.
+      newer: { title: "Beacon can't use this kind of Google key yet", body: 'Google\'s newer keys start with "AQ.", and your assistant can\'t chat with one yet. An older key that starts with "AIza" works. Or go back and choose another AI.' },
+      bad: { title: "{company} didn't accept this key", body: 'It may have been deleted, or copied only in part. Make a new key and paste it here.', bodyOlder: 'It may have been deleted, or copied only in part. Paste another older key, one that starts with "{prefix}". Or go back and choose another AI.', open: 'Open {company}' },
       noCredit: { title: 'Your {company} account needs credit', body: '{company} needs credit or a payment method before your assistant can answer. Add one, then try again.', openBilling: 'Open {company} billing' },
       unreachable: { title: "We couldn't reach {company}", body: 'Check your internet connection. If {company} is busy, wait a minute. Then try again.' }
     },

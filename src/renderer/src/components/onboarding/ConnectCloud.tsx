@@ -12,7 +12,7 @@ interface Props {
 }
 
 /** A3c-1: "Connect a cloud AI". OpenRouter is Recommended and selected, with what it needs (credit) said plainly on the card.
- *  Google Gemini (free, no card) sits alongside it so new users can try Prometheus without a credit card; Anthropic and OpenAI
+ *  Google Gemini (which has a free option) sits alongside it; Anthropic and OpenAI
  *  keys sit under Other options. */
 export function ConnectCloud({ showOthers = false, onSignIn, onOtherKey, onBack }: Props): React.JSX.Element {
   const t = COPY.main.a3c1
