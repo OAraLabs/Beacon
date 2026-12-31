@@ -19,7 +19,7 @@ function assert(cond: boolean, label: string, detail?: string): void {
   console.log(`[openrouter-signin-smoke] ${cond ? 'PASS' : 'FAIL'}  ${label}${!cond && detail ? `  — ${detail}` : ''}`)
   if (!cond) failures++
 }
-const EXPECTED = 17
+const EXPECTED = 18
 process.on('exit', () => {
   if (checks !== EXPECTED) {
     console.error(`[openrouter-signin-smoke] FAIL — ran ${checks} checks, expected exactly ${EXPECTED}`)
@@ -78,14 +78,15 @@ const within = <T>(p: Promise<T>, ms: number, fallback: T): Promise<T> => Promis
 
 async function whole(): Promise<void> {
   const opened: string[] = []
-  const exchanges: { url: string; body: unknown; redirect: string | undefined; cookie: boolean }[] = []
+  const exchanges: { url: string; body: unknown; redirect: string | undefined; cookie: boolean; headers: Record<string, string> }[] = []
   const signIn = new OpenRouterSignIn({
     base: OPENROUTER_BASE,
     openExternal: async (url) => {
       opened.push(url)
     },
     fetch: (async (url: string | URL | Request, init?: RequestInit) => {
-      exchanges.push({ url: String(url), body: JSON.parse(String(init?.body ?? 'null')), redirect: init?.redirect, cookie: !!(init?.headers && JSON.stringify(init.headers).toLowerCase().includes('cookie')) })
+      exchanges.push({ url: String(url), body: JSON.parse(String(init?.body ?? 'null')), redirect: init?.redirect, cookie: !!(init?.headers && JSON.stringify(init.headers).toLowerCase().includes('cookie')),
+        headers: Object.fromEntries(new Headers(init?.headers).entries()) })
       return new Response(JSON.stringify({ key: 'sk-or-v1-from-exchange' }), { status: 200 })
     }) as typeof fetch,
     waitMs: 10_000,
@@ -108,6 +109,7 @@ async function whole(): Promise<void> {
   const ex = exchanges[0]
   const body = (ex?.body ?? {}) as Record<string, string>
   assert(typeof result === 'object' && result.kind === 'key' && result.key === 'sk-or-v1-from-exchange' && exchanges.length === 1 && ex.url === `${OPENROUTER_BASE}${EXCHANGE_PATH}` && body.code === 'the-code' && body.code_challenge_method === 'S256' && codeChallenge(body.code_verifier ?? '') === challenge && ex.redirect === 'error' && !ex.cookie, 'sign-in: the right callback ends it; the exchange posts the code with the verifier whose challenge the browser carried, follows no redirect, and answers the key', JSON.stringify({ result, ex }))
+  assert(!!ex && ex.headers['http-referer'] === 'https://oara.ai' && ex.headers['x-openrouter-title'] === 'OAra Prometheus' && ex.headers['x-openrouter-categories'] === 'cli-agent,personal-agent' && ex.headers['content-type'] === 'application/json' && ex.headers.accept === 'application/json' && !('x-openrouter-app-visibility' in ex.headers), 'sign-in: the exchange identifies the public app as OAra Prometheus', JSON.stringify(ex?.headers))
   assert(typeof right === 'object' && right.status === 200 && /close this tab/i.test(right.body) && !/<script/i.test(right.body) && /default-src 'none'/.test(right.csp) && (port ? await hit(port, CALLBACK_PATH) : 'refused') === 'refused' && signIn.port === null, 'sign-in: the browser is told it can close the tab (no script, nothing loaded), and the listener is gone afterwards', JSON.stringify(right))
 
   const cancelSignIn = new OpenRouterSignIn({ base: OPENROUTER_BASE, openExternal: async () => undefined, fetch: (async () => new Response('{}')) as typeof fetch, waitMs: 10_000, label: 'x' })

@@ -12,7 +12,7 @@ Beacon connects only to:
   that the download is genuine before it runs it;
 - **openrouter.ai**, only if you choose to sign in with OpenRouter. Beacon opens openrouter.ai in your
   browser and connects to it to exchange that sign-in for a key, which it hands to Prometheus and does not
-  store.
+  store. That exchange says the app is OAra Prometheus (https://oara.ai), for OpenRouter's app attribution.
 
 If a change to Beacon would reach the network anywhere else, this page changes with it, in the same pull
 request.
