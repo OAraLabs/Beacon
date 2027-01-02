@@ -10,7 +10,7 @@ export const CALLBACK_PATH = '/openrouter/callback'
 export const CREDITS_URL = 'https://openrouter.ai/settings/credits'
 /** OpenRouter app attribution (openrouter.ai/docs/app-attribution). Beacon's key is used by OAra Prometheus, so both share one app. */
 export const OPENROUTER_ATTRIBUTION_HEADERS = {
-  'HTTP-Referer': 'https://oara.ai',
+  'HTTP-Referer': 'https://github.com/OAraLabs/Prometheus',
   'X-OpenRouter-Title': 'OAra Prometheus',
   'X-OpenRouter-Categories': 'cli-agent,personal-agent'
 } as const

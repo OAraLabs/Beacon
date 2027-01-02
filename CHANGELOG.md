@@ -8,7 +8,7 @@ later update themselves.
 
 ### First-time setup
 - **Sign in with OpenRouter identifies OAra Prometheus.** The sign-in exchange tells OpenRouter the app is OAra Prometheus
-  (https://oara.ai), the same app identity OAra Prometheus uses for its model requests.
+  (https://github.com/OAraLabs/Prometheus), the same app identity OAra Prometheus uses for its model requests.
 - **Setup says plainly which Google keys work.** Google's newer keys (they start with "AQ.") can't be used yet, so the
   choice asks for an older one, and pasting a new one explains why instead of saying it doesn't look like a key.
 - **Setup keeps the AI you picked last.** A slow key check could replace the company you picked next, so setup could
