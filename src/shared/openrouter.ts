@@ -8,6 +8,12 @@ export const AUTHORIZE_PATH = '/auth'
 export const EXCHANGE_PATH = '/api/v1/auth/keys'
 export const CALLBACK_PATH = '/openrouter/callback'
 export const CREDITS_URL = 'https://openrouter.ai/settings/credits'
+/** OpenRouter app attribution (openrouter.ai/docs/app-attribution). Beacon's key is used by OAra Prometheus, so both share one app. */
+export const OPENROUTER_ATTRIBUTION_HEADERS = {
+  'HTTP-Referer': 'https://github.com/OAraLabs/Prometheus',
+  'X-OpenRouter-Title': 'OAra Prometheus',
+  'X-OpenRouter-Categories': 'cli-agent,personal-agent'
+} as const
 /** How long Beacon waits for the browser (account creation and buying credit happen there). */
 export const SIGN_IN_WAIT_MS = 30 * 60_000
 /** At most this many characters of a key, and printable ones only: anything else is not a key. */

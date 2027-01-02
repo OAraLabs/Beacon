@@ -3,7 +3,7 @@
 // the key live in this object and nowhere else; the key goes to the caller (ModelSetup), never to the page, never to disk.
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import { EXCHANGE_PATH, authorizeUrl, readCallback, readExchange, type ExchangeOutcome } from '@shared/openrouter'
+import { EXCHANGE_PATH, OPENROUTER_ATTRIBUTION_HEADERS, authorizeUrl, readCallback, readExchange, type ExchangeOutcome } from '@shared/openrouter'
 
 /** base64url(SHA-256(verifier)), RFC 7636 S256. */
 export function codeChallenge(verifier: string): string {
@@ -115,7 +115,7 @@ export class OpenRouterSignIn {
       res = await this.deps.fetch(`${this.deps.base.replace(/\/+$/, '')}${EXCHANGE_PATH}`, {
         method: 'POST',
         redirect: 'error',
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        headers: { 'content-type': 'application/json', accept: 'application/json', ...OPENROUTER_ATTRIBUTION_HEADERS },
         body: JSON.stringify({ code, code_verifier: verifier, code_challenge_method: 'S256' }),
         signal: AbortSignal.timeout(EXCHANGE_TIMEOUT_MS)
       })
